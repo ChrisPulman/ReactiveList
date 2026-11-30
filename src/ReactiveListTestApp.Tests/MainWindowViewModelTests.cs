@@ -2,6 +2,7 @@
 // Chris Pulman and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Specialized;
 using System.Windows.Threading;
 using ReactiveListTestApp.Models;
 using TUnit.Core.Executors;
@@ -45,6 +46,9 @@ public sealed class MainWindowViewModelTests
 
     /// <summary>The number of bursts needed to cross both history bounds.</summary>
     private const int BurstCount = 35;
+
+    /// <summary>The maximum time to wait for asynchronous projections.</summary>
+    private const int ProjectionTimeoutSeconds = 10;
 
     /// <summary>Exposes the venue matrix, feature catalog and initially running commands.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -149,6 +153,7 @@ public sealed class MainWindowViewModelTests
         using var model = CreatePausedModel();
         model.TargetRate = StepRate;
         model.StepCommand.Execute(null);
+        WaitForMarketProjections(model);
         DrainDispatcher();
         var tape = ReadItems<InstrumentSnapshot>(model.LiveTape);
         var rows = ReadItems<MatrixRow>(model.MatrixRows);
@@ -391,6 +396,63 @@ public sealed class MainWindowViewModelTests
         var frame = new DispatcherFrame();
         _ = Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () => frame.Continue = false);
         Dispatcher.PushFrame(frame);
+    }
+
+    /// <summary>Waits for background index and diagnostic notifications to reach the dispatcher.</summary>
+    /// <param name="model">The view model whose projections are being populated.</param>
+    private static void WaitForMarketProjections(MainWindowViewModel model)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(ProjectionTimeoutSeconds) };
+        var streams = (INotifyCollectionChanged)model.StreamEvents;
+        bool IsReady()
+        {
+            var events = ReadItems<StreamEvent>(model.StreamEvents);
+            return model.IndexedVenueSnapshots.Count == RowWidth
+                && model.IndexedVenueDictionary.Count == RowWidth
+                && Array.Exists(events, static item => item.Source == "Connect() ChangeSet" && item.Detail == "ChangeSet projection")
+                && Array.Exists(events, static item => item.Detail == "Pooled batch notification")
+                && Array.Exists(events, static item => item.Detail == "Single cache notification");
+        }
+
+        NotifyCollectionChangedEventHandler onChanged = (_, _) =>
+        {
+            if (!IsReady())
+            {
+                return;
+            }
+
+            frame.Continue = false;
+        };
+        EventHandler onTimeout = (_, _) => frame.Continue = false;
+
+        ((INotifyCollectionChanged)model.IndexedVenueSnapshots).CollectionChanged += onChanged;
+        ((INotifyCollectionChanged)model.IndexedVenueDictionary).CollectionChanged += onChanged;
+        streams.CollectionChanged += onChanged;
+        timer.Tick += onTimeout;
+        try
+        {
+            if (!IsReady())
+            {
+                timer.Start();
+                Dispatcher.PushFrame(frame);
+            }
+        }
+        finally
+        {
+            timer.Stop();
+            timer.Tick -= onTimeout;
+            streams.CollectionChanged -= onChanged;
+            ((INotifyCollectionChanged)model.IndexedVenueDictionary).CollectionChanged -= onChanged;
+            ((INotifyCollectionChanged)model.IndexedVenueSnapshots).CollectionChanged -= onChanged;
+        }
+
+        if (IsReady())
+        {
+            return;
+        }
+
+        throw new TimeoutException("Market projections did not reach the dispatcher within 10 seconds.");
     }
 
     /// <summary>Copies a UI-facing non-generic sequence for stable assertions.</summary>
