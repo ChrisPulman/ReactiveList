@@ -175,9 +175,16 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="stream">The notification stream.</param>
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
-    internal void StartFromSource(IObservable<CacheNotify<TSource>> stream, TimeSpan throttle, ISequencer scheduler)
+    /// <param name="onError">An optional handler for stream failures.</param>
+    /// <param name="onCompleted">An optional handler for stream completion.</param>
+    internal void StartFromSource(
+        IObservable<CacheNotify<TSource>> stream,
+        TimeSpan throttle,
+        ISequencer scheduler,
+        Action<Exception>? onError = null,
+        Action? onCompleted = null)
     {
-        Subscribe(stream, throttle, scheduler);
+        Subscribe(stream, throttle, scheduler, onError, onCompleted);
         Refresh();
     }
 
@@ -232,11 +239,34 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         }
     }
 
+    /// <summary>Subscribes to the chosen stream with the requested terminal handlers.</summary>
+    /// <typeparam name="TPayload">The stream element type.</typeparam>
+    /// <param name="stream">The chosen source stream.</param>
+    /// <param name="onNext">The notification handler.</param>
+    /// <param name="onError">The failure handler, if specified.</param>
+    /// <param name="onCompleted">The completion handler, if specified.</param>
+    /// <returns>The subscription.</returns>
+    private static IDisposable SubscribeTo<TPayload>(
+        IObservable<TPayload> stream,
+        Action<TPayload> onNext,
+        Action<Exception>? onError,
+        Action? onCompleted) =>
+        onError is null && onCompleted is null
+            ? stream.Subscribe(onNext)
+            : stream.Subscribe(onNext, onError ?? (static error => ExceptionDispatchInfo.Capture(error).Throw()), onCompleted ?? (static () => { }));
+
     /// <summary>Subscribes to the stream and prepares the dispatcher.</summary>
     /// <param name="stream">The notification stream.</param>
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
-    private void Subscribe(IObservable<CacheNotify<TSource>> stream, TimeSpan throttle, ISequencer scheduler)
+    /// <param name="onError">An optional handler for stream failures.</param>
+    /// <param name="onCompleted">An optional handler for stream completion.</param>
+    private void Subscribe(
+        IObservable<CacheNotify<TSource>> stream,
+        TimeSpan throttle,
+        ISequencer scheduler,
+        Action<Exception>? onError = null,
+        Action? onCompleted = null)
     {
         ArgumentExceptionHelper.ThrowIfNull(stream);
         ArgumentExceptionHelper.ThrowIfNull(scheduler);
@@ -248,8 +278,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         // ever confirmed by a second one.
         _disposables.Add(
             _source is IVersionedSnapshotSource<TSource> versioned
-                ? versioned.VersionedStream.Subscribe(OnVersionedNotification)
-                : stream.Subscribe(OnNotification));
+                ? SubscribeTo(versioned.VersionedStream, OnVersionedNotification, onError, onCompleted)
+                : SubscribeTo(stream, OnNotification, onError, onCompleted));
     }
 
     /// <summary>Retains a notification that arrived with the version it produced.</summary>

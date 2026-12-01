@@ -342,23 +342,7 @@ public static class ReactiveListExtensions
                 {
                     var change = changeSet[i];
                     var key = keySelector(change.Current);
-#if NET5_0_OR_GREATER
-                    ref var list = ref CollectionsMarshal.GetValueRefOrAddDefault(groups, key, out var exists);
-                    if (!exists)
-                    {
-                        list = [];
-                    }
-
-                    list!.Add(change);
-#else
-                    if (!groups.TryGetValue(key, out var list))
-                    {
-                        list = [];
-                        groups[key] = list;
-                    }
-
-                    list.Add(change);
-#endif
+                    DictionaryCompat.GetOrAdd(groups, key).Add(change);
                 }
 
                 var result = new ChangeGrouping<TKey, Change<T>>[groups.Count];

@@ -559,7 +559,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
     {
         ArgumentExceptionHelper.ThrowIfNull(array);
-        QuaternaryShardHelpers.ThrowIfNegative(arrayIndex, nameof(arrayIndex));
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(arrayIndex);
 
         QuaternaryShardHelpers.EnterAllReadLocks(_locks);
         try
@@ -834,9 +834,17 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             {
                 QuaternaryCore.ThrowIfDisposed(_state);
                 EnsureShardCapacities(shardCounts);
-                _ = AddPreparedItems(itemsSpan, shardIndexes);
+                var added = AddPreparedItems(itemsSpan, shardIndexes);
                 QuaternaryCore.SyncShardCounts(_state);
-                QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, itemsSpan);
+                if (added == count)
+                {
+                    QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, itemsSpan);
+                }
+                else
+                {
+                    // An upsert batch can replace entries or repeat a key. It cannot be replayed as appends.
+                    QuaternaryCore.PublishMarkerLocked(_state, CacheAction.BatchOperation);
+                }
             }
             finally
             {
@@ -987,17 +995,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         {
             get => _parent._quads[GetShard(key)][key];
 
-            set
-            {
-                var dict = _parent._quads[GetShard(key)];
-                if (dict.TryGetValue(key, out var oldVal))
-                {
-                    QuaternaryCore.IndexRemoved(_parent._state, oldVal);
-                }
-
-                dict[key] = value;
-                QuaternaryCore.IndexAdded(_parent._state, value);
-            }
+            set => _ = _parent.AddOrUpdatePreparedItem(new(key, value), GetShard(key));
         }
 
         /// <summary>Adds the specified key and value to the collection.</summary>

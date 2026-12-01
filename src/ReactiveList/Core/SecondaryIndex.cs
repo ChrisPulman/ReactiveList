@@ -51,20 +51,7 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
 
         lock (_locks[s])
         {
-#if NET8_0_OR_GREATER
-            ref var bucket = ref CollectionsMarshal.GetValueRefOrAddDefault(_shards[s], key, out _);
-            bucket ??= new();
-            bucket.Add(new(item));
-#else
-            var shard = _shards[s];
-            if (!shard.TryGetValue(key, out var bucket))
-            {
-                bucket = new();
-                shard[key] = bucket;
-            }
-
-            bucket.Add(new(item));
-#endif
+            DictionaryCompat.GetOrAdd(_shards[s], key).Add(new(item));
         }
     }
 
@@ -214,12 +201,7 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
         /// <param name="item">The item to add.</param>
         internal void Add(ItemKey item)
         {
-#if NET8_0_OR_GREATER
-            ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(_items, item, out _);
-            count++;
-#else
-            _items[item] = _items.TryGetValue(item, out var count) ? count + 1 : 1;
-#endif
+            DictionaryCompat.Increment(_items, item);
             Total++;
         }
 

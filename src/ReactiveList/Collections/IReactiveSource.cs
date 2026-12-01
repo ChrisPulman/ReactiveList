@@ -46,10 +46,7 @@ public interface IReactiveSource<T> : IEnumerable<T>, INotifyCollectionChanged, 
     /// <returns>An enumerator for the source.</returns>
     new IEnumerator<T> GetEnumerator();
 
-#if NET6_0_OR_GREATER || NETFRAMEWORK
-
     /// <summary>Creates a snapshot of current items as an array.</summary>
     /// <returns>An array containing all current items.</returns>
     T[] ToArray();
-#endif
 }

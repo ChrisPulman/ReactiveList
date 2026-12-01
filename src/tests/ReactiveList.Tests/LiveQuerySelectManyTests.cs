@@ -65,19 +65,29 @@ public class LiveQuerySelectManyTests
     }
 
     /// <summary>Subscriptions balance when the source is disposed while items are still included.</summary>
+    /// <param name="sharded">Whether to exercise the versioned sharded source.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task SourceDisposed_ReleasesEveryItemSubscription()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task SourceDisposed_ReleasesEveryItemSubscription(bool sharded)
     {
-        var list = new ReactiveList<LiveQueryRow>([new(0, 0, 0), new(1, 0, 0), new(TestData.TestValueTwo, 0, 0)]);
+        LiveQueryRow[] rows = [new(0, 0, 0), new(1, 0, 0), new(TestData.TestValueTwo, 0, 0)];
+        IReactiveSource<LiveQueryRow> list = sharded ? new QuaternaryList<LiveQueryRow>() : new ReactiveList<LiveQueryRow>(rows);
+        if (list is QuaternaryList<LiveQueryRow> quaternary)
+        {
+            quaternary.AddRange(rows);
+        }
+
         var counter = new LiveQuerySubscriptionCounter();
         var recorder = new LiveQueryRecorder<int>();
         using var subscription = list.Live.SelectMany(counter.Observe).Subscribe(recorder);
-        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueThree);
+        using (list)
+        {
+            await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueThree);
+        }
 
-        list.Dispose();
-
-        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == 0);
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == 0 && recorder.Completed);
         await Assert.That(counter.Subscribed).IsEqualTo(TestData.TestValueThree);
     }
 
@@ -123,6 +133,9 @@ public class LiveQuerySelectManyTests
         using var subscription = list.Live.SelectMany(static h => new Signal<int>()).Subscribe(new LiveQueryRecorder<int>());
 
         list.Clear();
+
+        // A new mutation replaces the source list's own removal history.
+        list.Add(new(0));
 
         await TestWaitHelpers.WaitUntilAsync(() => AllCollected(references));
     }

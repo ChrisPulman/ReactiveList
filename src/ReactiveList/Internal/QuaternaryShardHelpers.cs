@@ -11,23 +11,6 @@ namespace ReactiveList.Internal;
 /// <summary>Provides stateless locking, partitioning, projection, and pooled-buffer helpers for quaternary collections.</summary>
 internal static class QuaternaryShardHelpers
 {
-    /// <summary>Throws when a copy destination index is negative.</summary>
-    /// <param name="value">The index to check.</param>
-    /// <param name="paramName">The parameter name reported in the exception.</param>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void ThrowIfNegative(int value, string paramName)
-    {
-#if NET8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfNegative(value, paramName);
-#else
-        if (value < 0)
-        {
-            throw new ArgumentOutOfRangeException(paramName, "The index is less than zero.");
-        }
-#endif
-    }
-
     /// <summary>Acquires write locks on every shard in strict ascending index order.</summary>
     /// <param name="locks">The shard locks to enter.</param>
     /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>

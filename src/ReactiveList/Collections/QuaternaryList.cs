@@ -403,7 +403,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     public void CopyTo(T[] array, int arrayIndex)
     {
         ArgumentExceptionHelper.ThrowIfNull(array);
-        QuaternaryShardHelpers.ThrowIfNegative(arrayIndex, nameof(arrayIndex));
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(arrayIndex);
 
         QuaternaryShardHelpers.EnterAllReadLocks(_locks);
         try
@@ -494,7 +494,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     private static void AddRemoveCount(int shardIndex, T item, Dictionary<T, int>?[] counts, int capacity)
     {
         var shardCounts = counts[shardIndex] ??= [with(capacity)];
-        shardCounts[item] = shardCounts.TryGetValue(item, out var existing) ? existing + 1 : 1;
+        DictionaryCompat.Increment(shardCounts, item);
     }
 
     /// <summary>Calculates the shard index for the specified item based on its hash code.</summary>

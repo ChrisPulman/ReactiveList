@@ -97,6 +97,23 @@ public class LiveQueryModelTests
         }
     }
 
+    /// <summary>Replacing a key in an add range updates a live view and count without adding a second entry.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task QuaternaryDictionary_AddRangeReplacingKey_UpdatesViewAndCount()
+    {
+        using var dictionary = new QuaternaryDictionary<int, int> { { 1, TestData.TestValueTwo } };
+        var query = dictionary.Live.Where(static entry => entry.Value == TestData.TestValueTwo);
+        using var view = query.ToView(Sequencer.Immediate);
+        var count = new LiveQueryRecorder<int>();
+        using var subscription = query.Count().Subscribe(count);
+
+        dictionary.AddRange([new(1, TestData.TestValueThree), new(1, TestData.TestValueFour)]);
+
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == 0 && count.Values.LastOrDefault() == 0);
+        await Assert.That(count.Values).IsEquivalentTo([1, 0], CollectionOrdering.Matching);
+    }
+
     /// <summary>Grouped views over an ordered list hold the LINQ groups with members in query order.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

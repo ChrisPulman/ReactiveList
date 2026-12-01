@@ -237,7 +237,7 @@ public sealed class QuadList<T> : IQuad<T>
     }
 
     /// <summary>Removes up to the requested number of copies of each item, keeping the order of the rest.</summary>
-    /// <param name="removeCounts">The copies still to remove per item; entries are consumed as items are removed.</param>
+    /// <param name="removeCounts">The copies still to remove per item; counts are consumed as items are removed.</param>
     /// <param name="removedItems">Optional buffer receiving each removed item, empty to skip; it must hold every item that can be removed.</param>
     /// <returns>The number of items removed from the list.</returns>
     internal int RemoveMatching(Dictionary<T, int> removeCounts, Span<T> removedItems)
@@ -250,17 +250,8 @@ public sealed class QuadList<T> : IQuad<T>
         for (var readIndex = 0; readIndex < count; readIndex++)
         {
             var item = items[readIndex];
-            if (removeCounts.TryGetValue(item, out var remaining))
+            if (DictionaryCompat.TryConsume(removeCounts, item))
             {
-                if (remaining == 1)
-                {
-                    _ = removeCounts.Remove(item);
-                }
-                else
-                {
-                    removeCounts[item] = remaining - 1;
-                }
-
                 if (!removedItems.IsEmpty)
                 {
                     removedItems[removed] = item;

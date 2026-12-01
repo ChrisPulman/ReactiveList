@@ -131,7 +131,9 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
         _sequenceBase = _source.Version;
         try
         {
-            _disposables.Add(_source.Stream.Subscribe(OnNotification, OnError, OnCompleted));
+            _disposables.Add(_source is IVersionedSnapshotSource<TRaw> versioned
+                ? versioned.VersionedStream.Subscribe(OnVersionedNotification, OnError, OnCompleted)
+                : _source.Stream.Subscribe(OnNotification, OnError, OnCompleted));
         }
         catch (ObjectDisposedException) when (_source.IsDisposed)
         {
@@ -144,7 +146,18 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
 
     /// <summary>Retains a notification and asks for a recount.</summary>
     /// <param name="notification">The notification.</param>
-    private void OnNotification(CacheNotify<TRaw> notification)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnNotification(CacheNotify<TRaw> notification) => Enqueue(notification, null);
+
+    /// <summary>Retains a notification with its source version and asks for a recount.</summary>
+    /// <param name="versioned">The notification and its source version.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnVersionedNotification(VersionedNotification<TRaw> versioned) => Enqueue(versioned.Notification, versioned.Version);
+
+    /// <summary>Retains a notification when the tally depends on its contents.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="knownVersion">The source version when supplied by the stream.</param>
+    private void Enqueue(CacheNotify<TRaw> notification, long? knownVersion)
     {
         var accepted = false;
         if (_match is not null)
@@ -155,7 +168,7 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
                 if (accepted)
                 {
                     _received++;
-                    var version = _source is IReactiveList<TRaw> ? _source.Version : _sequenceBase + _received;
+                    var version = knownVersion ?? (_source is IReactiveList<TRaw> ? _source.Version : _sequenceBase + _received);
                     _pending.Enqueue(new(notification, version));
                 }
             }
@@ -248,13 +261,13 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
     {
         do
         {
-            var anomaly = ApplyPending();
+            var mustRecount = ApplyPending() || Volatile.Read(ref _resync) != 0;
             var settle = _settlePending && _appliedSinceCopy;
-            var forced = Volatile.Read(ref _resync) != 0;
-            if (anomaly || forced || _sourceCount != _source.Count || settle)
+            var drift = _source is not IVersionedSnapshotSource<TRaw> && _sourceCount != _source.Count;
+            if (mustRecount || drift || settle)
             {
                 _ = Interlocked.Exchange(ref _resync, 0);
-                Recount(settle && !anomaly && !forced);
+                Recount(settle && !mustRecount);
             }
         }
         while (Volatile.Read(ref _disposed) == 0 && HasPending());
@@ -288,7 +301,7 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
         _sourceCount = items.Length;
         _covered = version;
         _appliedSinceCopy = false;
-        _settlePending = !confirming;
+        _settlePending = !confirming && _source is not IVersionedSnapshotSource<TRaw>;
     }
 
     /// <summary>Applies every retained notification that the last copy does not already contain.</summary>

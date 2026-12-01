@@ -2,7 +2,7 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-#if NET462 || NET47 || NET471
+#if NET47 || NET471
 using System.Collections.Generic;
 
 namespace System.Linq;
