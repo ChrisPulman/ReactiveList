@@ -754,14 +754,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
             throw new ArgumentException("The lower bound of target array must be zero.", nameof(array));
         }
 
-#if NET8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfNegative(index);
-#else
-        if (index < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(index), "Index is less than zero.");
-        }
-#endif
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(index);
     }
 
     /// <summary>Checks that an array has room for items.</summary>
@@ -984,14 +977,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when the range is not inside the list.</exception>
     private void ValidateRange(int index, int count)
     {
-#if NET8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfNegative(index);
-#else
-        if (index < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(index));
-        }
-#endif
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(index);
 
         if (count < 0 || _internalList.Count - index < count)
         {

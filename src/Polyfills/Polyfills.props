@@ -1,0 +1,16 @@
+<Project>
+  <!-- .NET Framework compiles the polyfills; call sites use the helper names on every target. -->
+  <ItemGroup Condition="$(TargetFramework.StartsWith('net4'))">
+    <Compile Include="$(MSBuildThisFileDirectory)*.cs" Link="Polyfills\%(Filename)%(Extension)" />
+    <Using Include="ReactiveList.Polyfills.ArgumentExceptionHelper" Alias="ArgumentExceptionHelper" />
+    <Using Include="ReactiveList.Polyfills.ArgumentOutOfRangeExceptionHelper" Alias="ArgumentOutOfRangeExceptionHelper" />
+    <Using Include="ReactiveList.Polyfills.ObjectDisposedExceptionHelper" Alias="ObjectDisposedExceptionHelper" />
+  </ItemGroup>
+
+  <!-- Modern targets bind the same helper names straight to the base class library. -->
+  <ItemGroup Condition="!$(TargetFramework.StartsWith('net4'))">
+    <Using Include="System.ArgumentNullException" Alias="ArgumentExceptionHelper" />
+    <Using Include="System.ArgumentOutOfRangeException" Alias="ArgumentOutOfRangeExceptionHelper" />
+    <Using Include="System.ObjectDisposedException" Alias="ObjectDisposedExceptionHelper" />
+  </ItemGroup>
+</Project>

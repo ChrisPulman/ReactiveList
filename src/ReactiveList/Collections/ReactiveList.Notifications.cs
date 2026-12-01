@@ -121,14 +121,7 @@ public partial class ReactiveList<T>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void ThrowMutationRejected()
     {
-#if NET7_0_OR_GREATER
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-#else
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            throw new ObjectDisposedException(GetType().Name);
-        }
-#endif
+        ObjectDisposedExceptionHelper.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
         throw new InvalidOperationException("The list cannot be modified from inside its own Edit action or RemoveMany predicate.");
     }

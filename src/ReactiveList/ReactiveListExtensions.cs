@@ -31,20 +31,8 @@ public static class ReactiveListExtensions
         /// an observable. When a new filter is emitted, subsequent cache notifications are filtered using that predicate.</remarks>
         public IObservable<CacheNotify<KeyValuePair<TKey, TValue>>> FilterDynamic(IObservable<Func<KeyValuePair<TKey, TValue>, bool>> filterObservable)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(stream);
-            ThrowHelper.ThrowIfNull(filterObservable);
-#else
-            if (stream is null)
-            {
-                throw new ArgumentNullException(nameof(stream));
-            }
-
-            if (filterObservable is null)
-            {
-                throw new ArgumentNullException(nameof(filterObservable));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(stream);
+            ArgumentExceptionHelper.ThrowIfNull(filterObservable);
 
             return Signal.Create<CacheNotify<KeyValuePair<TKey, TValue>>>(observer =>
             {
@@ -72,20 +60,8 @@ public static class ReactiveListExtensions
         /// an observable. When a new filter is emitted, subsequent cache notifications are filtered using that predicate.</remarks>
         public IObservable<CacheNotify<T>> FilterDynamic(IObservable<Func<T, bool>> filterObservable)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(stream);
-            ThrowHelper.ThrowIfNull(filterObservable);
-#else
-            if (stream is null)
-            {
-                throw new ArgumentNullException(nameof(stream));
-            }
-
-            if (filterObservable is null)
-            {
-                throw new ArgumentNullException(nameof(filterObservable));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(stream);
+            ArgumentExceptionHelper.ThrowIfNull(filterObservable);
 
             return Signal.Create<CacheNotify<T>>(observer =>
             {
@@ -132,20 +108,8 @@ public static class ReactiveListExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<ChangeSet<T>> WhereChanges(Func<Change<T>, bool> predicate)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(predicate);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            if (predicate is null)
-            {
-                throw new ArgumentNullException(nameof(predicate));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(predicate);
 
             return source.Map(changeSet =>
             {
@@ -210,20 +174,8 @@ public static class ReactiveListExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<ChangeSet<TResult>> SelectChanges<TResult>(Func<T, TResult> selector)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(selector);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            if (selector is null)
-            {
-                throw new ArgumentNullException(nameof(selector));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(selector);
 
             return source.Map(changes =>
             {
@@ -256,20 +208,8 @@ public static class ReactiveListExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<TResult> SelectChanges<TResult>(Func<Change<T>, TResult> selector)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(selector);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            if (selector is null)
-            {
-                throw new ArgumentNullException(nameof(selector));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(selector);
 
             return source.FlatMap(changeSet =>
             {
@@ -325,8 +265,8 @@ public static class ReactiveListExtensions
         /// change set.</remarks>
         public IObservable<IGroupedObservable<TKey, T>> GroupByChanges<TKey>(Func<T, TKey> keySelector)
         {
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(keySelector);
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(keySelector);
             return Signal.Create<IGroupedObservable<TKey, T>>(observer =>
             {
                 var groups = new List<GroupedObservable<TKey, T>>();
@@ -392,8 +332,8 @@ public static class ReactiveListExtensions
         public IObservable<IGrouping<TKey, Change<T>>> GroupingByChanges<TKey>(Func<T, TKey> keySelector)
             where TKey : notnull
         {
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(keySelector);
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(keySelector);
 
             return source.FlatMap(changeSet =>
             {
@@ -484,7 +424,7 @@ public static class ReactiveListExtensions
         /// </remarks>
         public IObservable<ChangeSet<T>> AutoRefresh(string? propertyName)
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return Signal.Create<ChangeSet<T>>(observer =>
             {
@@ -823,26 +763,9 @@ public static class ReactiveListExtensions
         /// <exception cref="ArgumentNullException">Thrown when <c>source is null</c>.</exception>
         public DynamicReactiveView<T> CreateView<TQuery>(IObservable<TQuery> queryObservable, Func<TQuery, T, bool> filter, ISequencer scheduler, int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(queryObservable);
-            ThrowHelper.ThrowIfNull(filter);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            if (queryObservable is null)
-            {
-                throw new ArgumentNullException(nameof(queryObservable));
-            }
-
-            if (filter is null)
-            {
-                throw new ArgumentNullException(nameof(filter));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(queryObservable);
+            ArgumentExceptionHelper.ThrowIfNull(filter);
 
             // Convert query observable to a filter observable
             var filterObservable = queryObservable.Map<TQuery, Func<T, bool>>(query => item => filter(query, item));
@@ -870,20 +793,8 @@ public static class ReactiveListExtensions
         /// <exception cref="ArgumentNullException">Thrown when <c>source is null</c>.</exception>
         public DynamicReactiveView<T> CreateView(IObservable<Func<T, bool>> filterObservable, ISequencer scheduler, int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(filterObservable);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            if (filterObservable is null)
-            {
-                throw new ArgumentNullException(nameof(filterObservable));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(filterObservable);
 
             return new(source, filterObservable, TimeSpan.FromMilliseconds(throttleMs), scheduler);
         }
@@ -909,14 +820,7 @@ public static class ReactiveListExtensions
         /// <exception cref="ArgumentNullException">Thrown when <c>source is null</c>.</exception>
         public ReactiveView<T> CreateView(ISequencer scheduler, int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             // Thread-safe snapshot
             var snapshot = source.ToArray();
@@ -948,14 +852,7 @@ public static class ReactiveListExtensions
         /// <exception cref="ArgumentNullException">Thrown when <c>source is null</c>.</exception>
         public ReactiveView<T> CreateView(Func<T, bool> filter, ISequencer scheduler, int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             // Thread-safe snapshot
             var snapshot = source.ToArray();
@@ -970,7 +867,7 @@ public static class ReactiveListExtensions
         /// </remarks>
         public IObservable<ChangeSet<T>> Connect()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return Observable.Defer(() =>
             {
@@ -1001,20 +898,8 @@ public static class ReactiveListExtensions
         /// with <see cref="Connect{T}(IReactiveSource{T})"/> and use the change-set <c>AutoRefresh</c> overload.</remarks>
         public IObservable<CacheNotify<T>> AutoRefresh(Expression<Func<T, object>> property)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(property);
-#else
-            if (source is null)
-            {
-                throw new ArgumentNullException(nameof(source));
-            }
-
-            if (property is null)
-            {
-                throw new ArgumentNullException(nameof(property));
-            }
-#endif
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(property);
 
             _ = (property.Body as MemberExpression)?.Member
                 ?? throw new ArgumentException("Expression must be a property", nameof(property));
