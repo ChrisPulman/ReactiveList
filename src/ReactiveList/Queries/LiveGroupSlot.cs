@@ -13,5 +13,6 @@ namespace ReactiveList.Queries;
 /// <typeparam name="T">The member type.</typeparam>
 /// <param name="Members">The mutable members.</param>
 /// <param name="Group">The public group wrapper.</param>
-internal sealed record LiveGroupSlot<TKey, T>(BatchObservableCollection<T> Members, ReactiveGroup<TKey, T> Group)
+/// <param name="Reader">The members as a list that can be read from any thread.</param>
+internal sealed record LiveGroupSlot<TKey, T>(BatchObservableCollection<T> Members, ReactiveGroup<TKey, T> Group, LiveGroupMembers<T> Reader)
     where TKey : notnull;

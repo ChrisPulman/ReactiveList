@@ -63,25 +63,29 @@ internal static class LivePlanner
     /// <typeparam name="TRaw">The source item type.</typeparam>
     /// <typeparam name="T">The item type the query exposes.</typeparam>
     /// <typeparam name="TKey">The grouping key type.</typeparam>
+    /// <typeparam name="TElement">The member type.</typeparam>
     /// <param name="feed">The recorded query.</param>
     /// <param name="keySelector">Extracts the grouping key.</param>
+    /// <param name="elementSelector">Extracts the member from an item.</param>
     /// <param name="order">The ordering of the members, or <see langword="null"/> for source order.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="throttle">The coalescing window.</param>
     /// <returns>The group engine.</returns>
-    internal static ILiveGroupCore<TKey, T> CreateGroups<TRaw, T, TKey>(
+    internal static ILiveGroupCore<TKey, TElement> CreateGroups<TRaw, T, TKey, TElement>(
         LiveFeed<TRaw, T> feed,
         Func<T, TKey> keySelector,
+        Func<T, TElement> elementSelector,
         IComparer<T>? order,
         ISequencer scheduler,
         TimeSpan throttle)
         where TRaw : notnull
         where T : notnull
         where TKey : notnull
+        where TElement : notnull
     {
         LiveShape<T> shape = new(order, LiveWindow.None);
         var flat = CreateView(feed, in shape, scheduler, throttle);
-        return new LiveFusedGroupCore<TKey, T>(flat, keySelector);
+        return new LiveFusedGroupCore<TKey, T, TElement>(flat, keySelector, elementSelector);
     }
 
     /// <summary>Plans a state stream derived from how many items a query includes.</summary>

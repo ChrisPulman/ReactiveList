@@ -30,24 +30,17 @@ internal static class LiveQueryPlans
 
     /// <summary>Creates a grouped view.</summary>
     /// <typeparam name="TKey">The grouping key type.</typeparam>
-    /// <typeparam name="T">The item type.</typeparam>
-    /// <param name="feed">The recorded filters and projections.</param>
-    /// <param name="keySelector">Extracts the grouping key.</param>
-    /// <param name="order">The ordering of the members, or <see langword="null"/> for source order.</param>
+    /// <typeparam name="T">The member type.</typeparam>
+    /// <param name="plan">The recorded grouping.</param>
     /// <param name="scheduler">The scheduler that applies changes, or <see langword="null"/> for the current-thread scheduler.</param>
     /// <param name="throttleMs">The coalescing window in milliseconds.</param>
     /// <returns>The view.</returns>
-    internal static LiveGroupView<TKey, T> Groups<TKey, T>(
-        ILiveFeed<T> feed,
-        Func<T, TKey> keySelector,
-        IComparer<T>? order,
-        ISequencer? scheduler,
-        int throttleMs)
+    internal static LiveGroupView<TKey, T> Groups<TKey, T>(ILiveGroupPlan<TKey, T> plan, ISequencer? scheduler, int throttleMs)
         where TKey : notnull
         where T : notnull
     {
-        ArgumentExceptionHelper.ThrowIfNull(feed);
-        return new(feed.CreateGroups(keySelector, order, scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs)));
+        ArgumentExceptionHelper.ThrowIfNull(plan);
+        return new(plan.Create(scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs)));
     }
 
     /// <summary>Records a sort key.</summary>

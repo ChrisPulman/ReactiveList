@@ -195,9 +195,16 @@ internal sealed class LiveListEngine<TRaw, T> : IViewMirrorSink<TRaw>, ILiveView
     /// <summary>Starts observing the source.</summary>
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Start(TimeSpan throttle, ISequencer scheduler) =>
+    internal void Start(TimeSpan throttle, ISequencer scheduler)
+    {
         _pump.Start(this, throttle, scheduler, ApplyQueued, HasQueued, coverSubscriptionGap: true);
+
+        // A window value that arrived before the pump could schedule a drain would wait for the next source change.
+        if (HasQueued())
+        {
+            _pump.RequestDrain();
+        }
+    }
 
     /// <summary>Applies a queued window change.</summary>
     /// <returns><see langword="true"/> when the window changed.</returns>

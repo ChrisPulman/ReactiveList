@@ -43,13 +43,21 @@ internal interface ILiveFeed<T>
 
     /// <summary>Plans the query onto one grouped view.</summary>
     /// <typeparam name="TKey">The grouping key type.</typeparam>
+    /// <typeparam name="TElement">The member type.</typeparam>
     /// <param name="keySelector">Extracts the grouping key.</param>
+    /// <param name="elementSelector">Extracts the member from an item.</param>
     /// <param name="order">The ordering of the members, or <see langword="null"/> for source order.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="throttle">The coalescing window.</param>
     /// <returns>The group engine.</returns>
-    ILiveGroupCore<TKey, T> CreateGroups<TKey>(Func<T, TKey> keySelector, IComparer<T>? order, ISequencer scheduler, TimeSpan throttle)
-        where TKey : notnull;
+    ILiveGroupCore<TKey, TElement> CreateGroups<TKey, TElement>(
+        Func<T, TKey> keySelector,
+        Func<T, TElement> elementSelector,
+        IComparer<T>? order,
+        ISequencer scheduler,
+        TimeSpan throttle)
+        where TKey : notnull
+        where TElement : notnull;
 
     /// <summary>Plans the number of included items as a state stream.</summary>
     /// <param name="predicate">An extra test, or <see langword="null"/>.</param>

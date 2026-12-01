@@ -10,31 +10,18 @@ namespace ReactiveList.Queries;
 
 /// <summary>A live query whose items are grouped by a key.</summary>
 /// <typeparam name="TKey">The grouping key type.</typeparam>
-/// <typeparam name="T">The item type the query exposes.</typeparam>
+/// <typeparam name="T">The item type the groups hold.</typeparam>
 [System.Diagnostics.DebuggerDisplay("GroupedLiveQuery")]
 public readonly record struct GroupedLiveQuery<TKey, T>
     where TKey : notnull
     where T : notnull
 {
-    /// <summary>The recorded filters and projections.</summary>
-    private readonly ILiveFeed<T> _feed;
-
-    /// <summary>Takes the grouping key from an item.</summary>
-    private readonly Func<T, TKey> _keySelector;
-
-    /// <summary>The ordering of the members, or <see langword="null"/> for source order.</summary>
-    private readonly IComparer<T>? _order;
+    /// <summary>The recorded grouping.</summary>
+    private readonly ILiveGroupPlan<TKey, T> _plan;
 
     /// <summary>Initializes a new instance of the <see cref="GroupedLiveQuery{TKey, T}"/> struct.</summary>
-    /// <param name="feed">The recorded filters and projections.</param>
-    /// <param name="keySelector">Takes the grouping key from an item.</param>
-    /// <param name="order">The ordering of the members, or <see langword="null"/> for source order.</param>
-    internal GroupedLiveQuery(ILiveFeed<T> feed, Func<T, TKey> keySelector, IComparer<T>? order)
-    {
-        _feed = feed;
-        _keySelector = keySelector;
-        _order = order;
-    }
+    /// <param name="plan">The recorded grouping.</param>
+    internal GroupedLiveQuery(ILiveGroupPlan<TKey, T> plan) => _plan = plan;
 
     /// <summary>Creates a view with the default scheduler and throttle.</summary>
     /// <returns>The view.</returns>
@@ -59,5 +46,5 @@ public readonly record struct GroupedLiveQuery<TKey, T>
     /// <returns>The view.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LiveGroupView<TKey, T> ToView(ISequencer? scheduler, int throttleMs) =>
-        LiveQueryPlans.Groups(_feed, _keySelector, _order, scheduler, throttleMs);
+        LiveQueryPlans.Groups(_plan, scheduler, throttleMs);
 }

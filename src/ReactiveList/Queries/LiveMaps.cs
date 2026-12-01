@@ -23,6 +23,13 @@ internal static class LiveMaps
         return true;
     }
 
+    /// <summary>Returns an item unchanged, as the member of a group that holds the items themselves.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="item">The item.</param>
+    /// <returns>The same item that was passed in.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static T Same<T>(T item) => item;
+
     /// <summary>Tells whether two dictionary entries have the same key.</summary>
     /// <typeparam name="TKey">The key type.</typeparam>
     /// <typeparam name="TValue">The value type.</typeparam>

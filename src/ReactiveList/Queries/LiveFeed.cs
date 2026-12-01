@@ -55,9 +55,15 @@ internal sealed record LiveFeed<TRaw, T>(
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ILiveGroupCore<TKey, T> CreateGroups<TKey>(Func<T, TKey> keySelector, IComparer<T>? order, ISequencer scheduler, TimeSpan throttle)
-        where TKey : notnull =>
-        LivePlanner.CreateGroups(this, keySelector, order, scheduler, throttle);
+    public ILiveGroupCore<TKey, TElement> CreateGroups<TKey, TElement>(
+        Func<T, TKey> keySelector,
+        Func<T, TElement> elementSelector,
+        IComparer<T>? order,
+        ISequencer scheduler,
+        TimeSpan throttle)
+        where TKey : notnull
+        where TElement : notnull =>
+        LivePlanner.CreateGroups(this, keySelector, elementSelector, order, scheduler, throttle);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

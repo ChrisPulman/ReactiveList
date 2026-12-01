@@ -85,7 +85,22 @@ public readonly record struct LiveQuery<T>
         where TKey : notnull
     {
         ArgumentExceptionHelper.ThrowIfNull(keySelector);
-        return new(_feed, keySelector, null);
+        return new(new LiveGroupPlan<TKey, T, T>(_feed, keySelector, LiveMaps.Same, null));
+    }
+
+    /// <summary>Groups the items by a key and holds a value taken from each item in the groups.</summary>
+    /// <typeparam name="TKey">The grouping key type.</typeparam>
+    /// <typeparam name="TElement">The type of the values the groups hold.</typeparam>
+    /// <param name="keySelector">Takes the grouping key from an item.</param>
+    /// <param name="elementSelector">Takes the value a group holds from an item.</param>
+    /// <returns>The grouped query.</returns>
+    public GroupedLiveQuery<TKey, TElement> GroupBy<TKey, TElement>(Func<T, TKey> keySelector, Func<T, TElement> elementSelector)
+        where TKey : notnull
+        where TElement : notnull
+    {
+        ArgumentExceptionHelper.ThrowIfNull(keySelector);
+        ArgumentExceptionHelper.ThrowIfNull(elementSelector);
+        return new(new LiveGroupPlan<TKey, T, TElement>(_feed, keySelector, elementSelector, null));
     }
 
     /// <summary>Exposes only the first items.</summary>

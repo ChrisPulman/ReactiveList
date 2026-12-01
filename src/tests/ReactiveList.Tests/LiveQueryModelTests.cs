@@ -130,14 +130,13 @@ public class LiveQueryModelTests
                 LiveQueryOps.Apply(list, op, ref nextId);
             }
 
-            await AssertGroupsAsync(plain, () => list.ToArray().GroupBy(static r => r.Tag).ToDictionary(static g => g.Key, static g => g.ToArray()));
+            await AssertGroupsAsync(plain, () => Expected(list.ToArray().GroupBy(static r => r.Tag)));
             await AssertGroupsAsync(
                 ordered,
-                () => list.ToArray()
+                () => Expected(list.ToArray()
                     .Where(static r => r.Tag != TestData.TestValueThree)
                     .OrderBy(static r => r.Rank)
-                    .GroupBy(static r => r.Tag)
-                    .ToDictionary(static g => g.Key, static g => g.ToArray()));
+                    .GroupBy(static r => r.Tag)));
         }
     }
 
@@ -156,7 +155,7 @@ public class LiveQueryModelTests
                 LiveQueryOps.Apply(list, op, ref nextId);
             }
 
-            await TestWaitHelpers.WaitUntilAsync(() => GroupsMatch(grouped, list.ToArray().GroupBy(static r => r.Tag).ToDictionary(static g => g.Key, static g => g.ToArray()), false));
+            await TestWaitHelpers.WaitUntilAsync(() => GroupsMatch(grouped, Expected(list.ToArray().GroupBy(static r => r.Tag)), false));
         }
     }
 
@@ -198,17 +197,29 @@ public class LiveQueryModelTests
     /// <param name="expected">Computes the expected groups.</param>
     /// <returns>A task that completes when the view agrees.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Task AssertGroupsAsync(LiveGroupView<int, LiveQueryRow> view, Func<Dictionary<int, LiveQueryRow[]>> expected) =>
+    private static Task AssertGroupsAsync(LiveGroupView<int, LiveQueryRow> view, Func<KeyValuePair<int, LiveQueryRow[]>[]> expected) =>
         TestWaitHelpers.WaitUntilAsync(() => GroupsMatch(view, expected(), true));
+
+    /// <summary>Captures LINQ groups in their order.</summary>
+    /// <param name="groups">The groups.</param>
+    /// <returns>The key and members of each group, in the order LINQ produced them.</returns>
+    private static KeyValuePair<int, LiveQueryRow[]>[] Expected(IEnumerable<IGrouping<int, LiveQueryRow>> groups) =>
+        [.. groups.Select(static g => new KeyValuePair<int, LiveQueryRow[]>(g.Key, [.. g]))];
 
     /// <summary>Tells whether a grouped view holds the expected groups.</summary>
     /// <param name="view">The grouped view.</param>
-    /// <param name="expected">The expected groups.</param>
-    /// <param name="strict">Whether members must be in the expected order.</param>
+    /// <param name="expected">The expected groups, in the expected order.</param>
+    /// <param name="strict">Whether the groups and their members must be in the expected order, as they are for an ordered source.</param>
     /// <returns><see langword="true"/> when the groups agree.</returns>
-    private static bool GroupsMatch(LiveGroupView<int, LiveQueryRow> view, Dictionary<int, LiveQueryRow[]> expected, bool strict)
+    private static bool GroupsMatch(LiveGroupView<int, LiveQueryRow> view, KeyValuePair<int, LiveQueryRow[]>[] expected, bool strict)
     {
-        if (view.Count != expected.Count)
+        var actualKeys = view.Groups.Select(static g => g.Key).ToArray();
+        if (view.Count != expected.Length || actualKeys.Length != expected.Length)
+        {
+            return false;
+        }
+
+        if (strict && (!actualKeys.SequenceEqual(expected.Select(static pair => pair.Key)) || !view.Keys.SequenceEqual(actualKeys) || !view.Select(static pair => pair.Key).SequenceEqual(actualKeys)))
         {
             return false;
         }
