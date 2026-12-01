@@ -95,7 +95,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             return;
         }
 
-        _dispatcher?.Dispose();
+        Volatile.Read(ref _dispatcher)?.Dispose();
         _disposables.Dispose();
         DrainWait.ForDrain(ref _draining, ref _drainThread);
         Buffer.Dispose();
@@ -108,7 +108,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="applyQueued">Applies work queued by the owner, or <see langword="null"/>.</param>
     /// <param name="hasQueued">Reports whether the owner has queued work, or <see langword="null"/>.</param>
-    /// <param name="coverSubscriptionGap">Whether to reconcile a source that could not be subscribed before its initial copy.</param>
+    /// <param name="coverSubscriptionGap">Whether to rebuild from the source after subscribing a source that was copied before it could be subscribed, so a change in between is not lost.</param>
     internal void Start(
         IViewMirrorSink<T> sink,
         TimeSpan throttle,
@@ -122,13 +122,16 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         _sink = sink;
         _applyQueued = applyQueued;
         _hasQueued = hasQueued;
-        _dispatcher = new(scheduler, throttle, Drain);
+
+        // The exchange is a full fence, so a request that saw no dispatcher is seen by the work check below.
+        var dispatcher = new ViewDispatcher(scheduler, throttle, Drain);
+        _ = Interlocked.Exchange(ref _dispatcher, dispatcher);
         if (_source is IVersionedSnapshotSource<T>)
         {
-            // Already subscribed by the constructor; changes that arrived since then are waiting.
-            if (Buffer.HasPending)
+            // Already subscribed by the constructor; changes and requests that arrived since then are waiting.
+            if (HasWork())
             {
-                _dispatcher.Notify();
+                dispatcher.Notify();
             }
 
             return;
@@ -149,8 +152,12 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     }
 
     /// <summary>Asks for a drain on the view scheduler.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void RequestDrain() => _dispatcher?.Notify();
+    internal void RequestDrain()
+    {
+        // Pairs with the fence in Start: either this sees the dispatcher or Start sees the work that was queued first.
+        Interlocked.MemoryBarrier();
+        Volatile.Read(ref _dispatcher)?.Notify();
+    }
 
     /// <summary>Applies queued work on the calling thread.</summary>
     internal void Drain()
@@ -206,7 +213,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     {
         if (Buffer.Capture(notification, _source.Version))
         {
-            _dispatcher?.Notify();
+            Volatile.Read(ref _dispatcher)?.Notify();
         }
     }
 
@@ -216,7 +223,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     {
         if (Buffer.Capture(versioned.Notification, versioned.Version))
         {
-            _dispatcher?.Notify();
+            Volatile.Read(ref _dispatcher)?.Notify();
         }
     }
 

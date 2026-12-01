@@ -156,7 +156,7 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Start(TimeSpan throttle, ISequencer scheduler) => _pump.Start(this, throttle, scheduler);
+    internal void Start(TimeSpan throttle, ISequencer scheduler) => _pump.Start(this, throttle, scheduler, coverSubscriptionGap: true);
 
     /// <summary>Rebuilds the projection from the live source on the calling thread.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
