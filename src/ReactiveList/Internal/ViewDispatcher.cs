@@ -36,7 +36,10 @@ internal sealed class ViewDispatcher
     private int _disposed;
 
     /// <summary>The handle of the drain or coalescing timer that is waiting to run, or <see langword="null"/>.</summary>
-    private IDisposable? _pending;
+    private ScheduledHandle? _pending;
+
+    /// <summary>The number of drains requested so far.</summary>
+    private long _tickets;
 
     /// <summary>Initializes a new instance of the <see cref="ViewDispatcher"/> class.</summary>
     /// <param name="scheduler">The scheduler that runs the drain.</param>
@@ -74,27 +77,57 @@ internal sealed class ViewDispatcher
             return;
         }
 
-        Track(_throttle <= TimeSpan.Zero
-            ? ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run)
-            : ReactiveListScheduler.Schedule(ReactiveListScheduler.Default, _throttle, _onWindowElapsed));
+        // Numbered before scheduling so a handle that reaches Track late can tell it is older than one already recorded.
+        var ticket = Interlocked.Increment(ref _tickets);
+        Track(
+            ticket,
+            _throttle <= TimeSpan.Zero
+                ? ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run)
+                : ReactiveListScheduler.Schedule(ReactiveListScheduler.Default, _throttle, _onWindowElapsed));
     }
 
     /// <summary>Stops scheduling and cancels any drain or coalescing timer that has not run yet, so a scheduler does not keep the view alive.</summary>
     internal void Dispose()
     {
         Volatile.Write(ref _disposed, 1);
-        Interlocked.Exchange(ref _pending, null)?.Dispose();
+        Interlocked.Exchange(ref _pending, null)?.Handle.Dispose();
     }
 
     /// <summary>Remembers the scheduled work so disposal can cancel it.</summary>
+    /// <param name="ticket">The request number of the scheduled work.</param>
     /// <param name="handle">The handle of the scheduled work.</param>
-    private void Track(IDisposable handle)
+    private void Track(long ticket, IDisposable handle)
     {
-        var previous = Interlocked.Exchange(ref _pending, handle);
-        previous?.Dispose();
-        if (Volatile.Read(ref _disposed) != 0)
+        Install(new(ticket, handle));
+        if (Volatile.Read(ref _disposed) == 0)
         {
-            Interlocked.Exchange(ref _pending, null)?.Dispose();
+            return;
+        }
+
+        Interlocked.Exchange(ref _pending, null)?.Handle.Dispose();
+    }
+
+    /// <summary>Records a handle unless a newer request is already recorded.</summary>
+    /// <param name="entry">The numbered handle.</param>
+    private void Install(ScheduledHandle entry)
+    {
+        while (true)
+        {
+            var current = Volatile.Read(ref _pending);
+
+            // A newer request can only exist once this one has run, so this handle is finished and must not cancel the newer one.
+            if (current is not null && current.Ticket > entry.Ticket)
+            {
+                return;
+            }
+
+            if (!ReferenceEquals(Interlocked.CompareExchange(ref _pending, entry, current), current))
+            {
+                continue;
+            }
+
+            current?.Handle.Dispose();
+            return;
         }
     }
 
@@ -106,7 +139,7 @@ internal sealed class ViewDispatcher
             return;
         }
 
-        Track(ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run));
+        Track(Interlocked.Increment(ref _tickets), ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run));
     }
 
     /// <summary>Clears the pending flag, then drains.</summary>

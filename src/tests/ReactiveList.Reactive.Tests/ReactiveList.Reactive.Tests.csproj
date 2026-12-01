@@ -134,6 +134,8 @@
     <Compile Include="..\ReactiveList.Tests\ViewDisposeTests.cs" Link="Shared\ViewDisposeTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewBatchResetLimitTests.cs" Link="Shared\ViewBatchResetLimitTests.cs" />
     <Compile Include="..\ReactiveList.Tests\RecordingMirrorSink.cs" Link="Shared\RecordingMirrorSink.cs" />
+    <Compile Include="..\ReactiveList.Tests\ControllableSequencer.cs" Link="Shared\ControllableSequencer.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewDispatcherTests.cs" Link="Shared\ViewDispatcherTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzKind.cs" Link="Shared\ViewFuzzKind.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzOp.cs" Link="Shared\ViewFuzzOp.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzSupport.cs" Link="Shared\ViewFuzzSupport.cs" />
