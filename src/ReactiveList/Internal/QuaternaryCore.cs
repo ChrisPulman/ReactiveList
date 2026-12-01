@@ -172,12 +172,14 @@ internal static class QuaternaryCore
     /// <param name="shard">The shard whose write lock the caller holds, or a negative value when no shard lock is held.</param>
     /// <param name="action">The cache action type.</param>
     /// <param name="items">The items to include; they are copied only when someone is listening.</param>
+    /// <param name="includesReplacements">Whether the batch can replace existing entries.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void PublishBatchLocked<TItem, TValue>(
         QuaternaryState<TItem, TValue> state,
         int shard,
         CacheAction action,
-        ReadOnlySpan<TItem> items)
+        ReadOnlySpan<TItem> items,
+        bool includesReplacements = false)
         where TItem : notnull
     {
         if (!BeginPublish(state, shard, out var version))
@@ -186,7 +188,8 @@ internal static class QuaternaryCore
         }
 
         var copy = items.ToArray();
-        QuaternaryEvents.Enqueue(state, new(action, default, new(copy, copy.Length, ReturnToPool: false)), version);
+        var batch = new PooledBatch<TItem>(copy, copy.Length, ReturnToPool: false);
+        QuaternaryEvents.Enqueue(state, new(action, default, batch), version, requiresSnapshot: includesReplacements);
     }
 
     /// <summary>Advances the version without queuing anything; call while the shard write lock is held.</summary>

@@ -42,11 +42,16 @@ internal static class QuaternaryEvents
     /// <param name="state">The collection state.</param>
     /// <param name="notification">The notification to queue.</param>
     /// <param name="version">The collection version the change produced.</param>
-    internal static void Enqueue<TItem, TValue>(QuaternaryState<TItem, TValue> state, CacheNotify<TItem> notification, long version)
+    /// <param name="requiresSnapshot">Whether versioned observers must read a snapshot instead of applying the payload.</param>
+    internal static void Enqueue<TItem, TValue>(
+        QuaternaryState<TItem, TValue> state,
+        CacheNotify<TItem> notification,
+        long version,
+        bool requiresSnapshot = false)
         where TItem : notnull
     {
         var channel = Volatile.Read(ref state.EventChannel);
-        _ = channel?.Writer.TryWrite(new(notification, version));
+        _ = channel?.Writer.TryWrite(new(notification, version, requiresSnapshot));
     }
 
     /// <summary>Connects an observer to a pipeline and counts it as a subscriber.</summary>
@@ -225,7 +230,11 @@ internal static class QuaternaryEvents
             while (reader.TryRead(out var queued))
             {
                 DeliverToObservers(pipeline, queued.Notification);
-                DeliverToObservers(versionedPipeline, new(queued.Notification, queued.Version));
+
+                // Keep the existing upsert payload on Stream. A versioned snapshot consumer cannot apply it as appends.
+                var notification = queued.RequiresSnapshot ? new(CacheAction.BatchOperation, default) : queued.Notification;
+                DeliverToObservers(versionedPipeline, new(notification, queued.Version));
+
                 var handler = Volatile.Read(ref state.CollectionChanged);
                 if (handler is not null)
                 {

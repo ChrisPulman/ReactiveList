@@ -836,15 +836,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 EnsureShardCapacities(shardCounts);
                 var added = AddPreparedItems(itemsSpan, shardIndexes);
                 QuaternaryCore.SyncShardCounts(_state);
-                if (added == count)
-                {
-                    QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, itemsSpan);
-                }
-                else
-                {
-                    // An upsert batch can replace entries or repeat a key. It cannot be replayed as appends.
-                    QuaternaryCore.PublishMarkerLocked(_state, CacheAction.BatchOperation);
-                }
+                QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, itemsSpan, includesReplacements: added != count);
             }
             finally
             {
