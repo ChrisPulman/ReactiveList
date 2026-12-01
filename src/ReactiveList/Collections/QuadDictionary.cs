@@ -18,7 +18,7 @@ namespace ReactiveList.Collections;
 /// and memory efficiency is important. It uses array pooling to minimize allocations and supports custom equality
 /// comparers for keys. The dictionary is not thread-safe and should not be accessed concurrently from multiple threads.
 /// Call Dispose to return internal arrays to the pool when the dictionary is no longer needed.
-/// Change notifications are NOT emitted from this class - the parent QuaternaryBase handles all notifications
+/// Change notifications are NOT emitted from this class - the parent QuaternaryDictionary handles all notifications
 /// through its Stream pipeline.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("QuadDictionary: {Count}")]

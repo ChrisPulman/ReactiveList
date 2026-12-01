@@ -167,7 +167,7 @@ namespace ReactiveList.Reactive.Collections
         bool IsReadOnly { get; }
         void AddOrUpdate(TKey key, TValue value) { }
         void AddRange(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<TKey, TValue>> pairs) { }
-        void AddValueIndex<TIndexKey>(string name, System.Func<TValue?, TIndexKey> keySelector) where TIndexKey : notnull { }
+        void AddValueIndex<TIndexKey>(string indexName, System.Func<TValue?, TIndexKey> keySelector) where TIndexKey : notnull { }
         void Edit(System.Action<System.Collections.Generic.IDictionary<TKey, TValue>> editAction) { }
         System.Collections.Generic.IEnumerator<System.Collections.Generic.KeyValuePair<TKey, TValue>> GetEnumerator() { }
         System.Collections.Generic.IEnumerable<TValue> GetValuesBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key) where TIndexKey : notnull { }
@@ -181,14 +181,14 @@ namespace ReactiveList.Reactive.Collections
     {
         int Count { get; }
         bool IsReadOnly { get; }
-        void AddIndex<TKey>(string name, System.Func<T?, TKey> keySelector) where TKey : notnull { }
+        void AddIndex<TIndexKey>(string indexName, System.Func<T?, TIndexKey> keySelector) where TIndexKey : notnull { }
         void AddRange(System.Collections.Generic.IEnumerable<T> collection) { }
         void Edit(System.Action<System.Collections.Generic.ICollection<T>> editAction) { }
         System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
-        System.Collections.Generic.IEnumerable<T> GetItemsBySecondaryIndex<TKey>(string indexName, TKey key) where TKey : notnull { }
+        System.Collections.Generic.IEnumerable<T> GetItemsBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key) where TIndexKey : notnull { }
         int RemoveMany(System.Func<T, bool> predicate) { }
         void RemoveRange(System.Collections.Generic.IEnumerable<T> collection) { }
-        void ReplaceAll(System.Collections.Generic.IEnumerable<T> items) { }
+        void ReplaceAll(System.Collections.Generic.IEnumerable<T> collection) { }
     }
     public interface IReactiveList<T> : ReactiveList.Reactive.Collections.IReactiveSource<T>, System.Collections.Generic.IList<T>, System.Collections.Generic.IReadOnlyList<T>, System.Collections.IList, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
@@ -225,6 +225,11 @@ namespace ReactiveList.Reactive.Collections
         long Version { get; }
         System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
         T[] ToArray() { }
+    }
+    public interface IVersionedSnapshotSource<T> where T : notnull
+    {
+        System.IObservable<ReactiveList.Reactive.Collections.VersionedNotification<T>> VersionedStream { get; }
+        T[] CopyVersioned(out long version) { }
     }
     [System.Diagnostics.DebuggerDisplay("QuadDictionary: {Count}")]
     public sealed class QuadDictionary<TKey, TValue> : ReactiveList.Reactive.Collections.IQuad<System.Collections.Generic.KeyValuePair<TKey, TValue>>
@@ -323,63 +328,21 @@ namespace ReactiveList.Reactive.Collections
             public static bool operator !=(ReactiveList.Reactive.Collections.QuadList<T>.Enumerator left, ReactiveList.Reactive.Collections.QuadList<T>.Enumerator right) { }
         }
     }
-    [System.Diagnostics.DebuggerDisplay("QuaternaryBase: {Count}")]
-    public abstract class QuaternaryBase<TItem, TValue> : ReactiveList.Reactive.Collections.IReactiveSource<TItem>, System.ComponentModel.INotifyPropertyChanged where TItem : notnull
-    {
-        protected QuaternaryBase() { }
-        protected static readonly int ShardCount;
-        protected abstract System.Collections.Generic.IReadOnlyList<ReactiveList.Reactive.Collections.IQuad<TItem>> BaseQuads { get; }
-        public int Count { get; }
-        protected System.Collections.Concurrent.ConcurrentDictionary<string, ReactiveList.Reactive.Core.ISecondaryIndex<TValue>> Indices { get; }
-        public bool IsDisposed { get; }
-        public bool IsReadOnly { get; }
-        protected System.Threading.ReaderWriterLockSlim[] Locks { get; }
-        public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<TItem>> Stream { get; }
-        public long Version { get; }
-        public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
-        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void AddToCount(int value) { }
-        public void Clear() { }
-        public void Dispose() { }
-        protected virtual void Dispose(bool disposing) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void Emit(ReactiveList.Reactive.Core.CacheAction action, TItem? item) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void Emit(ReactiveList.Reactive.Core.CacheAction action, TItem? item, ReactiveList.Reactive.Core.PooledBatch<TItem>? batch) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void EmitBatchAddedDirect(TItem[] items, int count) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void EmitBatchAddedFromList(System.Collections.Generic.IList<TItem> items, int count) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void EmitBatchDirect(TItem[] items, int count) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void EmitBatchRemoved(TItem[] items, int count) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void EmitBatchRemovedFromList(System.Collections.Generic.IList<TItem> items, int count) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void EmitOwnedBatchRemoved(TItem[] items, int count) { }
-        public abstract System.Collections.Generic.IEnumerator<TItem> GetEnumerator() { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected bool HasChangeObservers() { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void NotifyIndicesAdded(TValue item) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void NotifyIndicesRemoved(TValue item) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        protected void SetCount(int value) { }
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { }
-        public TItem[] ToArray() { }
-    }
-    [System.Diagnostics.DebuggerDisplay("QuaternaryDictionary: {Keys}")]
-    public class QuaternaryDictionary<TKey, TValue> : ReactiveList.Reactive.Collections.QuaternaryBase<System.Collections.Generic.KeyValuePair<TKey, TValue>, TValue>, ReactiveList.Reactive.Collections.IQuaternaryDictionary<TKey, TValue> where TKey : notnull
+    [System.Diagnostics.DebuggerDisplay("QuaternaryDictionary: {Count}")]
+    public sealed class QuaternaryDictionary<TKey, TValue> : ReactiveList.Reactive.Collections.IQuaternaryDictionary<TKey, TValue>, ReactiveList.Reactive.Collections.IVersionedSnapshotSource<System.Collections.Generic.KeyValuePair<TKey, TValue>>, System.ComponentModel.INotifyPropertyChanged where TKey : notnull
     {
         public QuaternaryDictionary() { }
-        protected override System.Collections.Generic.IReadOnlyList<ReactiveList.Reactive.Collections.IQuad<System.Collections.Generic.KeyValuePair<TKey, TValue>>> BaseQuads { get; }
+        public int Count { get; }
+        public bool IsDisposed { get; }
+        public bool IsReadOnly { get; }
         public System.Collections.Generic.ICollection<TKey> Keys { get; }
+        public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<System.Collections.Generic.KeyValuePair<TKey, TValue>>> Stream { get; }
         public System.Collections.Generic.ICollection<TValue> Values { get; }
+        public long Version { get; }
+        public System.IObservable<ReactiveList.Reactive.Collections.VersionedNotification<System.Collections.Generic.KeyValuePair<TKey, TValue>>> VersionedStream { get; }
         public TValue this[TKey key] { get; set; }
+        public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Add(System.Collections.Generic.KeyValuePair<TKey, TValue> item) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -387,17 +350,20 @@ namespace ReactiveList.Reactive.Collections
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void AddOrUpdate(TKey key, TValue value) { }
         public void AddRange(System.Collections.Generic.IEnumerable<System.Collections.Generic.KeyValuePair<TKey, TValue>> pairs) { }
-        public void AddValueIndex<TIndexKey>(string name, System.Func<TValue, TIndexKey> keySelector) where TIndexKey : notnull { }
+        public void AddValueIndex<TIndexKey>(string indexName, System.Func<TValue, TIndexKey> keySelector) where TIndexKey : notnull { }
+        public void Clear() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool Contains(System.Collections.Generic.KeyValuePair<TKey, TValue> item) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool ContainsKey(TKey key) { }
         public void CopyTo(System.Collections.Generic.KeyValuePair<TKey, TValue>[] array, int arrayIndex) { }
+        public System.Collections.Generic.KeyValuePair<TKey, TValue>[] CopyVersioned(out long version) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public ReactiveList.Reactive.Views.SecondaryIndexReactiveView<TKey, TValue> CreateViewBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key, System.Reactive.Concurrency.IScheduler scheduler) where TIndexKey : notnull { }
         public ReactiveList.Reactive.Views.SecondaryIndexReactiveView<TKey, TValue> CreateViewBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key, System.Reactive.Concurrency.IScheduler scheduler, int throttleMs) where TIndexKey : notnull { }
+        public void Dispose() { }
         public void Edit(System.Action<System.Collections.Generic.IDictionary<TKey, TValue>> editAction) { }
-        public override System.Collections.Generic.IEnumerator<System.Collections.Generic.KeyValuePair<TKey, TValue>> GetEnumerator() { }
+        public System.Collections.Generic.IEnumerator<System.Collections.Generic.KeyValuePair<TKey, TValue>> GetEnumerator() { }
         public System.Collections.Generic.IEnumerable<TValue> GetValuesBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key) where TIndexKey : notnull { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public (bool HasValue, TValue? Value) Lookup(TKey key) { }
@@ -407,34 +373,51 @@ namespace ReactiveList.Reactive.Collections
         public void RemoveKeys(System.Collections.Generic.IEnumerable<TKey> keys) { }
         public int RemoveMany(System.Func<System.Collections.Generic.KeyValuePair<TKey, TValue>, bool> predicate) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { }
+        public System.Collections.Generic.KeyValuePair<TKey, TValue>[] ToArray() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool TryAdd(TKey key, TValue value) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool TryGetValue(TKey key, out TValue value) { }
         public bool ValueMatchesSecondaryIndex<TIndexKey>(string indexName, TValue value, TIndexKey key) where TIndexKey : notnull { }
     }
-    [System.Diagnostics.DebuggerDisplay("QuaternaryList: {BaseQuads}")]
-    public class QuaternaryList<T> : ReactiveList.Reactive.Collections.QuaternaryBase<T, T>, ReactiveList.Reactive.Collections.IQuaternaryList<T> where T : notnull
+    [System.Diagnostics.DebuggerDisplay("QuaternaryList: {Count}")]
+    public sealed class QuaternaryList<T> : ReactiveList.Reactive.Collections.IQuaternaryList<T>, ReactiveList.Reactive.Collections.IVersionedSnapshotSource<T>, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
         public QuaternaryList() { }
-        protected override System.Collections.Generic.IReadOnlyList<ReactiveList.Reactive.Collections.IQuad<T>> BaseQuads { get; }
+        public int Count { get; }
+        public bool IsDisposed { get; }
+        public bool IsReadOnly { get; }
+        public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<T>> Stream { get; }
+        public long Version { get; }
+        public System.IObservable<ReactiveList.Reactive.Collections.VersionedNotification<T>> VersionedStream { get; }
         public T this[int index] { get; set; }
+        public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Add(T item) { }
-        public void AddIndex<TKey>(string name, System.Func<T, TKey> keySelector) where TKey : notnull { }
+        public void AddIndex<TIndexKey>(string indexName, System.Func<T, TIndexKey> keySelector) where TIndexKey : notnull { }
         public void AddRange(System.Collections.Generic.IEnumerable<T> collection) { }
+        public void Clear() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool Contains(T item) { }
         public void CopyTo(T[] array, int arrayIndex) { }
+        public T[] CopyVersioned(out long version) { }
+        public void Dispose() { }
         public void Edit(System.Action<System.Collections.Generic.ICollection<T>> editAction) { }
-        public override System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
-        public System.Collections.Generic.IEnumerable<T> GetItemsBySecondaryIndex<TKey>(string indexName, TKey key) where TKey : notnull { }
-        public bool ItemMatchesSecondaryIndex<TKey>(string indexName, T item, TKey key) where TKey : notnull { }
+        public System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
+        public System.Collections.Generic.IEnumerable<T> GetItemsBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key) where TIndexKey : notnull { }
+        public bool ItemMatchesSecondaryIndex<TIndexKey>(string indexName, T item, TIndexKey key) where TIndexKey : notnull { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool Remove(T item) { }
         public int RemoveMany(System.Func<T, bool> predicate) { }
         public void RemoveRange(System.Collections.Generic.IEnumerable<T> collection) { }
-        public void ReplaceAll(System.Collections.Generic.IEnumerable<T> items) { }
+        public void ReplaceAll(System.Collections.Generic.IEnumerable<T> collection) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public System.Collections.Generic.IReadOnlyList<T> Snapshot() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { }
+        public T[] ToArray() { }
     }
     public class Reactive2DList<T> : ReactiveList.Reactive.Collections.ReactiveList<ReactiveList.Reactive.Collections.ReactiveList<T>> where T : notnull
     {
@@ -548,6 +531,13 @@ namespace ReactiveList.Reactive.Collections
         public T[] ToArray() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Update(T item, T newValue) { }
+    }
+    [System.Diagnostics.DebuggerDisplay("Version = {Version}")]
+    public readonly record struct VersionedNotification<T> : System.IEquatable<ReactiveList.Reactive.Collections.VersionedNotification<T>>
+    {
+        public VersionedNotification(ReactiveList.Reactive.Core.CacheNotify<T> Notification, long Version) { }
+        public ReactiveList.Reactive.Core.CacheNotify<T> Notification { get; init; }
+        public long Version { get; init; }
     }
 }
 namespace ReactiveList.Reactive.Core
@@ -780,7 +770,7 @@ namespace ReactiveList.Reactive.Core
         System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { }
     }
     [System.Diagnostics.DebuggerDisplay("SecondaryIndex: {_shards}")]
-    public class SecondaryIndex<T, TKey> : ReactiveList.Reactive.Core.ISecondaryIndex<T> where TKey : notnull
+    public sealed class SecondaryIndex<T, TKey> : ReactiveList.Reactive.Core.ISecondaryIndex<T> where TKey : notnull
     {
         public SecondaryIndex(System.Func<T, TKey> selector) { }
         public void Clear() { }

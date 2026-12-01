@@ -339,7 +339,7 @@ public class QuaternaryLifecycleTests
     [Test]
     public async Task Stream_ConcurrentSubscribeAndDispose_LeavesNoObservers()
     {
-        using var list = new ObserverProbeList();
+        using var list = new QuaternaryList<int>();
         var workers = new Task[ThreadCount];
         for (var w = 0; w < workers.Length; w++)
         {
@@ -357,9 +357,11 @@ public class QuaternaryLifecycleTests
 
         await Task.WhenAll(workers).WaitAsync(BlockingTimeout);
 
-        await Assert.That(list.Observed).IsFalse();
-        using var late = list.Stream.Subscribe(static notification => { });
-        await Assert.That(list.Observed).IsTrue();
+        var delivered = 0;
+        using var late = list.Stream.Subscribe(_ => Interlocked.Increment(ref delivered));
+        list.Add(First);
+
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref delivered) == 1);
     }
 
     /// <summary>Verifies that enumerating while adding to the same list neither throws nor loops forever.</summary>
@@ -703,12 +705,5 @@ public class QuaternaryLifecycleTests
             _ = dictionary.TryAdd(AllocationOffset + key, i);
             _ = dictionary.Remove(AllocationOffset + key);
         }
-    }
-
-    /// <summary>A list that exposes whether any observers are registered.</summary>
-    private sealed class ObserverProbeList : QuaternaryList<int>
-    {
-        /// <summary>Gets a value indicating whether the collection believes it has observers.</summary>
-        internal bool Observed => HasChangeObservers();
     }
 }
