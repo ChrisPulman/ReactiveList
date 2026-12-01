@@ -460,6 +460,11 @@ internal sealed class ViewChangeBuffer<T>
     /// <returns><see langword="true"/> when another occurrence follows.</returns>
     private bool HasAnotherOccurrence(int index, T item)
     {
+        if (typeof(T).IsValueType)
+        {
+            return Items.IndexOf(item, index + 1) >= 0;
+        }
+
         for (var i = index + 1; i < Items.Count; i++)
         {
             if (ItemComparison.SameItem(Items[i], item))

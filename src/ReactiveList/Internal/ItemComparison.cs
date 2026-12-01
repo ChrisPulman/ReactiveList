@@ -45,11 +45,16 @@ internal static class ItemComparison
     /// <returns>The matching index, or -1.</returns>
     internal static int FindIndex<T>(IList<T> items, T item)
     {
+        if (typeof(T).IsValueType)
+        {
+            return items.IndexOf(item);
+        }
+
         var equalIndex = -1;
         for (var i = 0; i < items.Count; i++)
         {
             var candidate = items[i];
-            if (!typeof(T).IsValueType && ReferenceEquals(candidate, item))
+            if (ReferenceEquals(candidate, item))
             {
                 return i;
             }
