@@ -531,21 +531,26 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     /// <exception cref="ArgumentOutOfRangeException">Thrown when the specified index is less than 0 or greater than or equal to the total number of elements.</exception>
     private T GetAtGlobalIndex(int index)
     {
-        QuaternaryShardHelpers.EnterAllReadLocks(_locks);
+        // Only the shards up to the one holding the item decide its position, so the read locks are taken in ascending
+        // order and kept until the item is read, and a lookup in an early shard never touches the later locks.
+        var held = 0;
         try
         {
-            QuaternaryCore.ThrowIfDisposed(_state);
-            if ((uint)index >= (uint)QuaternaryCore.SumShardCounts(_state))
+            while (held < QuaternaryCore.FixedShardCount)
             {
-                throw new ArgumentOutOfRangeException(nameof(index));
-            }
+                _locks[held].EnterReadLock();
+                held++;
+                QuaternaryCore.ThrowIfDisposed(_state);
+                if (index < 0)
+                {
+                    break;
+                }
 
-            for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
-            {
-                var quadCount = _quads[i].Count;
+                var quad = _quads[held - 1];
+                var quadCount = quad.Count;
                 if (index < quadCount)
                 {
-                    return _quads[i][index];
+                    return quad[index];
                 }
 
                 index -= quadCount;
@@ -555,7 +560,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         }
         finally
         {
-            QuaternaryShardHelpers.ExitAllReadLocks(_locks);
+            QuaternaryShardHelpers.ExitReadLocks(_locks, held);
         }
     }
 
