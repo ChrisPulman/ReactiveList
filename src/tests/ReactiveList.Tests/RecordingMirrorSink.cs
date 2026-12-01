@@ -14,6 +14,18 @@ internal sealed class RecordingMirrorSink<T> : IViewMirrorSink<T>
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchStarted(int size)
+    {
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchEnded()
+    {
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void ItemsInserted(int index, int count) => Events.Add($"insert:{index}:{count}");
 
     /// <inheritdoc/>

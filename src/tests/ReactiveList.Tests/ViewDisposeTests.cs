@@ -16,6 +16,9 @@ public sealed class ViewDisposeTests
     /// <summary>The number of items in each pooled batch.</summary>
     private const int BatchLength = 8;
 
+    /// <summary>The length of an array the shared pool accepts and clears when it is returned.</summary>
+    private const int PooledLength = 16;
+
     /// <summary>The longest a blocked filter waits to be released, in seconds.</summary>
     private const int DrainWaitSeconds = 10;
 
@@ -201,7 +204,8 @@ public sealed class ViewDisposeTests
                 start.Wait();
                 for (var i = 0; i < RaceBatches; i++)
                 {
-                    var array = ArrayPool<string>.Shared.Rent(BatchLength);
+                    // A fresh array of a pooled size, so a returned and re-rented array cannot be mistaken for an unreturned one.
+                    var array = new string[PooledLength];
                     for (var j = 0; j < BatchLength; j++)
                     {
                         array[j] = $"race{j}";

@@ -60,6 +60,14 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     public void Dispose() => _pump.Dispose();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchStarted(int size) => Filtered.BeginBatch(size);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchEnded() => Filtered.EndBatch();
+
+    /// <inheritdoc/>
     public void ItemsInserted(int index, int count)
     {
         _flags.InsertRange(index, new bool[count]);

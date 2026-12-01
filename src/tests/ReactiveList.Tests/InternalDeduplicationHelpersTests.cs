@@ -192,7 +192,14 @@ public class InternalDeduplicationHelpersTests
         var matched = BatchFilterHelper.FilterBatch(batchNotification, 'a', static (item, prefix) => item[0] == prefix);
         await Assert.That(matched).IsNotNull();
         await Assert.That(matched!.Batch!.Count).IsEqualTo(ValueTwo);
+        await Assert.That(matched.Action).IsEqualTo(CacheAction.BatchAdded);
         matched.Batch.Dispose();
+
+        using var removedBatch = new PooledBatch<string>([Alpha, Beta, Apricot], ValueThree, ReturnToPool: false);
+        var removedNotification = new CacheNotify<string>(CacheAction.BatchRemoved, null, removedBatch);
+        var removedMatched = BatchFilterHelper.FilterBatch(removedNotification, 'a', static (item, prefix) => item[0] == prefix);
+        await Assert.That(removedMatched!.Action).IsEqualTo(CacheAction.BatchRemoved);
+        removedMatched.Batch!.Dispose();
 
         using var stream = new Signal<CacheNotify<string>>();
         var received = new List<CacheAction>();

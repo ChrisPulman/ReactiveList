@@ -386,7 +386,16 @@ internal sealed class ViewChangeBuffer<T>
 
         Items.InsertRange(index, new ArraySegment<T>(batch.Items, 0, batch.Count));
         MarkUnverified(index, batch.Count);
-        sink.ItemsInserted(index, batch.Count);
+        sink.BatchStarted(batch.Count);
+        try
+        {
+            sink.ItemsInserted(index, batch.Count);
+        }
+        finally
+        {
+            sink.BatchEnded();
+        }
+
         return true;
     }
 
@@ -404,19 +413,27 @@ internal sealed class ViewChangeBuffer<T>
         }
 
         var ambiguous = false;
-        for (var i = 0; i < batch.Count; i++)
+        sink.BatchStarted(batch.Count);
+        try
         {
-            var item = batch.Items[i];
-            var index = ItemComparison.FindIndex(Items, item);
-            if (index < 0)
+            for (var i = 0; i < batch.Count; i++)
             {
-                return false;
-            }
+                var item = batch.Items[i];
+                var index = ItemComparison.FindIndex(Items, item);
+                if (index < 0)
+                {
+                    return false;
+                }
 
-            // The notification does not say which of several equal items left, so their order needs a full comparison.
-            ambiguous |= HasAnotherOccurrence(index, item);
-            Items.RemoveAt(index);
-            sink.ItemRemoved(index, item);
+                // The notification does not say which of several equal items left, so their order needs a full comparison.
+                ambiguous |= HasAnotherOccurrence(index, item);
+                Items.RemoveAt(index);
+                sink.ItemRemoved(index, item);
+            }
+        }
+        finally
+        {
+            sink.BatchEnded();
         }
 
         MarkUnverified(0, 0);

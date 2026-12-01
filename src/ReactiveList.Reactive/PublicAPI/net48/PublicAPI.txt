@@ -799,6 +799,7 @@ namespace ReactiveList.Reactive.Views
     public sealed class DynamicFilteredReactiveView<T> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.DynamicFilteredReactiveView<T>, T>, System.Collections.Generic.IReadOnlyList<T>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
         public DynamicFilteredReactiveView(ReactiveList.Reactive.Collections.IReactiveList<T> source, System.IObservable<System.Func<T, bool>> filterObservable, System.Reactive.Concurrency.IScheduler scheduler, System.TimeSpan throttle) { }
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
         public T this[int index] { get; }
@@ -816,19 +817,20 @@ namespace ReactiveList.Reactive.Views
         public ReactiveList.Reactive.Views.DynamicFilteredReactiveView<T> ToProperty(out System.Collections.ObjectModel.ReadOnlyObservableCollection<T> collection) { }
     }
     [System.Diagnostics.DebuggerDisplay("DynamicReactiveView: {Items}")]
-    public class DynamicReactiveView<T> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.DynamicReactiveView<T>, T>, System.ComponentModel.INotifyPropertyChanged where T : notnull
+    public sealed class DynamicReactiveView<T> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.DynamicReactiveView<T>, T>, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
         public DynamicReactiveView(ReactiveList.Reactive.Collections.IReactiveSource<T> source, System.IObservable<System.Func<T, bool>> filterObservable, System.TimeSpan throttle, System.Reactive.Concurrency.IScheduler scheduler) { }
+        public int BatchResetLimit { get; set; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
         public void Dispose() { }
-        protected virtual void Dispose(bool disposing) { }
         public ReactiveList.Reactive.Views.DynamicReactiveView<T> ToProperty(System.Action<System.Collections.ObjectModel.ReadOnlyObservableCollection<T>> propertySetter) { }
         public ReactiveList.Reactive.Views.DynamicReactiveView<T> ToProperty(out System.Collections.ObjectModel.ReadOnlyObservableCollection<T> collection) { }
     }
     [System.Diagnostics.DebuggerDisplay("DynamicSecondaryIndexDictionaryReactiveView: {Count}")]
     public sealed class DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue>, System.Collections.Generic.KeyValuePair<TKey, TValue>>, System.Collections.Generic.IReadOnlyList<System.Collections.Generic.KeyValuePair<TKey, TValue>>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where TKey : notnull
     {
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<System.Collections.Generic.KeyValuePair<TKey, TValue>> Items { get; }
         public System.Collections.Generic.KeyValuePair<TKey, TValue> this[int index] { get; }
@@ -849,6 +851,7 @@ namespace ReactiveList.Reactive.Views
     public sealed class DynamicSecondaryIndexReactiveView<T, TKey> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.DynamicSecondaryIndexReactiveView<T, TKey>, T>, System.Collections.Generic.IReadOnlyList<T>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where T : notnull where TKey : notnull
     {
         public DynamicSecondaryIndexReactiveView(ReactiveList.Reactive.Collections.QuaternaryList<T> source, string indexName, System.IObservable<TKey[]> keysObservable, System.Reactive.Concurrency.IScheduler scheduler, System.TimeSpan throttle) { }
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
         public T this[int index] { get; }
@@ -869,6 +872,7 @@ namespace ReactiveList.Reactive.Views
     public sealed class FilteredReactiveView<T> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.FilteredReactiveView<T>, T>, System.Collections.Generic.IReadOnlyList<T>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
         public FilteredReactiveView(ReactiveList.Reactive.Collections.IReactiveList<T> source, System.Func<T, bool> filter, System.Reactive.Concurrency.IScheduler scheduler, System.TimeSpan throttle) { }
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
         public T this[int index] { get; }
@@ -919,19 +923,20 @@ namespace ReactiveList.Reactive.Views
         TView ToProperty(out System.Collections.ObjectModel.ReadOnlyObservableCollection<TItem> collection) { }
     }
     [System.Diagnostics.DebuggerDisplay("ReactiveView: {Items}")]
-    public class ReactiveView<T> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.ReactiveView<T>, T>, System.ComponentModel.INotifyPropertyChanged where T : notnull
+    public sealed class ReactiveView<T> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.ReactiveView<T>, T>, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
-        public ReactiveView(System.IObservable<ReactiveList.Reactive.Core.CacheNotify<T>> stream, System.Collections.Generic.IEnumerable<T> snapshot, System.Func<T, bool> filter, System.TimeSpan throttle, System.Reactive.Concurrency.IScheduler sheduler) { }
+        public ReactiveView(System.IObservable<ReactiveList.Reactive.Core.CacheNotify<T>> stream, System.Collections.Generic.IEnumerable<T> snapshot, System.Func<T, bool> filter, System.TimeSpan throttle, System.Reactive.Concurrency.IScheduler scheduler) { }
+        public int BatchResetLimit { get; set; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
         public void Dispose() { }
-        protected virtual void Dispose(bool disposing) { }
         public ReactiveList.Reactive.Views.ReactiveView<T> ToProperty(System.Action<System.Collections.ObjectModel.ReadOnlyObservableCollection<T>> propertySetter) { }
         public ReactiveList.Reactive.Views.ReactiveView<T> ToProperty(out System.Collections.ObjectModel.ReadOnlyObservableCollection<T> collection) { }
     }
     [System.Diagnostics.DebuggerDisplay("SecondaryIndexReactiveView: {Count}")]
     public sealed class SecondaryIndexReactiveView<TKey, TValue> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.SecondaryIndexReactiveView<TKey, TValue>, TValue>, System.Collections.Generic.IReadOnlyList<TValue>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where TKey : notnull
     {
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<TValue> Items { get; }
         public TValue this[int index] { get; }
@@ -952,6 +957,7 @@ namespace ReactiveList.Reactive.Views
     public sealed class SortedReactiveView<T> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.SortedReactiveView<T>, T>, System.Collections.Generic.IReadOnlyList<T>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
         public SortedReactiveView(ReactiveList.Reactive.Collections.IReactiveList<T> source, System.Collections.Generic.IComparer<T> comparer, System.Reactive.Concurrency.IScheduler scheduler, System.TimeSpan throttle) { }
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
         public T this[int index] { get; }

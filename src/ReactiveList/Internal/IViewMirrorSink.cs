@@ -13,6 +13,13 @@ namespace ReactiveList.Internal;
 internal interface IViewMirrorSink<T>
     where T : notnull
 {
+    /// <summary>The mirror is about to apply one notification that changes several items.</summary>
+    /// <param name="size">The number of items the notification carries.</param>
+    void BatchStarted(int size);
+
+    /// <summary>The mirror finished applying the notification announced by <see cref="BatchStarted"/>.</summary>
+    void BatchEnded();
+
     /// <summary>Items were inserted into the mirror.</summary>
     /// <param name="index">The index of the first inserted item.</param>
     /// <param name="count">The number of inserted items.</param>

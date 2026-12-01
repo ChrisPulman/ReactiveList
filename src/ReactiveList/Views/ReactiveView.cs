@@ -17,7 +17,7 @@ namespace ReactiveList.Views;
 /// item and batches updates. It raises property change notifications when its contents are updated. Item order follows
 /// arrival order rather than source order.</remarks>
 [System.Diagnostics.DebuggerDisplay("ReactiveView: {Items}")]
-public class ReactiveView<T> : INotifyPropertyChanged, IReactiveView<ReactiveView<T>, T>
+public sealed class ReactiveView<T> : INotifyPropertyChanged, IReactiveView<ReactiveView<T>, T>
 where T : notnull
 {
     /// <summary>The name of the property raised after the view changes.</summary>
@@ -38,15 +38,15 @@ where T : notnull
     /// the filter are included.</param>
     /// <param name="filter">A predicate used to determine which items from the snapshot and stream are included in the view. Cannot be null.</param>
     /// <param name="throttle">The time interval used to batch incoming notifications from the stream before processing.</param>
-    /// <param name="sheduler">The scheduler on which to observe and process batched notifications, typically used to marshal updates to the
+    /// <param name="scheduler">The scheduler on which to observe and process batched notifications, typically used to marshal updates to the
     /// appropriate thread (such as the UI thread).</param>
     /// <exception cref="ArgumentNullException">Thrown if stream or filter is null.</exception>
     /// <remarks>Changes that land between taking the snapshot and subscribing are not seen, because a bare stream cannot
     /// be rebuilt. Use a constructor that takes the source when that matters.</remarks>
 #if NET8_0_OR_GREATER
-    public ReactiveView(IObservable<CacheNotify<T>> stream, IEnumerable<T> snapshot, Func<T, bool> filter, in TimeSpan throttle, ISequencer sheduler)
+    public ReactiveView(IObservable<CacheNotify<T>> stream, IEnumerable<T> snapshot, Func<T, bool> filter, in TimeSpan throttle, ISequencer scheduler)
 #else
-    public ReactiveView(IObservable<CacheNotify<T>> stream, IEnumerable<T> snapshot, Func<T, bool> filter, TimeSpan throttle, ISequencer sheduler)
+    public ReactiveView(IObservable<CacheNotify<T>> stream, IEnumerable<T> snapshot, Func<T, bool> filter, TimeSpan throttle, ISequencer scheduler)
 #endif
     {
         ArgumentExceptionHelper.ThrowIfNull(stream);
@@ -54,7 +54,7 @@ where T : notnull
 
         _projection = new(null, static item => item, new(filter, null, null), ItemsPropertyName);
         Items = _projection.Items;
-        _projection.StartFromSnapshot(stream, snapshot, throttle, sheduler);
+        _projection.StartFromSnapshot(stream, snapshot, throttle, scheduler);
     }
 
     /// <summary>
@@ -88,6 +88,19 @@ where T : notnull
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
+    /// <summary>Gets or sets the size above which one applied batch raises a single reset instead of one notification per item.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    /// <remarks>The default is <see cref="int.MaxValue"/>, so every changed item raises its own notification. A larger batch updates the collection first and then raises one reset.</remarks>
+    public int BatchResetLimit
+    {
+        get => _projection.Target.ResetLimit;
+        set
+        {
+            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
+            _projection.Target.ResetLimit = value;
+        }
+    }
+
     /// <summary>Gets a read-only, observable collection of items of type T.</summary>
     /// <remarks>The collection reflects changes to the underlying data source and notifies observers of any
     /// modifications. Items cannot be added to or removed from this collection directly.</remarks>
@@ -118,22 +131,11 @@ where T : notnull
     /// <summary>Releases all resources used by the current instance of the class.</summary>
     public void Dispose()
     {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    /// <summary>Releases the resources used by the object.</summary>
-    /// <param name="disposing">true to release managed resources; false to release only unmanaged resources.</param>
-    protected virtual void Dispose(bool disposing)
-    {
         if (Interlocked.Exchange(ref _disposedValue, 1) != 0)
         {
             return;
         }
 
-        if (disposing)
-        {
-            _projection.Dispose();
-        }
+        _projection.Dispose();
     }
 }

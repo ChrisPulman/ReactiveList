@@ -387,7 +387,7 @@ public class ExtensionCoverageTests
 
         await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref singleCount) == CoverageValueFour && Volatile.Read(ref multipleCount) == CoverageValueFive);
 
-        await Assert.That(GetActions(singleKey)).IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchOperation, CacheAction.BatchOperation], CollectionOrdering.Matching);
+        await Assert.That(GetActions(singleKey)).IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchAdded, CacheAction.BatchRemoved], CollectionOrdering.Matching);
         await Assert.That(singleKey[0].Item).IsEqualTo(north);
         await Assert.That(singleKey[1].Item).IsEqualTo(north);
         var singleAddedBatch = singleKey[CoverageValueTwo].Batch!;
@@ -396,7 +396,7 @@ public class ExtensionCoverageTests
         await Assert.That(await Assert.That(CopyBatchItems(singleRemovedBatch)).HasSingleItem()).IsEqualTo(northBatch);
 
         await Assert.That(GetActions(multipleKeys))
-            .IsEquivalentTo([CacheAction.Added, CacheAction.Added, CacheAction.Removed, CacheAction.BatchOperation, CacheAction.BatchOperation], CollectionOrdering.Matching);
+            .IsEquivalentTo([CacheAction.Added, CacheAction.Added, CacheAction.Removed, CacheAction.BatchAdded, CacheAction.BatchRemoved], CollectionOrdering.Matching);
         var multipleAddedBatch = multipleKeys[CoverageValueThree].Batch!;
         var multipleRemovedBatch = multipleKeys[CoverageValueFour].Batch!;
         await Assert.That(CopyBatchItems(multipleAddedBatch)).IsEquivalentTo([northBatch, eastBatch]);
@@ -449,13 +449,13 @@ public class ExtensionCoverageTests
 
         await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref singleCount) == CoverageValueThree && Volatile.Read(ref multipleCount) == CoverageValueFour);
 
-        await Assert.That(GetActions(singleKey)).IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchOperation], CollectionOrdering.Matching);
+        await Assert.That(GetActions(singleKey)).IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchAdded], CollectionOrdering.Matching);
         await Assert.That(singleKey[0].Item.Value).IsEqualTo(north);
         await Assert.That(singleKey[1].Item.Value).IsEqualTo(north);
         var dictionarySingleBatch = singleKey[CoverageValueTwo].Batch!;
         await Assert.That(await Assert.That(CopyBatchItems(dictionarySingleBatch)).HasSingleItem()).IsEqualTo(northBatch);
 
-        await Assert.That(GetActions(multipleKeys)).IsEquivalentTo([CacheAction.Added, CacheAction.Added, CacheAction.Removed, CacheAction.BatchOperation], CollectionOrdering.Matching);
+        await Assert.That(GetActions(multipleKeys)).IsEquivalentTo([CacheAction.Added, CacheAction.Added, CacheAction.Removed, CacheAction.BatchAdded], CollectionOrdering.Matching);
         var dictionaryMultipleBatch = multipleKeys[CoverageValueThree].Batch!;
         await Assert.That(CopyBatchItems(dictionaryMultipleBatch)).IsEquivalentTo([northBatch, eastBatch]);
 

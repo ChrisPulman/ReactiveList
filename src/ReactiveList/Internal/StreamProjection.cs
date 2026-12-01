@@ -593,20 +593,28 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         }
 
         var anomaly = false;
-        for (var i = 0; i < batch.Count; i++)
+        Target.BeginBatch(batch.Count);
+        try
         {
-            var item = _select(batch.Items[i]);
-            if (adding)
+            for (var i = 0; i < batch.Count; i++)
             {
-                if (_rules.Matches(item))
+                var item = _select(batch.Items[i]);
+                if (adding)
                 {
-                    Target.Add(item);
+                    if (_rules.Matches(item))
+                    {
+                        Target.Add(item);
+                    }
+                }
+                else if (!RemoveOne(item) && _source is not null && _rules.Matches(item))
+                {
+                    anomaly = true;
                 }
             }
-            else if (!RemoveOne(item) && _source is not null && _rules.Matches(item))
-            {
-                anomaly = true;
-            }
+        }
+        finally
+        {
+            Target.EndBatch();
         }
 
         _sourceCount += adding ? batch.Count : -batch.Count;

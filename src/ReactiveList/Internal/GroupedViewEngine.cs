@@ -61,6 +61,18 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     public void Dispose() => _pump.Dispose();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchStarted(int size)
+    {
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchEnded()
+    {
+    }
+
+    /// <inheritdoc/>
     public void ItemsInserted(int index, int count)
     {
         for (var i = index; i < index + count; i++)

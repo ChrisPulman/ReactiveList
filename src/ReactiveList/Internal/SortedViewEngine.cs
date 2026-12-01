@@ -54,6 +54,14 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     public void Dispose() => _pump.Dispose();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchStarted(int size) => Sorted.BeginBatch(size);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void BatchEnded() => Sorted.EndBatch();
+
+    /// <inheritdoc/>
     public void ItemsInserted(int index, int count)
     {
         if (count > BatchObservableCollection<T>.ResetThreshold)

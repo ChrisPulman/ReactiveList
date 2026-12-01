@@ -21,7 +21,7 @@ namespace ReactiveList.Views;
 /// when its contents are updated. Thread safety is provided for UI-bound scenarios by observing updates on the
 /// specified scheduler.</remarks>
 [System.Diagnostics.DebuggerDisplay("DynamicReactiveView: {Items}")]
-public class DynamicReactiveView<T> : INotifyPropertyChanged, IReactiveView<DynamicReactiveView<T>, T>
+public sealed class DynamicReactiveView<T> : INotifyPropertyChanged, IReactiveView<DynamicReactiveView<T>, T>
 where T : notnull
 {
     /// <summary>The name of the property raised after the view changes.</summary>
@@ -90,6 +90,19 @@ where T : notnull
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
+    /// <summary>Gets or sets the size above which one applied batch raises a single reset instead of one notification per item.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    /// <remarks>The default is <see cref="int.MaxValue"/>, so every changed item raises its own notification. A larger batch updates the collection first and then raises one reset.</remarks>
+    public int BatchResetLimit
+    {
+        get => _projection.Target.ResetLimit;
+        set
+        {
+            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
+            _projection.Target.ResetLimit = value;
+        }
+    }
+
     /// <summary>Gets a read-only, observable collection of items of type T.</summary>
     /// <remarks>The collection reflects changes to the underlying data source and notifies observers of any
     /// modifications. Items cannot be added to or removed from this collection directly.</remarks>
@@ -122,23 +135,7 @@ where T : notnull
     /// perform other cleanup operations. After calling Dispose, the object should not be used further.</remarks>
     public void Dispose()
     {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    /// <summary>Releases the unmanaged resources used by the object and optionally releases the managed resources.</summary>
-    /// <param name="disposing">true to release both managed and unmanaged resources; false to release only unmanaged resources.</param>
-    /// <remarks>This method is called by public Dispose methods and the finalizer. When disposing is true,
-    /// this method releases all resources held by managed objects. When disposing is false, only unmanaged resources
-    /// are released. Override this method to release resources specific to the derived class.</remarks>
-    protected virtual void Dispose(bool disposing)
-    {
         if (Interlocked.Exchange(ref _disposedValue, 1) != 0)
-        {
-            return;
-        }
-
-        if (!disposing)
         {
             return;
         }
