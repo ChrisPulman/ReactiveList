@@ -1,25 +1,27 @@
 <Solution>
-  <Folder Name="/Benchmarks/">
-    <Project Path="ReactiveList.Benchmarks/ReactiveList.Benchmarks.csproj" />
-  </Folder>
-  <Folder Name="/SolutionConfig/">
+  <Folder Name="/Solution Items/">
     <File Path="../.editorconfig" />
+    <File Path="../.gitattributes" />
     <File Path="../.gitignore" />
-    <File Path="../Directory.Build.props" />
-    <File Path="../Directory.Packages.props" />
     <File Path="../LICENSE" />
     <File Path="../README.md" />
-    <File Path="../stylecop.json" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Build.targets" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="testconfig.json" />
   </Folder>
-  <Folder Name="/Tests/">
-    <Project Path="ReactiveList.Reactive.Test/ReactiveList.Reactive.Tests.csproj" />
-    <Project Path="ReactiveList.Test/ReactiveList.Tests.csproj" />
-    <Project Path="ReactiveListTestApp.Tests/ReactiveListTestApp.Tests.csproj" />
+  <Folder Name="/benchmarks/">
+    <Project Path="benchmarks/ReactiveList.Benchmarks/ReactiveList.Benchmarks.csproj" />
   </Folder>
-  <Project Path="../build/_build.csproj">
-    <Build Project="false" />
-  </Project>
+  <Folder Name="/examples/">
+    <Project Path="examples/ReactiveListTestApp/ReactiveListTestApp.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ReactiveList.Reactive.Tests/ReactiveList.Reactive.Tests.csproj" />
+    <Project Path="tests/ReactiveList.Tests/ReactiveList.Tests.csproj" />
+    <Project Path="tests/ReactiveListTestApp.Tests/ReactiveListTestApp.Tests.csproj" />
+  </Folder>
   <Project Path="ReactiveList.Reactive/ReactiveList.Reactive.csproj" />
   <Project Path="ReactiveList/ReactiveList.csproj" />
-  <Project Path="ReactiveListTestApp/ReactiveListTestApp.csproj" />
 </Solution>

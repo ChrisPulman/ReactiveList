@@ -1,19 +1,22 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>A pooled version of <see cref="EditableListWrapper{T}"/> that supports reuse through object pooling.</summary>
 /// <typeparam name="T">The type of elements in the wrapped list.</typeparam>
+/// <param name="list">The underlying list to wrap.</param>
+/// <param name="observableCollection">The observable collection to keep in sync (optional).</param>
 /// <remarks>
 /// Initializes a new instance of the <see cref="PooledEditableListWrapper{T}"/> class.
 /// </remarks>
-/// <param name="list">The underlying list to wrap.</param>
-/// <param name="observableCollection">The observable collection to keep in sync (optional).</param>
+[System.Diagnostics.DebuggerDisplay("PooledEditableListWrapper: {Count}")]
 public sealed class PooledEditableListWrapper<T>(List<T> list, ObservableCollection<T>? observableCollection = null) : IEditableList<T>, IResettable, IDisposable
 {
     /// <summary>The wrapped list, or <see langword="null"/> after this wrapper is returned.</summary>
@@ -114,6 +117,7 @@ public sealed class PooledEditableListWrapper<T>(List<T> list, ObservableCollect
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <inheritdoc/>
@@ -199,6 +203,7 @@ public sealed class PooledEditableListWrapper<T>(List<T> list, ObservableCollect
     }
 
     /// <summary>Throws an <see cref="ObjectDisposedException"/> when the wrapper is no longer usable.</summary>
+    /// <exception cref="ObjectDisposedException">Thrown when this wrapper has been returned to the pool.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void ThrowIfReturned()
     {

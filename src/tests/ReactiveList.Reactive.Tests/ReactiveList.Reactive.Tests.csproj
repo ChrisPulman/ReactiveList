@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>$(ReactiveListTestTargets)</TargetFrameworks>
+    <IsPackable>false</IsPackable>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <GenerateRuntimeConfigDevFile>true</GenerateRuntimeConfigDevFile>
+    <DefineConstants>$(DefineConstants);REACTIVELIST_REACTIVE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\ReactiveList.Reactive\ReactiveList.Reactive.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="System.Reactive.Linq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\ReactiveList.Tests\ModuleInitializerAttribute.cs" Link="ModuleInitializerAttribute.cs" />
+    <Compile Include="..\ReactiveList.Tests\ExpectedSequences.cs" Link="Shared\ExpectedSequences.cs" />
+    <Compile Include="..\ReactiveList.Tests\TestSequences.cs" Link="Shared\TestSequences.cs" />
+    <Compile Include="..\ReactiveList.Tests\TestData.cs" Link="Shared\TestData.cs" />
+    <Compile Include="..\ReactiveList.Tests\CacheActionTests.cs" Link="Shared\CacheActionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\CacheActionHelperTests.cs" Link="Shared\CacheActionHelperTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\CacheNotifyTests.cs" Link="Shared\CacheNotifyTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\EditableListWrapperPoolTests.cs" Link="Shared\EditableListWrapperPoolTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\EditableListWrapperTests.cs" Link="Shared\EditableListWrapperTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\PooledBatchTests.cs" Link="Shared\PooledBatchTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuadCollectionCoverageTests.cs" Link="Shared\QuadCollectionCoverageTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryCollectionCoverageTests.cs" Link="Shared\QuaternaryCollectionCoverageTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryTests.cs" Link="Shared\QuaternaryDictionaryTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryListTests.cs" Link="Shared\QuaternaryListTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\Reactive2DListTests.cs" Link="Shared\Reactive2DListTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListAddTests.cs" Link="Shared\ReactiveListAddTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListEditTests.cs" Link="Shared\ReactiveListEditTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListMoveTests.cs" Link="Shared\ReactiveListMoveTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListRemoveTests.cs" Link="Shared\ReactiveListRemoveTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListSerializationTests.cs" Link="Shared\ReactiveListSerializationTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListVersionTests.cs" Link="Shared\ReactiveListVersionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SecondaryIndexTests.cs" Link="Shared\SecondaryIndexTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListConnectTests.cs" Link="Shared\ReactiveListConnectTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListCoverageTests.cs" Link="Shared\ReactiveListCoverageTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListExtensionsTests.cs" Link="Shared\ReactiveListExtensionsTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListExtensionsAdditionalTests.cs" Link="Shared\ReactiveListExtensionsAdditionalTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListNotificationComplianceTests.cs" Link="Shared\ReactiveListNotificationComplianceTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveViewTests.cs" Link="Shared\ReactiveViewTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewToPropertyTests.cs" Link="Shared\ViewToPropertyTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewCoverageTests.cs" Link="Shared\ViewCoverageTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ExtensionCoverageTests.cs" Link="Shared\ExtensionCoverageTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryExtensionsTests.cs" Link="Shared\QuaternaryExtensionsTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryExtensionsTests.cs" Link="Shared\QuaternaryDictionaryExtensionsTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryExtensionsAdditionalTests.cs" Link="Shared\QuaternaryExtensionsAdditionalTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveContractTests.cs" Link="Shared\ReactiveContractTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveViewNotificationTests.cs" Link="Shared\ReactiveViewNotificationTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewFactoryContractTests.cs" Link="Shared\ViewFactoryContractTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewChangeBufferTests.cs" Link="Shared\ViewChangeBufferTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveViewStreamTests.cs" Link="Shared\ReactiveViewStreamTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\CoreCoverageTests.cs" Link="Shared\CoreCoverageTests.cs" />
+  </ItemGroup>
+
+</Project>

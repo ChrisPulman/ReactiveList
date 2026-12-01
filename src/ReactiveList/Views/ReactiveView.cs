@@ -1,23 +1,26 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Views;
+namespace ReactiveList.Reactive.Views;
 #else
-namespace CP.Primitives.Views;
+namespace ReactiveList.Views;
 #endif
 /// <summary>
 /// Represents a dynamic, filtered, and observable view over a collection that updates in response to changes from an
 /// observable data stream.
 /// </summary>
+/// <typeparam name="T">The type of items contained in the view. Must be non-nullable.</typeparam>
 /// <remarks>ReactiveView of T maintains a live, read-only collection that reflects both an initial snapshot and
 /// ongoing changes from an observable source. The view automatically applies a filter to all items and batches updates
 /// to optimize UI responsiveness. This class is designed for scenarios where a UI or other consumer needs to observe a
 /// collection that changes over time, such as in MVVM applications. The view raises property change notifications when
 /// its contents are updated. Thread safety is provided for UI-bound scenarios by observing updates on the current
 /// synchronization context.</remarks>
-/// <typeparam name="T">The type of items contained in the view. Must be non-nullable.</typeparam>
+[System.Diagnostics.DebuggerDisplay("ReactiveView: {Items}")]
 public class ReactiveView<T> : INotifyPropertyChanged, IReactiveView<ReactiveView<T>, T>
 where T : notnull
 {
@@ -31,16 +34,12 @@ where T : notnull
     private TypedNotificationRelay<PropertyChangedEventArgs, PropertyChangedEventHandler>? _propertyChangedRelay;
 
     /// <summary>Indicates whether this view has been disposed.</summary>
-    private bool _disposedValue;
+    private int _disposedValue;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ReactiveView{T}"/> class, providing a filtered, observable, and throttled view over.
     /// a stream of cache notifications and an optional initial snapshot.
     /// </summary>
-    /// <remarks>The view is populated with items from the initial snapshot that satisfy the filter, and then
-    /// kept up to date by subscribing to the provided stream. Notifications from the stream are buffered according to
-    /// the specified throttle interval and processed on the given scheduler. This design helps reduce UI update
-    /// frequency and ensures thread-safe updates when used with UI frameworks.</remarks>
     /// <param name="stream">An observable sequence of cache notifications to monitor for changes. Cannot be null.</param>
     /// <param name="snapshot">An optional initial collection of items to populate the view before processing the stream. Only items matching
     /// the filter are included.</param>
@@ -49,6 +48,10 @@ where T : notnull
     /// <param name="sheduler">The scheduler on which to observe and process batched notifications, typically used to marshal updates to the
     /// appropriate thread (such as the UI thread).</param>
     /// <exception cref="ArgumentNullException">Thrown if stream or filter is null.</exception>
+    /// <remarks>The view is populated with items from the initial snapshot that satisfy the filter, and then
+    /// kept up to date by subscribing to the provided stream. Notifications from the stream are buffered according to
+    /// the specified throttle interval and processed on the given scheduler. This design helps reduce UI update
+    /// frequency and ensures thread-safe updates when used with UI frameworks.</remarks>
 #if NET8_0_OR_GREATER
     public ReactiveView(IObservable<CacheNotify<T>> stream, IEnumerable<T> snapshot, Func<T, bool> filter, in TimeSpan throttle, ISequencer sheduler)
 #else
@@ -109,11 +112,11 @@ where T : notnull
     public ReadOnlyObservableCollection<T> Items { get; }
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="ReactiveView{T}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
+    /// <remarks>This method is typically used to bind the internal collection to an external property, such
+    /// as a view model property, in a reactive UI pattern.</remarks>
     public ReactiveView<T> ToProperty(Action<ReadOnlyObservableCollection<T>> propertySetter)
     {
         ThrowHelper.ThrowIfNull(propertySetter);
@@ -123,11 +126,11 @@ where T : notnull
     }
 
     /// <summary>Returns the current instance and assigns the underlying items collection to the specified output parameter.</summary>
+    /// <param name="collection">When the method returns, contains a read-only observable collection of items managed by this view.</param>
+    /// <returns>The current instance of <see cref="ReactiveView{T}"/>.</returns>
     /// <remarks>This method provides direct access to the underlying items collection without modifying the
     /// state of the view. The returned collection reflects the current contents and updates automatically as the view
     /// changes.</remarks>
-    /// <param name="collection">When the method returns, contains a read-only observable collection of items managed by this view.</param>
-    /// <returns>The current instance of <see cref="ReactiveView{T}"/>.</returns>
     public ReactiveView<T> ToProperty(out ReadOnlyObservableCollection<T> collection)
     {
         collection = Items;
@@ -145,13 +148,13 @@ where T : notnull
     }
 
     /// <summary>Releases the unmanaged resources used by the object and optionally releases the managed resources.</summary>
+    /// <param name="disposing">true to release both managed and unmanaged resources; false to release only unmanaged resources.</param>
     /// <remarks>This method is called by public Dispose methods and the finalizer. When disposing is true,
     /// this method releases all resources held by managed objects. When disposing is false, only unmanaged resources
     /// are released. Override this method to release resources specific to the derived class.</remarks>
-    /// <param name="disposing">true to release both managed and unmanaged resources; false to release only unmanaged resources.</param>
     protected virtual void Dispose(bool disposing)
     {
-        if (_disposedValue)
+        if (Interlocked.Exchange(ref _disposedValue, 1) != 0)
         {
             return;
         }
@@ -160,8 +163,6 @@ where T : notnull
         {
             _state.Dispose();
         }
-
-        _disposedValue = true;
     }
 
     /// <summary>Owns the mutable data and active subscription used by the facade.</summary>
@@ -220,6 +221,7 @@ where T : notnull
                 .Subscribe(HandleBatch);
 
         /// <summary>Disposes the active source subscription.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Dispose() => _subscription?.Dispose();
 
         /// <summary>Processes a buffered source batch and returns any pooled payloads.</summary>

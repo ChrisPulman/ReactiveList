@@ -1,11 +1,13 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Views;
+namespace ReactiveList.Reactive.Views;
 #else
-namespace CP.Primitives.Views;
+namespace ReactiveList.Views;
 #endif
 /// <summary>
 /// Provides a reactive view over a <see cref="QuaternaryDictionary{TKey, TValue}"/> filtered by secondary index keys
@@ -14,6 +16,7 @@ namespace CP.Primitives.Views;
 /// </summary>
 /// <typeparam name="TKey">The type of keys in the dictionary.</typeparam>
 /// <typeparam name="TValue">The type of values in the dictionary.</typeparam>
+[System.Diagnostics.DebuggerDisplay("DynamicSecondaryIndexDictionaryReactiveView: {Count}")]
 public sealed class DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue> :
     IReadOnlyList<KeyValuePair<TKey, TValue>>,
     INotifyCollectionChanged,
@@ -56,6 +59,7 @@ where TKey : notnull
     /// <param name="indexName">The name of the secondary index.</param>
     /// <param name="getValuesByIndex">The delegate used to retrieve values for a boxed secondary index key.</param>
     /// <param name="valueMatchesIndex">The delegate used to validate current secondary-index membership.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
     private DynamicSecondaryIndexDictionaryReactiveView(
         QuaternaryDictionary<TKey, TValue> source,
         string indexName,
@@ -124,9 +128,11 @@ where TKey : notnull
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() => _filteredItems.GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Forces a rebuild of the filtered view from the source.</summary>
@@ -139,11 +145,11 @@ where TKey : notnull
     }
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="DynamicSecondaryIndexDictionaryReactiveView{TKey, TValue}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
+    /// <remarks>This method is typically used to bind the internal collection to an external property, such
+    /// as a view model property, in a reactive UI pattern.</remarks>
     public DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue> ToProperty(Action<ReadOnlyObservableCollection<KeyValuePair<TKey, TValue>>> propertySetter)
     {
         ThrowHelper.ThrowIfNull(propertySetter);
@@ -161,6 +167,7 @@ where TKey : notnull
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose() => _disposables.Dispose();
 
     /// <summary>Attempts to get the latest value.</summary>
@@ -333,6 +340,7 @@ where TKey : notnull
 
     /// <summary>Handles property change notifications.</summary>
     /// <param name="propertyName">The propertyName value.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void OnPropertyChanged(string propertyName) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }

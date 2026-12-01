@@ -1,17 +1,17 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>Defines methods for maintaining a secondary index that tracks changes to a collection of items.</summary>
+/// <typeparam name="T">The type of items managed by the secondary index.</typeparam>
 /// <remarks>Implementations of this interface are notified when items are added, removed, or updated in the
 /// primary collection, allowing the secondary index to stay synchronized. This interface is typically used to support
 /// efficient lookups or queries based on alternative keys or properties.</remarks>
-/// <typeparam name="T">The type of items managed by the secondary index.</typeparam>
 public interface ISecondaryIndex<T>
 {
     /// <summary>Handles logic to be performed when an item is added.</summary>

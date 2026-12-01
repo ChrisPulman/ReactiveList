@@ -1,11 +1,11 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>Provides a thread-safe object pool for reusing instances of <see cref="PooledEditableListWrapper{T}"/>.</summary>
 /// <remarks>

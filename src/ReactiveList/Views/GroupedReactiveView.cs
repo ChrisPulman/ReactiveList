@@ -1,19 +1,20 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-using CP.Reactive.Internal;
+using ReactiveList.Reactive.Internal;
 
-namespace CP.Reactive.Views;
+namespace ReactiveList.Reactive.Views;
 #else
-using CP.Primitives.Internal;
+using ReactiveList.Internal;
 
-namespace CP.Primitives.Views;
+namespace ReactiveList.Views;
 #endif
 /// <summary>Provides a grouped view over a <see cref="IReactiveList{T}"/> that automatically updates when the source list changes.</summary>
 /// <typeparam name="T">The type of elements in the view.</typeparam>
 /// <typeparam name="TKey">The type of the grouping key.</typeparam>
+[System.Diagnostics.DebuggerDisplay("GroupedReactiveView: {Count}")]
 public sealed class GroupedReactiveView<T, TKey> :
     IReadOnlyDictionary<TKey, IReadOnlyList<T>>,
     INotifyCollectionChanged,
@@ -150,29 +151,34 @@ where TKey : notnull
     /// <summary>Determines whether the view contains a group with the specified key.</summary>
     /// <param name="key">The key to locate.</param>
     /// <returns>true if the view contains a group with the key; otherwise, false.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool ContainsKey(TKey key) => _state.ContainsKey(key);
 
     /// <summary>Gets the items in the specified group, if it exists.</summary>
     /// <param name="key">The group key.</param>
     /// <param name="value">When this method returns, contains the items, if the key is found; otherwise, null.</param>
     /// <returns>true if the view contains a group with the specified key; otherwise, false.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool TryGetValue(TKey key, out IReadOnlyList<T> value) => _state.TryGetValue(key, out value);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IEnumerator<KeyValuePair<TKey, IReadOnlyList<T>>> GetEnumerator() => _state.GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Forces a rebuild of the grouped view from the source.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Refresh() => _state.Refresh();
 
     /// <summary>Assigns the current collection of groups to a property using the specified setter action.</summary>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of groups. Cannot be null.</param>
     /// <returns>The current instance of <see cref="GroupedReactiveView{T, TKey}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
+    /// <remarks>This method is typically used to bind the internal collection to an external property, such
+    /// as a view model property, in a reactive UI pattern.</remarks>
     public GroupedReactiveView<T, TKey> ToProperty(Action<ReadOnlyObservableCollection<ReactiveGroup<TKey, T>>> propertySetter)
     {
 #if NET8_0_OR_GREATER
@@ -197,6 +203,7 @@ where TKey : notnull
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose() => _state.Dispose();
 
     /// <summary>Owns the mutable grouped view after construction has completed.</summary>
@@ -231,6 +238,7 @@ where TKey : notnull
         /// <param name="keySelector">A function to extract the grouping key.</param>
         /// <param name="scheduler">The scheduler for dispatching updates.</param>
         /// <param name="throttle">The throttle duration for updates.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
         internal State(
             IReactiveList<T> source,
             Func<T, TKey> keySelector,
@@ -266,6 +274,7 @@ where TKey : notnull
         /// <summary>Gets the items in the specified group.</summary>
         /// <param name="key">The group key.</param>
         /// <returns>The items in the group.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ObservableCollection<T> GetItems(TKey key) => _groups[key];
 
         /// <summary>Starts collection forwarding and source observation after state construction.</summary>
@@ -288,6 +297,7 @@ where TKey : notnull
         /// <summary>Determines whether a group exists.</summary>
         /// <param name="key">The group key.</param>
         /// <returns><see langword="true"/> when the group exists; otherwise, <see langword="false"/>.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal bool ContainsKey(TKey key) => _groups.ContainsKey(key);
 
         /// <summary>Gets a group when it exists.</summary>
@@ -308,6 +318,7 @@ where TKey : notnull
 
         /// <summary>Returns an enumerator over the groups.</summary>
         /// <returns>An enumerator over the groups.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal IEnumerator<KeyValuePair<TKey, IReadOnlyList<T>>> GetEnumerator() => EnumerateGroups().GetEnumerator();
 
         /// <summary>Rebuilds the view from the current source state.</summary>
@@ -320,6 +331,7 @@ where TKey : notnull
         }
 
         /// <summary>Disposes the source subscription.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Dispose() => _disposables.Dispose();
 
         /// <summary>Handles source change notifications.</summary>
@@ -440,11 +452,13 @@ where TKey : notnull
             for (var i = 0; i < _groupCollection.Count; i++)
             {
                 var candidate = _groupCollection[i];
-                if (comparer.Equals(candidate.Key, key))
+                if (!comparer.Equals(candidate.Key, key))
                 {
-                    reactiveGroup = candidate;
-                    break;
+                    continue;
                 }
+
+                reactiveGroup = candidate;
+                break;
             }
 
             if (reactiveGroup is null)
@@ -490,6 +504,7 @@ where TKey : notnull
         /// <summary>Forwards collection changes from the mutable collection.</summary>
         /// <param name="sender">The originating collection.</param>
         /// <param name="eventArgs">The collection change event data.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs) =>
             CollectionChanged?.Invoke(sender, eventArgs);
     }

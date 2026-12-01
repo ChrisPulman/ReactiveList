@@ -1,180 +1,127 @@
+<div align="center">
+
+<a href="https://github.com/reactiveui/ReactiveList"><img src="images/logo_256.png" alt="ReactiveList" width="128"></a>
+
 # ReactiveList
 
-[![NuGet](https://img.shields.io/nuget/v/ReactiveList.svg?style=flat-square)](https://www.nuget.org/packages/ReactiveList/)
-[![NuGet Downloads](https://img.shields.io/nuget/dt/ReactiveList.svg?style=flat-square)](https://www.nuget.org/packages/ReactiveList/)
-[![License](https://img.shields.io/github/license/ChrisPulman/ReactiveList.svg?style=flat-square)](LICENSE)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/ChrisPulman/ReactiveList/BuildDeploy.yml?branch=main&style=flat-square)](https://github.com/ChrisPulman/ReactiveList/actions)
+**Fast, thread-safe observable collections and live views for .NET.**
 
+[![Build](https://img.shields.io/github/actions/workflow/status/reactiveui/ReactiveList/ci-build.yml?branch=main&label=build&logo=githubactions&logoColor=white)](https://github.com/reactiveui/ReactiveList/actions/workflows/ci-build.yml)
+[![NuGet](https://img.shields.io/nuget/v/ReactiveList?label=nuget&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/ReactiveList)
+[![Downloads](https://img.shields.io/nuget/dt/ReactiveList?label=downloads&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/ReactiveList)
+[![Coverage](https://img.shields.io/codecov/c/github/reactiveui/ReactiveList?label=coverage&logo=codecov&logoColor=white)](https://codecov.io/gh/reactiveui/ReactiveList)
+[![License](https://img.shields.io/github/license/reactiveui/ReactiveList?color=blue)](https://github.com/reactiveui/ReactiveList/blob/main/LICENSE)
+[![Discussions](https://img.shields.io/badge/discussions-ask%20a%20question-8A2BE2?logo=github&logoColor=white)](https://github.com/reactiveui/ReactiveList/discussions)
 
-ReactiveList is a high-performance, thread-safe observable collection library for .NET. It provides list, dictionary, sharded, indexed, and view-based collection types that publish change streams for UI binding, reactive workflows, live data processing, and low-allocation batch operations.
+</div>
 
+ReactiveList gives you lists, dictionaries, and live views that push updates as their items change. An observable collection is a collection you can subscribe to. When code adds, edits, moves, or removes items, the collection sends each change to your subscribers and UI bindings.
 
-<p align="center">
-  <img src="Images/HeroImage.png" alt="ReactiveList V5 dual package configuration" width="500" />
-</p>
+Every collection is thread-safe and avoids reflection at run time, so it works with trimming and Native AOT on modern .NET.
 
-
-## V5.0.x Breaking Change
-
-ReactiveList V5.0.x introduces a dual package configuration and changes the base namespaces.
-
-This is a breaking change from ReactiveList V4.x.x.
-
-| V5 package | Dependency model | Base namespace | Scheduler type | Use when |
-| --- | --- | --- | --- | --- |
-| `ReactiveList` | `ReactiveUI.Primitives` | `CP.Primitives.*` | `ReactiveUI.Primitives.Concurrency.ISequencer` | You want the lean ReactiveUI.Primitives package without a System.Reactive dependency. |
-| `ReactiveList.Reactive` | `ReactiveUI.Primitives.Reactive` and `System.Reactive` | `CP.Reactive.*` | `System.Reactive.Concurrency.IScheduler` | You already use System.Reactive and want Rx scheduler conventions in public APIs. |
-
-Do not mix the two package variants in the same pipeline casually. Their namespaces and scheduler conventions are deliberately different. If an application needs both, keep a clear boundary between the lean `CP.Primitives.*` code and the System.Reactive `CP.Reactive.*` code.
+Supported targets: `net10.0`, `net11.0`, `net47`, `net471`, `net472`, `net48`, and `net481`.
 
 ## Contents
 
-- [Installation](#installation)
-- [Package Selection](#package-selection)
-- [Migration From V4.x.x To V5.x.x](#migration-from-v4xx-to-v5xx)
-- [Quick Start](#quick-start)
+- [Install](#install)
+- [Package selection](#package-selection)
+- [Migrating to v7.0](#migrating-to-v70)
+- [Quick start](#quick-start)
 - [Using R3](#using-r3)
-- [Core Concepts](#core-concepts)
+- [Core concepts](#core-concepts)
 - [Collections](#collections)
 - [Views](#views)
-- [Extension Methods](#extension-methods)
-- [API Reference](#api-reference)
-- [Thread Safety](#thread-safety)
+- [Extension methods](#extension-methods)
+- [API overview](#api-overview)
+- [Thread safety](#thread-safety)
 - [Performance](#performance)
-- [Target Frameworks](#target-frameworks)
-- [Validation](#validation)
-- [License](#license)
+- [Building and testing](#building-and-testing)
+- [Core team](#core-team)
+- [Contribute](#contribute)
+- [Sponsors](#sponsors)
 
-## Installation
+## Install
 
-Lean primitives package:
+Install the lean package when you do not need `System.Reactive`:
 
-```shell
-dotnet add package ReactiveList --version 5.0.*
+```bash
+dotnet add package ReactiveList
 ```
 
-System.Reactive package:
+Install the `System.Reactive` package when your app already uses Rx schedulers and operators:
 
-```shell
-dotnet add package ReactiveList.Reactive --version 5.0.*
+```bash
+dotnet add package ReactiveList.Reactive
 ```
 
-The package dependencies are brought in automatically:
+NuGet brings in the matching runtime dependency for you:
 
 - `ReactiveList` references `ReactiveUI.Primitives`.
-- `ReactiveList.Reactive` references `ReactiveUI.Primitives.Reactive`, which references `System.Reactive`.
+- `ReactiveList.Reactive` references `ReactiveUI.Primitives.Reactive` and `System.Reactive`.
 
-## Package Selection
+## Package selection
 
-Use only one variant unless you have a specific interop boundary.
+Reference one package in a project, not both. Each package uses its own root namespace and scheduling type.
 
-### Lean Package
+A sequencer (`ISequencer`) decides when and on which thread work runs in `ReactiveUI.Primitives`. In `System.Reactive`, an `IScheduler` does the same job.
+
+| Package | Dependency | Root namespace | Scheduler type | Use when |
+| --- | --- | --- | --- | --- |
+| `ReactiveList` | `ReactiveUI.Primitives` | `ReactiveList.*` | `ReactiveUI.Primitives.Concurrency.ISequencer` | You want standard .NET `IObservable<T>` with no `System.Reactive` dependency, or you use R3. |
+| `ReactiveList.Reactive` | `ReactiveUI.Primitives.Reactive` and `System.Reactive` | `ReactiveList.Reactive.*` | `System.Reactive.Concurrency.IScheduler` | Your app already uses `System.Reactive` operators and `IScheduler`. |
+
+### Lean package imports
 
 ```csharp
-using CP.Primitives;
-using CP.Primitives.Collections;
-using CP.Primitives.Core;
-using CP.Primitives.Views;
+using ReactiveList;
+using ReactiveList.Collections;
+using ReactiveList.Core;
+using ReactiveList.Views;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Concurrency;
 ```
 
-Use this package when:
-
-- You want BCL `IObservable<T>` without a direct System.Reactive dependency.
-- You use `ReactiveUI.Primitives.Concurrency.ISequencer`.
-- You use `Sequencer.Default`, `Sequencer.Immediate`, or `SynchronizationContextSequencer.Current`.
-- You want the R3 bridge source generator packed by `ReactiveUI.Primitives`.
-
-### System.Reactive Package
+### System.Reactive package imports
 
 ```csharp
-using CP.Reactive;
-using CP.Reactive.Collections;
-using CP.Reactive.Core;
-using CP.Reactive.Views;
+using System.Reactive.Concurrency;
+using ReactiveList.Reactive;
+using ReactiveList.Reactive.Collections;
+using ReactiveList.Reactive.Core;
+using ReactiveList.Reactive.Views;
 using ReactiveUI.Primitives.Reactive;
-using System.Reactive.Concurrency;
 ```
 
-Use this package when:
+## Migrating to v7.0
 
-- Your application already uses System.Reactive operators and schedulers.
-- You want ReactiveList view creation APIs to accept `IScheduler`.
-- You want to use schedulers such as `ImmediateScheduler.Instance`, `CurrentThreadScheduler.Instance`, or `Scheduler.Default`.
+Version 7.0 adopts ReactiveUI namespace standards and targets `.NET 10`, `.NET 11`, and `.NET Framework 4.7` to `4.8.1`. The NuGet package names stay `ReactiveList` and `ReactiveList.Reactive`.
 
-## Migration From V4.x.x To V5.x.x
+1. Update your `using` directives to the new root namespaces:
 
-V4 code usually used `CP.Reactive.*` from the main package. In V5 you must choose the package variant first.
+| Package | v5 / v6 namespace | v7 namespace |
+| --- | --- | --- |
+| `ReactiveList` | `CP.Primitives` | `ReactiveList` |
+| `ReactiveList` | `CP.Primitives.Collections` | `ReactiveList.Collections` |
+| `ReactiveList` | `CP.Primitives.Core` | `ReactiveList.Core` |
+| `ReactiveList` | `CP.Primitives.Views` | `ReactiveList.Views` |
+| `ReactiveList.Reactive` | `CP.Reactive` | `ReactiveList.Reactive` |
+| `ReactiveList.Reactive` | `CP.Reactive.Collections` | `ReactiveList.Reactive.Collections` |
+| `ReactiveList.Reactive` | `CP.Reactive.Core` | `ReactiveList.Reactive.Core` |
+| `ReactiveList.Reactive` | `CP.Reactive.Views` | `ReactiveList.Reactive.Views` |
 
-### Option A: Move To The Lean V5 Package
+2. Rebuild your project before changing any logic. Almost every upgrade error is a namespace import.
+3. Keep `ReactiveList` and `ReactiveList.Reactive` in separate assemblies when possible. Referencing both in one file puts two `Subscribe` extension methods in scope.
 
-Use this path if you do not need System.Reactive scheduler types in your public API.
+## Quick start
 
-1. Update the package reference to `ReactiveList` V5.0.x.
-2. Replace namespaces:
-
-```text
-CP.Reactive             -> CP.Primitives
-CP.Reactive.Collections -> CP.Primitives.Collections
-CP.Reactive.Core        -> CP.Primitives.Core
-CP.Reactive.Views       -> CP.Primitives.Views
-CP.Reactive.Internal    -> CP.Primitives.Internal
-```
-
-3. Keep `ReactiveUI.Primitives` imports:
+### Lean package
 
 ```csharp
-using ReactiveUI.Primitives;
-using ReactiveUI.Primitives.Concurrency;
-using ReactiveUI.Primitives.Signals;
-```
-
-4. Keep lean scheduler usage:
-
-```csharp
-using CP.Primitives.Collections;
-using ReactiveUI.Primitives.Concurrency;
-
-var list = new ReactiveList<int>();
-using var view = list.CreateView(Sequencer.Immediate, throttleMs: 0);
-```
-
-### Option B: Keep `CP.Reactive.*` Namespaces
-
-Use this path if you want the old `CP.Reactive.*` namespace shape and System.Reactive scheduler conventions.
-
-1. Replace the package reference with `ReactiveList.Reactive` V5.0.x.
-2. Keep `CP.Reactive.*` namespaces.
-3. Replace `ReactiveUI.Primitives.Concurrency.ISequencer` schedulers with `System.Reactive.Concurrency.IScheduler`.
-4. Replace lean scheduler values with System.Reactive schedulers:
-
-```csharp
-using CP.Reactive.Collections;
-using System.Reactive.Concurrency;
-
-var list = new ReactiveList<int>();
-using var view = list.CreateView(ImmediateScheduler.Instance, throttleMs: 0);
-```
-
-### Common Migration Checks
-
-- Update global usings and aliases first.
-- Rebuild before changing behavior. Most migration errors are namespace or scheduler-type errors.
-- Avoid referencing both package variants in a single test assembly unless you fully qualify imports. Extension methods from `ReactiveUI.Primitives` and `System.Reactive` can otherwise create ambiguous `Subscribe` calls.
-- Update UI code to use the scheduler type from the selected package.
-- Update documentation and samples to say `CP.Primitives.*` for the lean package and `CP.Reactive.*` for the System.Reactive package.
-
-## Quick Start
-
-### Lean Package Example
-
-```csharp
-using CP.Primitives.Collections;
-using CP.Primitives.Core;
+using ReactiveList.Collections;
+using ReactiveList.Core;
 using ReactiveUI.Primitives;
 
-var orders = new ReactiveList<Order>();
+using var orders = new ReactiveList<Order>();
 
 using var subscription = orders.Stream.Subscribe(notification =>
 {
@@ -190,15 +137,15 @@ orders.AddRange([new Order(2, 40.00m), new Order(3, 75.00m)]);
 public sealed record Order(int Id, decimal Amount);
 ```
 
-### System.Reactive Package Example
+### System.Reactive package
 
 ```csharp
-using CP.Reactive.Collections;
-using CP.Reactive.Core;
-using System;
 using System.Reactive.Concurrency;
+using ReactiveList.Reactive;
+using ReactiveList.Reactive.Collections;
+using ReactiveList.Reactive.Core;
 
-var orders = new ReactiveList<Order>();
+using var orders = new ReactiveList<Order>();
 
 using var subscription = orders.Stream.Subscribe(notification =>
 {
@@ -214,350 +161,160 @@ using var view = orders.CreateView(ImmediateScheduler.Instance, throttleMs: 0);
 public sealed record Order(int Id, decimal Amount);
 ```
 
-### Batch Edit
+### Batch edits
+
+`Edit` groups multiple list changes into one transaction and sends a single batch notification when your callback finishes.
 
 ```csharp
-using CP.Primitives.Collections;
+using ReactiveList.Collections;
 
-var list = new ReactiveList<string>();
+using var list = new ReactiveList<string>();
 
 list.Edit(editor =>
 {
     editor.Add("alpha");
     editor.Add("beta");
     editor.Insert(1, "middle");
-    editor.Remove("alpha");
+    _ = editor.Remove("alpha");
 });
 ```
 
-`Edit` batches collection mutations and emits one batch notification after the transaction completes.
-
 ## Using R3
 
-ReactiveList does not require R3, but the lean `ReactiveList` package depends on `ReactiveUI.Primitives`, which packs the ReactiveUI.Primitives R3 bridge source generator as an analyzer. Do not add `ReactiveUI.Primitives.R3Bridge.Generator` directly.
+ReactiveList does not require R3. When your project references both `ReactiveList` and `R3`, add the `ReactiveUI.Primitives` R3 bridge generator to convert streams at your application boundary:
 
-To use R3:
-
-```shell
-dotnet add package ReactiveList --version 5.0.*
+```bash
+dotnet add package ReactiveList
 dotnet add package R3
+dotnet add package ReactiveUI.Primitives.R3Bridge.Generator
 ```
 
-Then import the generated bridge namespace:
+Import `ReactiveUI.Primitives.R3Bridge` to convert between `IObservable<T>` and `R3.Observable<T>`:
 
 ```csharp
-using CP.Primitives.Collections;
-using ReactiveUI.Primitives.R3Bridge;
-
-var list = new ReactiveList<int>();
-
-// System.IObservable<CacheNotify<int>> -> R3.Observable<CacheNotify<int>>
-var r3Stream = list.Stream.AsR3Observable();
-```
-
-The source generator emits bridge methods only when the consumer assembly references the required R3 symbols:
-
-| R3 symbol availability | Generated bridge methods |
-| --- | --- |
-| `R3.Observable<T>` and `System.IObservable<T>` | `AsPrimitivesSignal<T>(this R3.Observable<T>)`, `AsR3Observable<T>(this System.IObservable<T>)` |
-| `R3.Observable<T>` and `ReactiveUI.Primitives.Async.IObservableAsync<T>` | `AsPrimitivesAsyncObservable<T>(this R3.Observable<T>)`, `AsR3Observable<T>(this IObservableAsync<T>)` |
-| `R3Async.AsyncObservable<T>` and `IObservableAsync<T>` | `AsPrimitivesAsyncObservable<T>(this R3Async.AsyncObservable<T>)`, `AsR3AsyncObservable<T>(this IObservableAsync<T>)` |
-
-Use bridges at the edge of your application. Keep the internal pipeline in one model after conversion.
-
-Example with an R3 filter stream:
-
-```csharp
-using CP.Primitives.Collections;
+using ReactiveList;
+using ReactiveList.Collections;
 using ReactiveUI.Primitives.Concurrency;
 using ReactiveUI.Primitives.R3Bridge;
 
-var list = new ReactiveList<Product>();
+using var list = new ReactiveList<Product>();
 
-R3.Observable<Func<Product, bool>> r3Filter = GetFilterObservable();
-var primitivesFilter = r3Filter.AsPrimitivesSignal();
+// Convert the collection stream to an R3 Observable.
+R3.Observable<ReactiveList.Core.CacheNotify<Product>> r3Stream = list.Stream.AsR3Observable();
 
-using var view = list.CreateView(primitivesFilter, Sequencer.Immediate, throttleMs: 0);
-
-static R3.Observable<Func<Product, bool>> GetFilterObservable() =>
-    R3.Observable.Return<Func<Product, bool>>(product => product.IsActive);
+// Convert an R3 filter stream to an IObservable<Func<Product, bool>> for a live view.
+R3.Observable<Func<Product, bool>> r3Filter = R3.Observable.Return<Func<Product, bool>>(p => p.IsActive);
+using var view = list.CreateView(r3Filter.AsPrimitivesSignal(), Sequencer.Immediate, throttleMs: 0);
 
 public sealed record Product(string Name, bool IsActive);
 ```
 
-For System.Reactive-first projects, prefer `ReactiveList.Reactive`. Use R3 conversion at boundaries only if that assembly also references R3 and the required ReactiveUI.Primitives bridge symbols.
+Convert streams once at the edge of a module and keep the inner pipeline in one reactive model.
 
-## Core Concepts
+## Core concepts
 
-### Change Stream
+### Change streams
 
-Every collection exposes a stream of cache notifications:
+Every collection exposes a `Stream` property:
 
 ```csharp
 IObservable<CacheNotify<T>> Stream { get; }
 ```
 
-The stream emits `CacheNotify<T>` values for single-item, batch, clear, move, update, and refresh operations.
+You subscribe to `Stream`, and the collection pushes a `CacheNotify<T>` value each time its contents change.
 
 ### CacheNotify
 
-`CacheNotify<T>` describes a collection change.
+A cache notification (`CacheNotify<T>`) describes one change to a collection. A pooled batch (`PooledBatch<T>`) rents an array from `ArrayPool<T>` so large adds and removals avoid extra heap allocations.
 
 | Member | Meaning |
 | --- | --- |
-| `Action` | The `CacheAction` that occurred. |
-| `Item` | The current item for single-item operations. |
-| `Batch` | A pooled batch for batch operations. Dispose batches when using low-level APIs directly, or use `AutoDisposeBatches`. |
-| `CurrentIndex` | Current item index when available. |
-| `PreviousIndex` | Previous item index for move operations when available. |
-| `Previous` | Previous value for update operations. |
-
-`CacheAction` values:
-
-- `Added`
-- `Removed`
-- `Updated`
-- `Moved`
-- `Refreshed`
-- `Cleared`
-- `BatchOperation`
-- `BatchAdded`
-- `BatchRemoved`
+| `Action` | The `CacheAction` that occurred (`Added`, `Removed`, `Updated`, `Moved`, `Refreshed`, `Cleared`, `BatchOperation`, `BatchAdded`, or `BatchRemoved`). |
+| `Item` | The affected item for single-item operations. |
+| `Batch` | The `PooledBatch<T>` for batch operations. Call `AutoDisposeBatches()` or dispose the batch after reading it. |
+| `CurrentIndex` | The item's new index, or `-1` when no index applies. |
+| `PreviousIndex` | The item's old index for move operations, or `-1` when not applicable. |
+| `Previous` | The replaced item for update operations. |
 
 ### ChangeSet
 
-`ChangeSet<T>` is a compact `IReadOnlyList<Change<T>>` used for DynamicData-style processing.
+A change set (`ChangeSet<T>`) is a read-only list of `Change<T>` entries for step-by-step diff processing, similar to DynamicData. Call `ToChangeSets()` on `Stream` or `Connect()` on a collection to receive change sets.
 
-Useful members:
-
-- `Count`
-- `Adds`
-- `Removes`
-- `Updates`
-- `Moves`
-- `AsSpan()`
-- `Dispose()`
-
-`Change<T>` provides factory methods for `CreateAdd`, `CreateRemove`, `CreateUpdate`, `CreateMove`, and `CreateRefresh`.
-
-`ChangeReason` values:
-
-- `Add`
-- `Remove`
-- `Update`
-- `Move`
-- `Refresh`
-- `Clear`
+Each `Change<T>` carries a `ChangeReason` (`Add`, `Remove`, `Update`, `Move`, `Refresh`, or `Clear`) along with current and previous items and indexes. `ChangeSet<T>` exposes `Count`, `Adds`, `Removes`, `Updates`, `Moves`, and `AsSpan()`.
 
 ## Collections
 
-### ReactiveList<T>
+### `ReactiveList<T>`
 
-`ReactiveList<T>` is a thread-safe observable list implementing `IList<T>`, non-generic `IList`, `IReadOnlyList<T>`, `INotifyCollectionChanged`, `INotifyPropertyChanged`, and `IDisposable`.
+`ReactiveList<T>` is a thread-safe observable list. It implements `IList<T>`, `IList`, `IReadOnlyList<T>`, `INotifyCollectionChanged`, `INotifyPropertyChanged`, and `IDisposable`.
 
-Constructors:
-
-```csharp
-new ReactiveList<T>();
-new ReactiveList<T>(IEnumerable<T> items);
-new ReactiveList<T>(T item);
-```
-
-Properties and streams:
-
-| API | Description |
+| Member group | Key members |
 | --- | --- |
-| `Count` | Current item count. |
-| `Items` | Bindable `ReadOnlyObservableCollection<T>`. |
-| `ItemsAdded` | Last added items. |
-| `ItemsRemoved` | Last removed items. |
-| `ItemsChanged` | Last changed items. |
-| `Stream` | Unified `IObservable<CacheNotify<T>>`. |
-| `Added` | `IObservable<IEnumerable<T>>` for added items. |
-| `Removed` | `IObservable<IEnumerable<T>>` for removed items. |
-| `Changed` | `IObservable<IEnumerable<T>>` for changed items. |
-| `CurrentItems` | Emits snapshots on subscription and after changes. |
-| `Version` | Atomic modification version. |
-| `IsDisposed` | Disposal state. |
-| `IsReadOnly`, `IsFixedSize`, `IsSynchronized` | Collection compatibility members. |
+| Constructors | `new ReactiveList<T>()`, `new ReactiveList<T>(IEnumerable<T>)`, `new ReactiveList<T>(T)` |
+| State and binding | `Count`, `Items` (`ReadOnlyObservableCollection<T>`), `Version`, `IsDisposed` |
+| Streams | `Stream`, `Added`, `Removed`, `Changed`, `CurrentItems` |
+| Single-item edits | `Add`, `Insert`, `Remove`, `RemoveAt`, `Move`, `Update`, `this[int]` |
+| Bulk edits | `AddRange` (`IEnumerable<T>` or `ReadOnlySpan<T>`), `InsertRange`, `RemoveRange`, `RemoveMany`, `ReplaceAll`, `Clear`, `ClearWithoutDeallocation`, `Edit` |
+| Snapshots | `ToArray`, `CopyTo`, `AsMemory`, `AsSpan`, `GetEnumerator` |
 
-Mutation methods:
+### `Reactive2DList<T>`
 
-| API | Description |
+`Reactive2DList<T>` extends `ReactiveList<ReactiveList<T>>` to store rows and cells for grids, tables, and matrices.
+
+It adds row and cell helpers on top of `ReactiveList<T>`: `AddToInner`, `GetItem`, `SetItem`, `Insert`, `RemoveFromInner`, `ClearInner`, `Flatten`, and `TotalCount`.
+
+### `QuaternaryList<T>`
+
+`QuaternaryList<T>` splits items across four internal shards, which are separate buckets with their own reader/writer locks. Sharding lowers lock contention and reduces allocation pressure on large batches.
+
+You can attach a secondary index to a `QuaternaryList<T>`. A secondary index maps each item to a lookup key, such as category or venue, so you can read matching items or build filtered views without scanning every shard.
+
+| Member group | Key members |
 | --- | --- |
-| `Add(T)` / `Add(object?)` | Add one item. |
-| `AddRange(IEnumerable<T>)` | Add multiple items. |
-| `AddRange(ReadOnlySpan<T>)` | Add span data on modern TFMs. |
-| `Insert(int, T)` / `Insert(int, object?)` | Insert one item. |
-| `InsertRange(int, IEnumerable<T>)` | Insert multiple items. |
-| `Remove(T)` / `Remove(object?)` | Remove one item. |
-| `Remove(IEnumerable<T>)` | Remove multiple explicit items. |
-| `RemoveAt(int)` | Remove by index. |
-| `RemoveRange(int, int)` | Remove a contiguous range. |
-| `RemoveMany(Func<T, bool>)` | Remove all matching items. |
-| `Move(int, int)` | Move an item between indexes. |
-| `Update(T, T)` | Replace an existing item. |
-| `ReplaceAll(IEnumerable<T>)` | Replace the complete contents. |
-| `Clear()` | Clear and notify. |
-| `ClearWithoutDeallocation(bool notifyChange = true)` | Clear while retaining internal capacity. |
-| `Edit(Action<IEditableList<T>>)` | Batch mutations and emit a single notification. |
-| `Dispose()` | Release streams and internal resources. |
+| Mutations | `Add`, `AddRange`, `Remove`, `RemoveRange`, `RemoveMany`, `ReplaceAll`, `Edit`, `Clear` |
+| Reads | `Count`, `Contains`, `CopyTo`, `Snapshot`, `ToArray`, `Stream`, `Version` |
+| Secondary indexes | `AddIndex`, `GetItemsBySecondaryIndex`, `ItemMatchesSecondaryIndex`, `FilterBySecondaryIndex`, `CreateViewBySecondaryIndex`, `CreateDynamicViewBySecondaryIndex` |
 
-Read and copy methods:
+### `QuaternaryDictionary<TKey, TValue>`
 
-| API | Description |
+`QuaternaryDictionary<TKey, TValue>` is a four-shard observable dictionary for key-value caches, concurrent reads, bulk updates, and value-indexed queries.
+
+| Member group | Key members |
 | --- | --- |
-| Indexer `this[int]` | Get or set item by index. |
-| `Contains(T)` / `Contains(object?)` | Check membership. |
-| `IndexOf(T)` / `IndexOf(object?)` | Locate an item. |
-| `CopyTo(T[], int)`, `CopyTo(Array, int)`, `CopyTo(Span<T>)` | Copy items. |
-| `ToArray()` | Snapshot to array. |
-| `AsSpan()` | Exposes a read-only span over current storage. Use only when no concurrent writes can occur. |
-| `AsMemory()` | Snapshot as memory. |
-| `GetEnumerator()` | Enumerate a safe snapshot. |
+| Mutations | `Add`, `TryAdd`, `AddOrUpdate`, `AddRange`, `Remove`, `RemoveKeys`, `RemoveMany`, `Edit`, `Clear`, `this[TKey]` |
+| Reads | `Count`, `ContainsKey`, `TryGetValue`, `Lookup`, `Keys`, `Values`, `CopyTo`, `Stream`, `Version` |
+| Secondary indexes | `AddValueIndex`, `GetValuesBySecondaryIndex`, `ValueMatchesSecondaryIndex`, `FilterBySecondaryIndex`, `CreateViewBySecondaryIndex`, `CreateDynamicViewBySecondaryIndex` |
 
-### Reactive2DList<T>
+### Low-level shard containers
 
-`Reactive2DList<T>` derives from `ReactiveList<ReactiveList<T>>` and models rows, grids, matrices, and nested collections.
-
-Constructors:
-
-```csharp
-new Reactive2DList<T>();
-new Reactive2DList<T>(IEnumerable<IEnumerable<T>> items);
-new Reactive2DList<T>(IEnumerable<ReactiveList<T>> items);
-new Reactive2DList<T>(IEnumerable<T> items);
-new Reactive2DList<T>(ReactiveList<T> item);
-new Reactive2DList<T>(T item);
-```
-
-Additional methods:
-
-| API | Description |
-| --- | --- |
-| `AddRange(IEnumerable<IEnumerable<T>>)` | Add multiple rows. |
-| `AddRange(IEnumerable<T>)` | Add one row from values. |
-| `AddToInner(int, T)` | Add one item to a row. |
-| `AddToInner(int, IEnumerable<T>)` | Add multiple items to a row. |
-| `GetItem(int, int)` | Read a cell. |
-| `SetItem(int, int, T)` | Replace a cell. |
-| `Insert(int, T)` | Insert a row containing one item. |
-| `Insert(int, IEnumerable<T>)` | Insert a row from values. |
-| `Insert(int, IEnumerable<T>, int)` | Insert values into an existing row. |
-| `RemoveFromInner(int, int)` | Remove a cell. |
-| `ClearInner(int)` | Clear a row. |
-| `Flatten()` | Return all cells as a flat sequence. |
-| `TotalCount()` | Count all cells. |
-
-### QuaternaryList<T>
-
-`QuaternaryList<T>` is a four-shard thread-safe observable collection for large data sets, lower allocation pressure, parallel-friendly operations, and secondary-index lookups.
-
-Core APIs:
-
-| API | Description |
-| --- | --- |
-| `Add(T)` | Add one item. |
-| `AddRange(IEnumerable<T>)` | Add many items. |
-| `Remove(T)` | Remove one item. |
-| `RemoveRange(IEnumerable<T>)` | Remove many explicit items. |
-| `RemoveMany(Func<T, bool>)` | Remove matching items. |
-| `ReplaceAll(IEnumerable<T>)` | Replace all items. |
-| `Edit(Action<ICollection<T>>)` | Batch edits. |
-| `Clear()` | Clear all shards. |
-| `Contains(T)` | Check membership. |
-| `CopyTo(T[], int)` | Copy to array. |
-| `Snapshot()` | Return an immutable point-in-time list. |
-| `ToArray()` | Copy all items to an array. |
-| `Stream` | Change notification stream. |
-| `Count`, `Version`, `IsDisposed` | State and diagnostics. |
-
-Secondary index APIs:
-
-| API | Description |
-| --- | --- |
-| `AddIndex<TKey>(string, Func<T, TKey>)` | Add a named item index. |
-| `GetItemsBySecondaryIndex<TKey>(string, TKey)` | Lookup by index key. |
-| `ItemMatchesSecondaryIndex<TKey>(string, T, TKey)` | Test whether an item belongs to an index key. |
-| `FilterBySecondaryIndex` | Stream changes that match one or more index keys. |
-| `CreateViewBySecondaryIndex` | Create a live view for one or more index keys. |
-| `CreateDynamicViewBySecondaryIndex` | Create a live view whose index keys come from an observable. |
-
-### QuaternaryDictionary<TKey, TValue>
-
-`QuaternaryDictionary<TKey, TValue>` is a four-shard thread-safe observable dictionary for key-value caches, bulk writes, and value-indexed lookup.
-
-Core APIs:
-
-| API | Description |
-| --- | --- |
-| `Add(TKey, TValue)` | Add one pair. |
-| `TryAdd(TKey, TValue)` | Add when absent. |
-| `AddOrUpdate(TKey, TValue)` | Add or replace. |
-| `AddRange(IEnumerable<KeyValuePair<TKey, TValue>>)` | Add many pairs. |
-| `Remove(TKey)` | Remove by key. |
-| `Remove(KeyValuePair<TKey, TValue>)` | Remove exact pair. |
-| `RemoveKeys(IEnumerable<TKey>)` | Remove many keys. |
-| `RemoveMany(Func<KeyValuePair<TKey, TValue>, bool>)` | Remove matching pairs. |
-| `TryGetValue(TKey, out TValue)` | Lookup by key. |
-| `Lookup(TKey)` | Lookup by key with a `(HasValue, Value)` tuple result. |
-| `ContainsKey(TKey)` | Check key presence. |
-| `Contains(KeyValuePair<TKey, TValue>)` | Check exact pair. |
-| `Edit(Action<IDictionary<TKey, TValue>>)` | Batch edits. |
-| `Clear()` | Clear all shards. |
-| `CopyTo(KeyValuePair<TKey, TValue>[], int)` | Copy pairs. |
-| `Keys`, `Values`, indexer | Dictionary members. |
-| `Stream` | Change notification stream. |
-
-Secondary index APIs:
-
-| API | Description |
-| --- | --- |
-| `AddValueIndex<TIndexKey>(string, Func<TValue, TIndexKey>)` | Add a named value index. |
-| `GetValuesBySecondaryIndex<TIndexKey>(string, TIndexKey)` | Lookup values by secondary key. |
-| `ValueMatchesSecondaryIndex<TIndexKey>(string, TValue, TIndexKey)` | Test value/index membership. |
-| `CreateViewBySecondaryIndex` | Create a live dictionary view for an index key. |
-| `FilterBySecondaryIndex` | Stream matching dictionary changes. |
-| `CreateDynamicViewBySecondaryIndex` | Create a live view from observable index keys. |
-
-### Low-Level Quad Types
-
-`QuadList<T>` and `QuadDictionary<TKey, TValue>` are lower-level shard containers used by the quaternary collections. They expose direct add, remove, clear, copy, capacity, enumeration, and dispose operations. Most application code should use `QuaternaryList<T>` or `QuaternaryDictionary<TKey, TValue>` instead.
+`QuadList<T>` and `QuadDictionary<TKey, TValue>` are the single-shard storage types used inside the quaternary collections. Application code should normally use `QuaternaryList<T>` or `QuaternaryDictionary<TKey, TValue>`.
 
 ## Views
 
-Views are disposable live projections over collection streams. Dispose them when the UI or workflow no longer needs updates.
+A view is a disposable, read-only projection over a collection. It listens to the source stream, marshals updates onto your chosen sequencer or scheduler, and exposes a bindable `Items` collection (`ReadOnlyObservableCollection<T>`) or `Groups` collection. Always dispose a view when its screen or workflow closes.
 
-Common view members:
-
-- `Items`
-- `Count`
-- indexer for list-like views
-- `CollectionChanged`
-- `PropertyChanged`
-- `Refresh()`
-- `ToProperty(Action<ReadOnlyObservableCollection<T>>)`
-- `ToProperty(out ReadOnlyObservableCollection<T>)`
-- `Dispose()`
-
-| View | Purpose |
+| View type | Purpose |
 | --- | --- |
-| `ReactiveView<T>` | Basic live filtered view from stream and snapshot. |
-| `FilteredReactiveView<T>` | Static predicate filtered list view. |
-| `DynamicFilteredReactiveView<T>` | Filter predicate is supplied by an observable. |
-| `DynamicReactiveView<T>` | Query/filter based dynamic view over an `IReactiveSource<T>`. |
-| `SortedReactiveView<T>` | Sorted live list view. |
-| `GroupedReactiveView<T, TKey>` | Live `IReadOnlyDictionary<TKey, IReadOnlyList<T>>` groups. |
-| `SecondaryIndexReactiveView<TKey, TValue>` | Live dictionary-value view using a named secondary index. |
-| `DynamicSecondaryIndexReactiveView<T, TKey>` | Live list secondary-index view with observable keys. |
-| `DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue>` | Live dictionary secondary-index view with observable keys. |
+| `ReactiveView<T>` | Live filtered view built from a stream and initial snapshot. |
+| `FilteredReactiveView<T>` | List view filtered by a fixed predicate. |
+| `DynamicFilteredReactiveView<T>` | List view whose filter predicate comes from an `IObservable<Func<T, bool>>`. |
+| `DynamicReactiveView<T>` | Search or query view driven by an observable query value. |
+| `SortedReactiveView<T>` | List view kept in sorted order using an `IComparer<T>` or key selector. |
+| `GroupedReactiveView<T, TKey>` | Grouped view exposing `ReactiveGroup<TKey, T>` collections by key. |
+| `SecondaryIndexReactiveView<TKey, TValue>` | Dictionary view backed by a named secondary index. |
+| `DynamicSecondaryIndexReactiveView<T, TKey>` | List secondary-index view driven by observable keys. |
+| `DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue>` | Dictionary secondary-index view driven by observable keys. |
 
-### Disabling Throttling
+### Disabling view throttling
 
-For sorted, grouped, and secondary-index views, pass `throttleMs: 0` (or `TimeSpan.Zero` when constructing a view directly) to bypass throttling completely. Overloads without an interval retain the default 50 ms throttle. Scheduler dispatch remains enabled: use `Sequencer.Immediate` for synchronous updates, or your UI sequencer to marshal updates to the UI thread.
+Views throttle rapid updates for 50 milliseconds by default to protect UI threads during bursts. Pass `throttleMs: 0` (or `TimeSpan.Zero` on view constructors) when you want immediate updates with no timer delay.
 
 ```csharp
-using var list = new ReactiveList<int>([1, 2, 3, 4]);
+using ReactiveList;
+using ReactiveList.Collections;
+using ReactiveUI.Primitives.Concurrency;
+
+using var list = new ReactiveList<int>([4, 1, 3, 2]);
 using var sorted = list.SortBy(Comparer<int>.Default, Sequencer.Immediate, throttleMs: 0);
 
 list.Edit(items =>
@@ -566,27 +323,28 @@ list.Edit(items =>
     items.Add(5);
 });
 
-// sorted.Items is now [1, 3, 4, 5], without a delay or Refresh().
+// sorted.Items is [1, 3, 4, 5] right away.
 ```
 
-For `ReactiveList.Reactive`, use `ImmediateScheduler.Instance` instead of `Sequencer.Immediate`. Disabling view throttling does not make an asynchronous source synchronous; quaternary collection streams retain their channel-based delivery.
+> [!NOTE]
+> Passing `throttleMs: 0` removes the view timer, not the source's own delivery model. Quaternary collections still publish notifications through their background channel.
 
-### View Examples
+### Secondary-index and dynamic search views
 
 ```csharp
-using CP.Primitives;
-using CP.Primitives.Collections;
+using ReactiveList;
+using ReactiveList.Collections;
 using ReactiveUI.Primitives.Concurrency;
 using ReactiveUI.Primitives.Signals;
 
-var products = new QuaternaryList<Product>();
-products.AddIndex("ByCategory", product => product.Category);
+using var products = new QuaternaryList<Product>();
+products.AddIndex("ByCategory", static product => product.Category);
 
-using var active = products.CreateView(product => product.IsActive, Sequencer.Default);
-using var grouped = products.GroupBy(product => product.Category, Sequencer.Default);
-using var indexed = products.CreateViewBySecondaryIndex("ByCategory", "Hardware", Sequencer.Default);
+using var active = products.CreateView(static product => product.IsActive, Sequencer.Default);
+using var grouped = products.GroupBy(static product => product.Category, Sequencer.Default);
+using var hardware = products.CreateViewBySecondaryIndex("ByCategory", "Hardware", Sequencer.Default);
 
-var query = new BehaviorSignal<string>("hardware");
+using var query = new BehaviorSignal<string>("saw");
 using var search = products.CreateView(
     query,
     static (text, product) => product.Name.Contains(text, StringComparison.OrdinalIgnoreCase),
@@ -595,169 +353,152 @@ using var search = products.CreateView(
 public sealed record Product(string Name, string Category, bool IsActive);
 ```
 
-## Extension Methods
+## Extension methods
 
-### CacheNotifyExtensions
+### `CacheNotifyExtensions`
 
-These operate on `IObservable<CacheNotify<T>>`.
+Operators on `IObservable<CacheNotify<T>>`:
 
-| API | Description |
+| Method | What it does |
 | --- | --- |
-| `ToChange()` | Convert one notification to a `Change<T>`. |
-| `WhereAction(CacheAction)` | Filter by action. |
-| `WhereAdded()` / `WhereRemoved()` | Filter add/remove notifications. |
-| `SelectItems()` | Select the single current item from matching notifications. |
-| `SelectAllItems()` | Flatten single and batch item notifications. |
-| `OnItemAdded()` / `OnItemRemoved()` / `OnItemUpdated()` | Convenience item streams. |
-| `OnItemMoved()` | Stream move tuples with old and new index. |
-| `OnCleared()` | Stream clear notifications. |
-| `BufferNotifications(TimeSpan)` | Buffer notifications for a duration. |
-| `ThrottleNotifications(TimeSpan)` | Throttle notification bursts. |
-| `ObserveOnScheduler(...)` | Observe notifications on the selected scheduler/sequencer. |
-| `TransformItems(Func<T, TResult>)` | Transform item payloads. |
-| `FilterItems(Func<T, bool>)` | Filter item payloads. |
-| `AutoDisposeBatches()` | Dispose pooled batches after observation. |
-| `CountByAction()` | Count notifications by action. |
-| `ToChangeSets()` | Convert notifications to `ChangeSet<T>` streams. |
+| `WhereAction`, `WhereAdded`, `WhereRemoved` | Keeps notifications matching an action. |
+| `SelectItems`, `SelectAllItems` | Extracts single items or flattens single and batch items. |
+| `OnItemAdded`, `OnItemRemoved`, `OnItemUpdated`, `OnItemMoved`, `OnCleared` | Streams specific item events. |
+| `BufferNotifications`, `ThrottleNotifications` | Batches or throttles notification bursts over a `TimeSpan`. |
+| `ObserveOnScheduler` | Moves notifications onto an `ISequencer` or `IScheduler`. |
+| `TransformItems`, `FilterItems` | Maps or filters items inside notifications. |
+| `AutoDisposeBatches` | Disposes `PooledBatch<T>` instances after downstream observers finish reading them. |
+| `CountByAction` | Emits running counts per `CacheAction`. |
+| `ToChange`, `ToChangeSets` | Converts cache notifications into `Change<T>` or `ChangeSet<T>` values. |
 
-### ReactiveListExtensions
+### `ReactiveListExtensions`
 
-These operate on collection streams and change sets.
+Operators on collections and `IObservable<ChangeSet<T>>`:
 
-| API | Description |
+| Method | What it does |
 | --- | --- |
-| `FilterDynamic(...)` | Apply observable predicates to list or dictionary notifications. |
-| `WhereItems(Func<T, bool>)` | Filter notification items. |
-| `WhereChanges(Func<Change<T>, bool>)` | Filter changes in change sets. |
-| `WhereReason(ChangeReason)` | Filter changes by reason. |
-| `SelectChanges(...)` | Project change sets or individual changes. |
-| `OnAdd()` / `OnRemove()` / `OnUpdate()` / `OnMove()` | Stream item-level changes. |
-| `GroupByChanges(Func<T, TKey>)` | Group changes by key. |
-| `GroupingByChanges(Func<T, TKey>)` | Stream `IGrouping<TKey, Change<T>>`. |
-| `SortBy(Func<T, TKey>)` | Sort change-set payloads. |
-| `AutoRefresh(string?)` | Emit refreshes for property changes. |
-| `AutoRefresh(Expression<Func<T, object>>)` | Typed property refresh helper. |
-| `Connect()` | Connect an `IReactiveSource<T>` to change-set streams. |
-| `CreateView(...)` | Create static, dynamic, query-driven, and unfiltered views. |
-| `SortBy(...)` | Create sorted live views. |
-| `GroupBy(...)` | Create grouped live views. |
+| `Connect` | Connects an `IReactiveSource<T>` to a `ChangeSet<T>` stream starting with current items. |
+| `CreateView`, `SortBy`, `GroupBy` | Builds filtered, dynamic, sorted, or grouped live views. |
+| `FilterDynamic`, `WhereItems` | Filters notification streams with a static or observable predicate. |
+| `WhereChanges`, `WhereReason`, `SelectChanges` | Filters or projects `ChangeSet<T>` entries. |
+| `OnAdd`, `OnRemove`, `OnUpdate`, `OnMove` | Streams individual items by `ChangeReason`. |
+| `GroupByChanges`, `GroupingByChanges` | Groups change streams by key. |
+| `AutoRefresh` | Watches `INotifyPropertyChanged` items and emits refresh changes when properties update. |
 
-### QuaternaryExtensions
+### `QuaternaryExtensions`
 
-These operate on `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>`.
+Operators on `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>`:
 
-| API | Description |
+- `FilterBySecondaryIndex` filters notification streams by one or more index keys.
+- `CreateViewBySecondaryIndex` builds a live view for fixed index keys.
+- `CreateDynamicViewBySecondaryIndex` builds a live view whose index keys come from an observable sequence.
+
+## API overview
+
+| Category | Public types |
 | --- | --- |
-| `FilterBySecondaryIndex(...)` | Filter stream notifications by one or more secondary-index keys. |
-| `CreateViewBySecondaryIndex(...)` | Create live views for one or more secondary-index keys. |
-| `CreateDynamicViewBySecondaryIndex(...)` | Create live views whose index keys are supplied by an observable. |
+| Interfaces | `IReactiveSource<T>`, `IReactiveList<T>`, `IQuaternaryList<T>`, `IQuaternaryDictionary<TKey, TValue>`, `IReactiveView<TView, TItem>`, `IEditableList<T>`, `IGroupedObservable<TKey, TElement>`, `ISecondaryIndex<T>`, `IResettable`, `IQuad<T>` |
+| Core notifications | `CacheNotify<T>`, `CacheAction`, `Change<T>`, `ChangeReason`, `ChangeSet<T>`, `PooledBatch<T>` |
+| Helpers and groups | `ReactiveGroup<TKey, T>`, `SecondaryIndex<T, TKey>`, `EditableListWrapperPool`, `PooledEditableListWrapper<T>` |
 
-## API Reference
+## Thread safety
 
-### Interfaces
+Every public collection method is safe to call from multiple threads:
 
-| Interface | Purpose |
-| --- | --- |
-| `IReactiveSource<T>` | Base observable collection contract with `Stream`, enumeration, `INotifyCollectionChanged`, and disposal. |
-| `IReactiveList<T>` | `ReactiveList<T>` contract: `IList<T>`, `IList`, `IReadOnlyList<T>`, `IReactiveSource<T>`, and property notifications. |
-| `IQuaternaryList<T>` | Sharded list contract with indexing and batch edit support. |
-| `IQuaternaryDictionary<TKey, TValue>` | Sharded dictionary contract with value indexing and batch edit support. |
-| `IReactiveView<TView, TItem>` | Disposable live-view contract. |
-| `IEditableList<T>` | Edit transaction surface used by `ReactiveList<T>.Edit`. |
-| `IGroupedObservable<TKey, TElement>` | Observable grouping contract. |
-| `ISecondaryIndex<T>` | Secondary-index contract. |
-| `IResettable` | Reset contract for pooled internals. |
-| `IQuad<T>` | Lower-level shard contract. |
-
-### Core Types
-
-| Type | Purpose |
-| --- | --- |
-| `CacheNotify<T>` | One collection notification. |
-| `CacheAction` | Notification action enum. |
-| `Change<T>` | One DynamicData-style change. |
-| `ChangeReason` | Change reason enum. |
-| `ChangeSet<T>` | Compact collection of changes. |
-| `PooledBatch<T>` | Disposable pooled batch container. |
-| `ReactiveGroup<TKey, T>` | Bindable group used by grouped views. |
-| `SecondaryIndex<T, TKey>` | Named lookup index implementation. |
-| `EditableListWrapperPool` | Pool configuration and rental for edit wrappers. |
-| `PooledEditableListWrapper<T>` | Pooled edit wrapper used by transactions. |
-
-### Namespaces
-
-| Package | Root | Collections | Core | Views |
-| --- | --- | --- | --- | --- |
-| `ReactiveList` | `CP.Primitives` | `CP.Primitives.Collections` | `CP.Primitives.Core` | `CP.Primitives.Views` |
-| `ReactiveList.Reactive` | `CP.Reactive` | `CP.Reactive.Collections` | `CP.Reactive.Core` | `CP.Reactive.Views` |
-
-## Thread Safety
-
-All public collection operations are designed for thread-safe use.
-
-- `ReactiveList<T>` uses lock-based synchronization for list and observable collection state.
-- `Reactive2DList<T>` inherits the thread-safety model from `ReactiveList<T>`.
-- `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>` use four internal shards and reader/writer locking to reduce contention for larger data sets.
-- Enumerators and snapshots are safe point-in-time views.
-- Observable streams are notification surfaces; core collection mutations do not depend on observers completing expensive work.
-
-Use care with direct-memory APIs:
-
-- `AsSpan()` exposes current storage and should be used only when you can guarantee no concurrent writes.
-- Prefer `ToArray()`, `Snapshot()`, or `AsMemory()` for defensive snapshots.
+- `ReactiveList<T>` and `Reactive2DList<T>` guard mutations and snapshots with a dedicated lock.
+- `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>` guard each of their four shards with an independent `ReaderWriterLockSlim` and publish notifications through an unbounded channel.
+- `GetEnumerator()`, `ToArray()`, `Snapshot()`, and `AsMemory()` return safe point-in-time copies.
+- `AsSpan()` on `ReactiveList<T>` reads the backing storage without copying. Call `AsSpan()` only when your code guarantees no concurrent writes can happen while the span is in use.
 
 ## Performance
 
-ReactiveList is optimized for low-allocation notifications, pooled batches, sharded storage, and batch editing.
+Choose the API that matches your workload:
 
-Use these patterns:
-
-| Scenario | Recommendation |
+| Workload | Recommended approach |
 | --- | --- |
-| Multiple related edits | Use `Edit(...)` or `AddRange(...)` rather than many independent writes. |
-| UI-bound views | Use `CreateView`, `SortBy`, or `GroupBy` with a UI scheduler/sequencer and a throttle. |
-| Large list batches | Use `QuaternaryList<T>`. |
-| Key-value cache workloads | Use `QuaternaryDictionary<TKey, TValue>`. |
-| Frequent category or value lookups | Add a secondary index and query with index APIs. |
-| Notification bursts | Use `BufferNotifications`, `ThrottleNotifications`, or view throttling. |
-| Pooled batch handling | Use `AutoDisposeBatches` when observing low-level batches manually. |
+| Several related list edits | Wrap changes in `Edit(...)` or call `AddRange(...)` instead of looping over `Add(...)`. |
+| Large concurrent lists | Use `QuaternaryList<T>`. |
+| Concurrent key-value caches | Use `QuaternaryDictionary<TKey, TValue>`. |
+| Repeated category or tag queries | Register a secondary index with `AddIndex` or `AddValueIndex`. |
+| High-rate UI updates | Bind to a view with a UI sequencer or scheduler and keep throttling enabled. |
+| Low-level stream consumers | Chain `AutoDisposeBatches()` so rented arrays return to the pool. |
 
-Measured benchmark highlights from the V5 work:
+## Building and testing
 
-| Scenario | Result |
-| --- | --- |
-| `QuaternaryList<T>` vs DynamicData `SourceList<T>` AddRange | Lower allocations and faster large-batch throughput at 1,000 and 10,000 item sizes. |
-| `QuaternaryDictionary<TKey, TValue>` vs DynamicData `SourceCache<TValue, TKey>` AddRange | Faster and lower allocation at all measured sizes. |
-| Observable isolation | Core collection operations remain independent from subscriber-side work. |
+Run builds and tests from the `src` folder so the .NET SDK picks up `src/global.json` and Microsoft.Testing.Platform:
 
-## Target Frameworks
-
-The library targets the shared `CoreTargetFrameworks` configured for the repository:
-
-- `net8.0`
-- `net9.0`
-- `net10.0`
-- `net11.0`
-- On Windows builds, `net462`, `net472`, `net48`, `net481`, and matching Windows TFMs are included.
-
-Native AOT compatibility is enabled for compatible modern .NET target frameworks.
-
-## Validation
-
-Build all supported target frameworks and run the TUnit suites with:
-
-```shell
-dotnet restore src\ReactiveList.slnx
-dotnet build src\ReactiveList.slnx -c Release --no-restore -warnaserror
-dotnet build build\_build.csproj -c Release -warnaserror
-dotnet test --solution src\ReactiveList.slnx -c Release
-dotnet test --solution src\ReactiveList.slnx -c Release --max-parallel-test-modules 2 --coverage --coverage-output-format cobertura --coverage-settings src\coverage.runsettings --results-directory src\TestResults --results-directory-layout per-module
+```bash
+cd src
+dotnet restore ReactiveList.slnx
+dotnet build ReactiveList.slnx -c Release --no-restore -warnaserror
+dotnet test --project tests/ReactiveList.Tests/ReactiveList.Tests.csproj -c Release
+dotnet test --project tests/ReactiveList.Reactive.Tests/ReactiveList.Reactive.Tests.csproj -c Release
 ```
 
-Coverage includes both library variants and the WPF sample, without including third-party dependencies or the test assemblies. Inspect the Cobertura reports in `src\TestResults` for the measured coverage of each production assembly.
+The WPF showcase (`src/examples/ReactiveListTestApp`) and its UI test suite (`src/tests/ReactiveListTestApp.Tests`) compile on Linux, macOS, and Windows, and run on Windows.
 
-The reference full-matrix run passes 9,007 TUnit test executions across 17 framework/project modules, with zero build warnings or errors. Merged production coverage is 98.68% of lines and 94.63% of branches; the WPF sample has 99.69% line coverage. These are measured results, not a claim of complete coverage, and can vary slightly with asynchronous execution.
+## Core team
 
-## License
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top">
+        <img width="100" height="100" src="https://github.com/ChrisPulman.png?s=150" alt="Chris Pulman">
+        <br>
+        <a href="https://github.com/ChrisPulman">Chris Pulman</a>
+        <p>London, UK</p>
+      </td>
+      <td align="center" valign="top">
+        <img width="100" height="100" src="https://github.com/glennawatson.png?s=150" alt="Glenn Watson">
+        <br>
+        <a href="https://github.com/glennawatson">Glenn Watson</a>
+        <p>Melbourne, Australia</p>
+      </td>
+    </tr>
+  </tbody>
+</table>
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+## Contribute
+
+ReactiveList is part of [ReactiveUI](https://github.com/reactiveui) and is released under the [MIT license](https://github.com/reactiveui/ReactiveList/blob/main/LICENSE). We welcome contributions of every size, from bug reports and documentation to features and tests.
+
+- **Questions:** ask in [GitHub Discussions](https://github.com/reactiveui/ReactiveList/discussions).
+- **Bugs and feature requests:** open a [GitHub issue](https://github.com/reactiveui/ReactiveList/issues/new/choose).
+- **Larger changes:** open an issue or discussion first, so we can agree on the approach before you start.
+- **Contributor guide:** read [reactiveui.net/contribute](https://www.reactiveui.net/contribute/) for [building and testing](https://www.reactiveui.net/contribute/building-and-testing/) and [pull requests](https://www.reactiveui.net/contribute/pull-requests/).
+
+### Coding standards
+
+Every pull request must meet these standards. The build checks most of them.
+
+- Follow the [ReactiveUI C# style guide](https://www.reactiveui.net/contribute/software-style-guide/code-style/).
+- The repository's `.editorconfig` and the StyleSharp, PerformanceSharp, SecuritySharp, and PublicApiSharp analyzers run on every build. Fix each finding in the code. Do not suppress it or relax the `.editorconfig`.
+- Add tests for every bug fix and new feature.
+- Document public APIs with XML documentation comments.
+- Write commit messages in the [Conventional Commits](https://www.reactiveui.net/contribute/software-style-guide/commit-message-convention/) format.
+- Follow the [Code of Conduct](https://github.com/reactiveui/.github/blob/main/CODE_OF_CONDUCT.md).
+
+### Support the project
+
+- Sponsor the maintainers on GitHub Sponsors: [reactivemarbles](https://github.com/sponsors/reactivemarbles), [glennawatson](https://github.com/sponsors/glennawatson), and [chrispulman](https://github.com/sponsors/chrispulman).
+- Ask your employer to support open source, for example with the [balanced employee IP agreement](https://github.com/github/balanced-employee-ip-agreement).
+
+## Sponsors
+
+[JetBrains](https://www.jetbrains.com/) gives ReactiveUI's maintainers licences for its tools through its
+[open source support programme](https://www.jetbrains.com/community/opensource/).
+[Anthropic](https://www.anthropic.com/) supports them with [Claude](https://claude.com/) through
+[Claude for Open Source](https://claude.com/contact-sales/claude-for-oss).
+[OpenAI](https://openai.com/) supports them with [Codex](https://openai.com/codex/) through
+[Codex for Open Source](https://developers.openai.com/community/codex-for-oss).
+[Snyk](https://snyk.io/) gives the maintainers access to security tools through its
+[Secure Developer Program](https://snyk.io/open-source/).
+
+[![JetBrains](https://raw.githubusercontent.com/reactiveui/website/main/docs/images/sponsors/jetbrains.svg)](https://www.jetbrains.com/)
+[![Claude by Anthropic](https://raw.githubusercontent.com/reactiveui/website/main/docs/images/sponsors/claude.svg)](https://claude.com/)
+[![OpenAI](https://raw.githubusercontent.com/reactiveui/website/main/docs/images/sponsors/openai.svg)](https://openai.com/codex/)
+[![Sponsored by Snyk](https://raw.githubusercontent.com/reactiveui/website/e37a112f97ea2e9ea54b21bb7ed9e56df034d618/docs/images/sponsors/snyk.svg)](https://snyk.io/)
+
+See [our sponsors](https://www.reactiveui.net/sponsors/) for more information.
+JetBrains, Claude, Anthropic, OpenAI and Codex names and logos are trademarks of their respective owners.
+Snyk and the Snyk logo are trademarks of Snyk Ltd.

@@ -1,23 +1,26 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>
 /// Provides a base class for partitioned, observable collections that support quaternary (four-way) sharding and cache
 /// change notifications.
 /// </summary>
+/// <typeparam name="TItem">The type of items stored in the collection. Must be non-nullable.</typeparam>
+/// <typeparam name="TValue">The type used for secondary indexing within the collection.</typeparam>
 /// <remarks>This class implements partitioning logic using four shards to improve concurrency and scalability for
 /// collections that require frequent updates and notifications. It provides observable change tracking via both
 /// INotifyCollectionChanged and IObservable patterns, making it suitable for use in UI-bound or reactive scenarios.
 /// Derived classes should implement enumeration and may extend synchronization or notification behavior as needed.
 /// Thread safety is managed internally using per-shard locks and a background event processing pipeline.</remarks>
-/// <typeparam name="TItem">The type of items stored in the collection. Must be non-nullable.</typeparam>
-/// <typeparam name="TValue">The type used for secondary indexing within the collection.</typeparam>
+[System.Diagnostics.DebuggerDisplay("QuaternaryBase: {Count}")]
 public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, INotifyPropertyChanged
     where TItem : notnull
 {
@@ -209,6 +212,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
 
     /// <summary>Returns an enumerator that iterates through a collection.</summary>
     /// <returns>An <see cref="IEnumerator"/> object that can be used to iterate through the collection.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Attempts to enqueue a cache event for processing and increments the version counter.</summary>
@@ -247,12 +251,12 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     }
 
     /// <summary>Emits a batch operation using the specified items and count without additional validation or copying.</summary>
-    /// <remarks>This method is intended for scenarios where the caller can guarantee the validity of the
-    /// input parameters. No parameter validation is performed. The method may rent temporary arrays from the shared
-    /// pool for performance reasons.</remarks>
     /// <param name="items">The array of items to include in the batch operation. Must contain at least <paramref name="count"/> elements.</param>
     /// <param name="count">The number of items from <paramref name="items"/> to include in the batch operation. Must be greater than or
     /// equal to zero and less than or equal to the length of <paramref name="items"/>.</param>
+    /// <remarks>This method is intended for scenarios where the caller can guarantee the validity of the
+    /// input parameters. No parameter validation is performed. The method may rent temporary arrays from the shared
+    /// pool for performance reasons.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchDirect(TItem[] items, int count)
     {
@@ -266,12 +270,12 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     }
 
     /// <summary>Emits a batch added notification using the specified items and count without additional validation or copying.</summary>
-    /// <remarks>This method is intended for scenarios where the caller can guarantee the validity of the
-    /// input parameters. No parameter validation is performed. The method may rent temporary arrays from the shared
-    /// pool for performance reasons.</remarks>
     /// <param name="items">The array of items to include in the batch operation. Must contain at least <paramref name="count"/> elements.</param>
     /// <param name="count">The number of items from <paramref name="items"/> to include in the batch operation. Must be greater than or
     /// equal to zero and less than or equal to the length of <paramref name="items"/>.</param>
+    /// <remarks>This method is intended for scenarios where the caller can guarantee the validity of the
+    /// input parameters. No parameter validation is performed. The method may rent temporary arrays from the shared
+    /// pool for performance reasons.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchAddedDirect(TItem[] items, int count)
     {
@@ -285,12 +289,12 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     }
 
     /// <summary>Emits a batch added notification using the specified number of items from the provided list.</summary>
-    /// <remarks>The method copies the specified number of items from the list into a pooled array before
-    /// emitting the batch added notification. The caller is responsible for ensuring that the list contains at least the
-    /// specified number of items.</remarks>
     /// <param name="items">The list of items to include in the batch operation. Items are taken from the start of the list.</param>
     /// <param name="count">The number of items from the list to include in the batch. Must be less than or equal to the number of items in
     /// the list and greater than or equal to zero.</param>
+    /// <remarks>The method copies the specified number of items from the list into a pooled array before
+    /// emitting the batch added notification. The caller is responsible for ensuring that the list contains at least the
+    /// specified number of items.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchAddedFromList(IList<TItem> items, int count)
     {
@@ -312,12 +316,12 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     }
 
     /// <summary>Raises a batch removed event for the specified items.</summary>
-    /// <remarks>This method uses a pooled array to optimize memory usage when emitting the batch removed
-    /// event. The caller should ensure that the <paramref name="items"/> array contains at least <paramref
-    /// name="count"/> elements.</remarks>
     /// <param name="items">The array of items that have been removed. Only the first <paramref name="count"/> elements are considered.</param>
     /// <param name="count">The number of items to include from the <paramref name="items"/> array. Must be less than or equal to the length
     /// of <paramref name="items"/>.</param>
+    /// <remarks>This method uses a pooled array to optimize memory usage when emitting the batch removed
+    /// event. The caller should ensure that the <paramref name="items"/> array contains at least <paramref
+    /// name="count"/> elements.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchRemoved(TItem[] items, int count)
     {
@@ -464,10 +468,10 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     }
 
     /// <summary>Asynchronously processes events from the event channel until cancellation is requested.</summary>
+    /// <returns>A task that represents the asynchronous operation.</returns>
     /// <remarks>This method reads events from the internal event channel and processes them through the
     /// pipeline. The operation continues until the associated cancellation token is triggered. If a legacy collection
     /// changed handler is registered, it is invoked for each event.</remarks>
-    /// <returns>A task that represents the asynchronous operation.</returns>
     private async Task ProcessEventsAsync()
     {
         var channel = _eventChannel;
@@ -503,11 +507,11 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// Raises the CollectionChanged event to notify subscribers of changes to the collection, using legacy
     /// INotifyCollectionChanged semantics.
     /// </summary>
+    /// <param name="evt">The cache notification event containing information about the collection change to be propagated.</param>
     /// <remarks>This method adapts cache change events to the INotifyCollectionChanged pattern, using the
     /// Reset action for batch or ambiguous operations to ensure correct UI updates, especially in sharded or
     /// partitioned collections. The event is dispatched on the captured synchronization context if available, which is
     /// typically required for UI thread updates.</remarks>
-    /// <param name="evt">The cache notification event containing information about the collection change to be propagated.</param>
     private void InvokeLegacyINCC(CacheNotify<TItem> evt)
     {
         var handler = _collectionChanged;
@@ -554,6 +558,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
 
     /// <summary>Handles property change notifications.</summary>
     /// <param name="args">The args value.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void OnPropertyChanged(PropertyChangedEventArgs args) =>
         PropertyChanged?.Invoke(this, args);
 

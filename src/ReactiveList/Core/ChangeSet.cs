@@ -1,19 +1,20 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>Represents a set of changes to a collection, compatible with DynamicData patterns.</summary>
+/// <typeparam name="T">The type of items in the collection.</typeparam>
 /// <remarks>
 /// This struct stores changes in a compact array. The disposable contract is retained for binary compatibility.
 /// </remarks>
-/// <typeparam name="T">The type of items in the collection.</typeparam>
+[System.Diagnostics.DebuggerDisplay("ChangeSet: {Count}")]
 public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposable, IEquatable<ChangeSet<T>>
 {
     /// <summary>The compact array containing the changes in this set.</summary>
@@ -108,6 +109,7 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
     public Enumerator GetEnumerator() => new(_changes!, Count);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator<Change<T>> IEnumerable<Change<T>>.GetEnumerator() => GetEnumerator();
 
     /// <inheritdoc/>
@@ -141,10 +143,13 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
     }
 
     /// <summary>Enumerates the elements of a <see cref="ChangeSet{T}"/>.</summary>
+    [System.Diagnostics.DebuggerDisplay("Enumerator: {Current}")]
     public struct Enumerator : IEnumerator<Change<T>>, IEquatable<Enumerator>
     {
+#if NETFRAMEWORK
         /// <summary>The multiplier used to combine legacy hash-code components.</summary>
         private const int EqualityHashMultiplier = 397;
+#endif
 
         /// <summary>The array being enumerated.</summary>
         private readonly Change<T>[] _changes;
@@ -175,6 +180,7 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
         /// <param name="left">The first enumerator to compare.</param>
         /// <param name="right">The second enumerator to compare.</param>
         /// <returns><see langword="true"/> when the enumerators are equal; otherwise, <see langword="false"/>.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool operator ==(Enumerator left, Enumerator right) => left.Equals(right);
 
         /// <summary>Determines whether two enumerators have different sources or enumeration states.</summary>

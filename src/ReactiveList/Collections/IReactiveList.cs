@@ -1,21 +1,21 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>
 /// Represents a reactive, observable list that notifies subscribers of changes to its items and supports batch
 /// operations and advanced collection manipulation.
 /// </summary>
+/// <typeparam name="T">The type of elements contained in the list. Must be non-nullable.</typeparam>
 /// <remarks>IReactiveList{T} extends standard list and collection interfaces with reactive capabilities, allowing
 /// consumers to observe additions, removals, and changes to the list in real time. It is designed for scenarios where
 /// changes to the collection need to be tracked and responded to, such as in data-binding or reactive programming
 /// contexts. Implementations are expected to be thread-safe only if explicitly documented.</remarks>
-/// <typeparam name="T">The type of elements contained in the list. Must be non-nullable.</typeparam>
 public interface IReactiveList<T> : IList<T>, IList, IReadOnlyList<T>, IReactiveSource<T>, INotifyPropertyChanged
     where T : notnull
 {
@@ -112,10 +112,10 @@ public interface IReactiveList<T> : IList<T>, IList, IReadOnlyList<T>, IReactive
     new void RemoveAt(int index);
 
     /// <summary>Removes all elements that match the specified predicate from the collection.</summary>
-    /// <remarks>This method provides an efficient way to remove multiple items based on a condition
-    /// without having to enumerate the collection separately.</remarks>
     /// <param name="predicate">A function that returns true for elements that should be removed.</param>
     /// <returns>The number of elements removed from the collection.</returns>
+    /// <remarks>This method provides an efficient way to remove multiple items based on a condition
+    /// without having to enumerate the collection separately.</remarks>
     int RemoveMany(Func<T, bool> predicate);
 
     /// <summary>Removes the range.</summary>

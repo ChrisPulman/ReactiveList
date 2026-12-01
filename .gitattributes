@@ -1,8 +1,51 @@
-# Keep analyzer-sensitive source and build files on LF across all checkout platforms.
-*.cs text eol=lf
+# Every text file is stored and checked out with LF on every platform.
+#
+# Without this, a Windows checkout with core.autocrlf=true rewrites LF to CRLF
+# on disk. The line-ending analyzer then fails the Windows build while Linux
+# and macOS pass, because the working tree no longer matches the index.
+# Setting eol=lf pins the checkout to match .editorconfig (end_of_line = lf).
+* text=auto eol=lf
+
+# .NET, MSBuild, XAML, and documentation text files
+*.cs     text eol=lf diff=csharp
 *.csproj text eol=lf
-*.props text eol=lf
+*.props  text eol=lf
 *.targets text eol=lf
-*.slnx text eol=lf
-.editorconfig text eol=lf
-.gitattributes text eol=lf
+*.slnx   text eol=lf
+*.sln    text eol=lf
+*.slnf   text eol=lf
+*.xaml   text eol=lf
+*.config text eol=lf
+*.editorconfig text eol=lf
+*.json   text eol=lf
+*.yml    text eol=lf
+*.yaml   text eol=lf
+*.md     text eol=lf
+*.txt    text eol=lf
+*.svg    text eol=lf
+*.sh     text eol=lf
+
+# Windows batch scripts require CRLF if ever added
+*.bat    text eol=crlf
+*.cmd    text eol=crlf
+
+# Binary files: never normalise line endings
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.webp   binary
+*.ico    binary
+*.pdf    binary
+*.snk    binary
+*.pfx    binary
+*.dll    binary
+*.exe    binary
+*.pdb    binary
+*.zip    binary
+*.nupkg  binary
+*.snupkg binary
+*.ttf    binary
+*.otf    binary
+*.woff   binary
+*.woff2  binary

@@ -1,16 +1,17 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Views;
+namespace ReactiveList.Reactive.Views;
 #else
-namespace CP.Primitives.Views;
+namespace ReactiveList.Views;
 #endif
 /// <summary>
 /// Represents a dynamic, filtered, and observable view over a collection that updates in response to changes from an
 /// observable data stream and supports dynamically changing filter predicates.
 /// </summary>
+/// <typeparam name="T">The type of items contained in the view. Must be non-nullable.</typeparam>
 /// <remarks>DynamicReactiveView of T maintains a live, read-only collection that reflects both an initial snapshot
 /// and ongoing changes from an observable source. The view automatically rebuilds when the filter predicate changes,
 /// and applies the current filter to all incoming items. Updates are batched to optimize UI responsiveness. This class
@@ -18,7 +19,7 @@ namespace CP.Primitives.Views;
 /// dynamic filtering, such as search functionality in MVVM applications. The view raises property change notifications
 /// when its contents are updated. Thread safety is provided for UI-bound scenarios by observing updates on the
 /// specified scheduler.</remarks>
-/// <typeparam name="T">The type of items contained in the view. Must be non-nullable.</typeparam>
+[System.Diagnostics.DebuggerDisplay("DynamicReactiveView: {Items}")]
 public class DynamicReactiveView<T> : INotifyPropertyChanged, IReactiveView<DynamicReactiveView<T>, T>
 where T : notnull
 {
@@ -44,22 +45,22 @@ where T : notnull
     private IDisposable? _streamSubscription;
 
     /// <summary>Indicates whether this view has been disposed.</summary>
-    private bool _disposedValue;
+    private int _disposedValue;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="DynamicReactiveView{T}"/> class, providing a filtered, observable,
     /// and throttled view over a quaternary source that can respond to dynamically changing filter predicates.
     /// </summary>
-    /// <remarks>The view is populated with items from the source that satisfy the initial filter (all items
-    /// by default), and then kept up to date by subscribing to the source's change stream. When the filter observable
-    /// emits a new predicate, the view completely rebuilds its contents. Notifications are buffered according to the
-    /// specified throttle interval and processed on the given scheduler.</remarks>
     /// <param name="source">The quaternary source to observe for changes. Cannot be null.</param>
     /// <param name="filterObservable">An observable sequence of filter predicates. When a new predicate is emitted, the view rebuilds its contents.</param>
     /// <param name="throttle">The time interval used to batch incoming notifications from the stream before processing.</param>
     /// <param name="scheduler">The scheduler on which to observe and process batched notifications, typically used to marshal updates to the
     /// appropriate thread (such as the UI thread).</param>
     /// <exception cref="ArgumentNullException">Thrown if source, filterObservable, or scheduler is null.</exception>
+    /// <remarks>The view is populated with items from the source that satisfy the initial filter (all items
+    /// by default), and then kept up to date by subscribing to the source's change stream. When the filter observable
+    /// emits a new predicate, the view completely rebuilds its contents. Notifications are buffered according to the
+    /// specified throttle interval and processed on the given scheduler.</remarks>
 #if NET8_0_OR_GREATER
     public DynamicReactiveView(IReactiveSource<T> source, IObservable<Func<T, bool>> filterObservable, in TimeSpan throttle, ISequencer scheduler)
 #else
@@ -125,11 +126,11 @@ where T : notnull
     public ReadOnlyObservableCollection<T> Items { get; }
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="DynamicReactiveView{T}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
+    /// <remarks>This method is typically used to bind the internal collection to an external property, such
+    /// as a view model property, in a reactive UI pattern.</remarks>
     public DynamicReactiveView<T> ToProperty(Action<ReadOnlyObservableCollection<T>> propertySetter)
     {
 #if NET8_0_OR_GREATER
@@ -164,24 +165,24 @@ where T : notnull
     }
 
     /// <summary>Releases the unmanaged resources used by the object and optionally releases the managed resources.</summary>
+    /// <param name="disposing">true to release both managed and unmanaged resources; false to release only unmanaged resources.</param>
     /// <remarks>This method is called by public Dispose methods and the finalizer. When disposing is true,
     /// this method releases all resources held by managed objects. When disposing is false, only unmanaged resources
     /// are released. Override this method to release resources specific to the derived class.</remarks>
-    /// <param name="disposing">true to release both managed and unmanaged resources; false to release only unmanaged resources.</param>
     protected virtual void Dispose(bool disposing)
     {
-        if (_disposedValue)
+        if (Interlocked.Exchange(ref _disposedValue, 1) != 0)
         {
             return;
         }
 
-        if (disposing)
+        if (!disposing)
         {
-            _streamSubscription?.Dispose();
-            _disposables.Dispose();
+            return;
         }
 
-        _disposedValue = true;
+        _streamSubscription?.Dispose();
+        _disposables.Dispose();
     }
 
     /// <summary>Attempts to get the latest value.</summary>
@@ -213,10 +214,10 @@ where T : notnull
     /// Applies the specified cache change notification to the target collection, updating its contents based on the
     /// action described.
     /// </summary>
+    /// <param name="n">A cache notification describing the action to apply and the affected item or batch. Cannot be null.</param>
     /// <remarks>Supported actions include adding, removing, or clearing items, as well as batch operations.
     /// Items are only added if they satisfy the current filter criteria. Batch operations process each item in the
     /// batch individually according to the action.</remarks>
-    /// <param name="n">A cache notification describing the action to apply and the affected item or batch. Cannot be null.</param>
     private void ApplyChange(CacheNotify<T> n)
     {
         if (n.Action is CacheAction.Added)
@@ -332,11 +333,13 @@ where T : notnull
                 for (var i = 0; i < batch.Count; i++)
                 {
                     var action = batch[i].Action;
-                    if (action is CacheAction.Updated or CacheAction.Moved or CacheAction.Refreshed or CacheAction.BatchOperation)
+                    if (action is not (CacheAction.Updated or CacheAction.Moved or CacheAction.Refreshed or CacheAction.BatchOperation))
                     {
-                        requiresRebuild = true;
-                        break;
+                        continue;
                     }
+
+                    requiresRebuild = true;
+                    break;
                 }
 
                 if (requiresRebuild)

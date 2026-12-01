@@ -1,0 +1,40 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Needed so the reusable workflow can optionally delete the temp per-OS artifacts it creates.
+    permissions:
+      contents: read
+      actions: write
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-setup-and-build.yml@af603d4a2e933d92681b77919452a8bde4be9e13 # main
+    with:
+      configuration: Release
+      productNamespacePrefix: ReactiveList
+      solutionFile: ReactiveList.slnx
+      testProjects: tests/**/*.csproj
+      minverMinimumMajorMinor: '7.0'
+      testTimeout: '15m'
+    secrets:
+      CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # The branch ruleset requires only this check. It waits for every other job and fails when any of them
+  # failed or was cancelled, so skipped jobs and matrix legs count correctly and a new job needs no ruleset change.
+  ci-result:
+    name: ci-result
+    if: always()
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Fail when a job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

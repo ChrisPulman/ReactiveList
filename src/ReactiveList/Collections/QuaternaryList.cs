@@ -1,23 +1,26 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>
 /// Represents a high-performance, thread-safe list that partitions its elements across four internal shards for
 /// efficient concurrent access and batch operations. Supports secondary indexing for fast lookups by custom keys.
 /// </summary>
+/// <typeparam name="T">The type of elements stored in the list. Must be non-nullable.</typeparam>
 /// <remarks>QuaternaryList{T} is optimized for scenarios involving frequent additions, removals, and batch
 /// operations on large datasets. Internally, items are distributed across four shards to reduce contention and improve
 /// parallelism. The collection is not read-only and supports dynamic growth. Secondary indices can be added to enable
 /// efficient lookups by arbitrary keys, which is useful for advanced querying scenarios. All public methods are
 /// thread-safe. Direct index-based operations (such as Insert, RemoveAt, or setting by index) are not supported and
 /// will throw exceptions; use Add, Remove, or batch methods instead.</remarks>
-/// <typeparam name="T">The type of elements stored in the list. Must be non-nullable.</typeparam>
+[System.Diagnostics.DebuggerDisplay("QuaternaryList: {BaseQuads}")]
 [SkipLocalsInit]
 public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     where T : notnull
@@ -185,25 +188,27 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
                     for (var j = quad.Count - 1; j >= 0; j--)
                     {
                         var item = quad[j];
-                        if (predicate(item))
+                        if (!predicate(item))
                         {
-                            quad.RemoveAt(j);
-                            AddToCount(-1);
-                            NotifyIndicesRemoved(item);
-
-                            // Grow buffer if needed
-                            if (removedCount >= removedBuffer.Length)
-                            {
-                                var newBuffer = ArrayPool<T>.Shared.Rent(removedBuffer.Length * CapacityGrowthFactor);
-                                removedBuffer.AsSpan(0, removedCount).CopyTo(newBuffer);
-                                ArrayPool<T>.Shared.Return(removedBuffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-                                removedBuffer = newBuffer;
-                            }
-
-                            removedBuffer[removedCount] = item;
-                            removedCount++;
-                            totalRemoved++;
+                            continue;
                         }
+
+                        quad.RemoveAt(j);
+                        AddToCount(-1);
+                        NotifyIndicesRemoved(item);
+
+                        // Grow buffer if needed
+                        if (removedCount >= removedBuffer.Length)
+                        {
+                            var newBuffer = ArrayPool<T>.Shared.Rent(removedBuffer.Length * CapacityGrowthFactor);
+                            removedBuffer.AsSpan(0, removedCount).CopyTo(newBuffer);
+                            ArrayPool<T>.Shared.Return(removedBuffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
+                            removedBuffer = newBuffer;
+                        }
+
+                        removedBuffer[removedCount] = item;
+                        removedCount++;
+                        totalRemoved++;
                     }
                 }
                 finally
@@ -256,9 +261,9 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     }
 
     /// <summary>Replaces all existing items with new items atomically, emitting a single change notification.</summary>
+    /// <param name="items">The new items to replace all existing items with. Cannot be null.</param>
     /// <remarks>This operation clears all existing items and adds the new items in a single atomic operation.
     /// Only one change notification is emitted for the entire operation. All indices are updated accordingly.</remarks>
-    /// <param name="items">The new items to replace all existing items with. Cannot be null.</param>
     public void ReplaceAll(IEnumerable<T> items)
     {
         ThrowHelper.ThrowIfNull(items);
@@ -484,11 +489,11 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     }
 
     /// <summary>Calculates the shard index for the specified item based on its hash code.</summary>
+    /// <param name="item">The item for which to compute the shard index. Can be null.</param>
+    /// <returns>An integer representing the zero-based index of the shard to which the item is assigned.</returns>
     /// <remarks>The shard index is determined by applying an optimized hash function using the golden ratio
     /// for better distribution. If the item is null, a default hash code of 0 is used. The result is always a
     /// non-negative integer less than ShardCount (0-3).</remarks>
-    /// <param name="item">The item for which to compute the shard index. Can be null.</param>
-    /// <returns>An integer representing the zero-based index of the shard to which the item is assigned.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(T? item)
     {
@@ -645,12 +650,12 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     }
 
     /// <summary>Adds the specified array of items to the collection, distributing them across internal shards as appropriate.</summary>
+    /// <param name="items">The array of items to add to the collection. Cannot be null. Items are assigned to shards based on their shard
+    /// index.</param>
     /// <remarks>This method optimizes insertion by batching items and distributing them to shards in parallel
     /// when the number of items exceeds a predefined threshold. For smaller batches, insertion is performed
     /// sequentially. The method is intended for internal use and does not perform input validation; callers must ensure
     /// that the input array is not null.</remarks>
-    /// <param name="items">The array of items to add to the collection. Cannot be null. Items are assigned to shards based on their shard
-    /// index.</param>
     private void AddRangeCore(T[] items)
     {
         var count = items.Length;
@@ -681,8 +686,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
             try
             {
                 EnsureShardCapacities(shardCounts);
-                var hasIndices = !Indices.IsEmpty;
-                AddPreparedItems(itemsSpan, shardIndexes, hasIndices);
+                AddPreparedItems(itemsSpan, shardIndexes, !Indices.IsEmpty);
 
                 AddToCount(count);
             }
@@ -703,11 +707,11 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     }
 
     /// <summary>Adds the elements of the specified list to the collection, distributing them across internal shards as appropriate.</summary>
+    /// <param name="items">The list of items to add to the collection. Cannot be null. Items are assigned to shards based on their shard
+    /// index.</param>
     /// <remarks>This method optimizes batch addition by grouping items per shard and may perform the
     /// operation in parallel if the number of items meets a configured threshold. The method is not thread-safe and
     /// should be called only when appropriate synchronization is ensured by the caller.</remarks>
-    /// <param name="items">The list of items to add to the collection. Cannot be null. Items are assigned to shards based on their shard
-    /// index.</param>
     private void AddRangeCore(IList<T> items)
     {
         var count = items.Count;
@@ -737,8 +741,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
             try
             {
                 EnsureShardCapacities(shardCounts);
-                var hasIndices = !Indices.IsEmpty;
-                AddPreparedItems(items, shardIndexes, hasIndices);
+                AddPreparedItems(items, shardIndexes, !Indices.IsEmpty);
 
                 AddToCount(count);
             }
@@ -833,11 +836,11 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     }
 
     /// <summary>Removes the specified items from the collection, processing them in batches for efficiency.</summary>
+    /// <param name="items">An array of items to remove from the collection. The array must not be null, but may be empty.</param>
     /// <remarks>This method distributes removal operations across internal shards and may perform removals in
     /// parallel for large input arrays to improve performance. Removal is performed in batch, and any associated
     /// indices are updated accordingly. The method is not thread-safe and should be called only when appropriate
     /// synchronization is ensured by the caller.</remarks>
-    /// <param name="items">An array of items to remove from the collection. The array must not be null, but may be empty.</param>
     private void RemoveRangeCore(T[] items)
     {
         var count = items.Length;
@@ -862,10 +865,10 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     }
 
     /// <summary>Removes the specified collection of items from the data structure in a batch operation.</summary>
+    /// <param name="items">The list of items to remove. Cannot be null. Items that are not present in the data structure are ignored.</param>
     /// <remarks>This method performs removals in a sharded and potentially parallelized manner for improved
     /// performance with large collections. Removal notifications are triggered for each item that is successfully
     /// removed. The operation is thread-safe.</remarks>
-    /// <param name="items">The list of items to remove. Cannot be null. Items that are not present in the data structure are ignored.</param>
     private void RemoveRangeCore(IList<T> items)
     {
         var count = items.Count;
@@ -1096,12 +1099,12 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         }
 
         /// <summary>Copies the elements of the collection to the specified array, starting at the specified array index.</summary>
-        /// <remarks>The destination array must be large enough to contain all the elements of the
-        /// collection starting at the specified index. If the array is not large enough, an exception will be
-        /// thrown.</remarks>
         /// <param name="array">The one-dimensional array that is the destination of the elements copied from the collection. The array must
         /// have zero-based indexing.</param>
         /// <param name="arrayIndex">The zero-based index in the destination array at which copying begins.</param>
+        /// <remarks>The destination array must be large enough to contain all the elements of the
+        /// collection starting at the specified index. If the array is not large enough, an exception will be
+        /// thrown.</remarks>
         public void CopyTo(T[] array, int arrayIndex)
         {
             for (var i = 0; i < ShardCount; i++)
@@ -1113,9 +1116,9 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         }
 
         /// <summary>Returns an enumerator that iterates through the collection of items contained in all shards.</summary>
+        /// <returns>An enumerator that can be used to iterate through the items in the collection.</returns>
         /// <remarks>The enumeration traverses the items in each shard in order, starting from the first
         /// shard to the last. The order of items within each shard is preserved.</remarks>
-        /// <returns>An enumerator that can be used to iterate through the items in the collection.</returns>
         public IEnumerator<T> GetEnumerator()
         {
             for (var i = 0; i < ShardCount; i++)
@@ -1129,6 +1132,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
 
         /// <summary>Returns an enumerator that iterates through the collection.</summary>
         /// <returns>An <see cref="IEnumerator"/> object that can be used to iterate through the collection.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

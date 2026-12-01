@@ -1,19 +1,19 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>Defines a contract for a high-performance shard container used within quaternary collections.</summary>
+/// <typeparam name="T">The type of each element in the shard.</typeparam>
 /// <remarks>
 /// IQuad represents an internal shard that stores elements. It is optimized for fast add/remove
 /// operations and is not intended to emit its own change notifications. Change tracking is handled
 /// by the parent QuaternaryBase collection through its Stream pipeline.
 /// </remarks>
-/// <typeparam name="T">The type of each element in the shard.</typeparam>
 public interface IQuad<T> : IEnumerable<T>, IDisposable
 {
     /// <summary>Gets the number of elements contained in the shard.</summary>

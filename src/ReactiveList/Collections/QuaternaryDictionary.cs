@@ -1,11 +1,13 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>
 /// Represents a thread-safe, sharded dictionary that distributes key-value pairs across four internal partitions for
@@ -13,6 +15,7 @@ namespace CP.Primitives.Collections;
 /// </summary>
 /// <typeparam name="TKey">The type of keys in the dictionary. Must be non-nullable.</typeparam>
 /// <typeparam name="TValue">The type of values stored in the dictionary.</typeparam>
+[System.Diagnostics.DebuggerDisplay("QuaternaryDictionary: {Keys}")]
 [SkipLocalsInit]
 public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TKey, TValue>, TValue>, IQuaternaryDictionary<TKey, TValue>
     where TKey : notnull
@@ -116,6 +119,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
     /// <summary>Adds the specified key/value pair to the collection.</summary>
     /// <param name="item">The key/value pair to add.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);
 
     /// <summary>Attempts to add the specified key and value to the cache if the key does not already exist.</summary>
@@ -333,6 +337,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <param name="key">The key value to filter on.</param>
     /// <param name="scheduler">The scheduler for dispatching updates.</param>
     /// <returns>A reactive view containing values matching the secondary index key.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public SecondaryIndexReactiveView<TKey, TValue> CreateViewBySecondaryIndex<TIndexKey>(
         string indexName,
         TIndexKey key,
@@ -347,6 +352,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <param name="scheduler">The scheduler for dispatching updates.</param>
     /// <param name="throttleMs">Throttle interval in milliseconds. Defaults to 50ms.</param>
     /// <returns>A reactive view containing values matching the secondary index key.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the named secondary index does not exist or has an incompatible type.</exception>
     public SecondaryIndexReactiveView<TKey, TValue> CreateViewBySecondaryIndex<TIndexKey>(
         string indexName,
         TIndexKey key,
@@ -523,10 +529,10 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     }
 
     /// <summary>Calculates the shard index for the specified key.</summary>
-    /// <remarks>Uses golden ratio multiplication for better hash distribution across shards.
-    /// The result is always a value between 0 and 3 (inclusive) for 4 shards.</remarks>
     /// <param name="key">The key for which to determine the shard index. Must not be null.</param>
     /// <returns>The zero-based index of the shard to which the key is assigned.</returns>
+    /// <remarks>Uses golden ratio multiplication for better hash distribution across shards.
+    /// The result is always a value between 0 and 3 (inclusive) for 4 shards.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShard(TKey key)
     {
@@ -631,11 +637,11 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// Adds the specified key/value pairs to the collection, distributing them across internal shards for optimized
     /// storage and concurrency.
     /// </summary>
+    /// <param name="items">An array of key/value pairs to add to the collection. Each key must be non-null and conform to the requirements
+    /// of the underlying dictionary.</param>
     /// <remarks>This method batches additions for efficiency and may perform operations in parallel if the
     /// number of items exceeds a predefined threshold. If a key already exists, its value is overwritten. Index
     /// notifications are triggered for each added value if indices are present.</remarks>
-    /// <param name="items">An array of key/value pairs to add to the collection. Each key must be non-null and conform to the requirements
-    /// of the underlying dictionary.</param>
     private void AddRangeCore(KeyValuePair<TKey, TValue>[] items)
     {
         var count = items.Length;
@@ -666,8 +672,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             try
             {
                 EnsureShardCapacities(shardCounts);
-                var hasIndices = !Indices.IsEmpty;
-                AddToCount(AddPreparedItems(itemsSpan, shardIndexes, hasIndices));
+                AddToCount(AddPreparedItems(itemsSpan, shardIndexes, !Indices.IsEmpty));
             }
             finally
             {
@@ -686,10 +691,10 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     }
 
     /// <summary>Adds a collection of key/value pairs to the underlying data structure, distributing them across shards as appropriate.</summary>
+    /// <param name="items">The list of key/value pairs to add. Cannot be null. Each key is assigned to a shard based on its value.</param>
     /// <remarks>If the number of items meets or exceeds a parallelization threshold, the addition is
     /// performed in parallel for improved performance. The method acquires write locks on affected shards during the
     /// operation. Indices, if present, are updated for each added value.</remarks>
-    /// <param name="items">The list of key/value pairs to add. Cannot be null. Each key is assigned to a shard based on its value.</param>
     private void AddRangeCore(IList<KeyValuePair<TKey, TValue>> items)
     {
         var count = items.Count;
@@ -719,8 +724,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             try
             {
                 EnsureShardCapacities(shardCounts);
-                var hasIndices = !Indices.IsEmpty;
-                AddToCount(AddPreparedItems(items, shardIndexes, hasIndices));
+                AddToCount(AddPreparedItems(items, shardIndexes, !Indices.IsEmpty));
             }
             finally
             {
@@ -834,10 +838,10 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     }
 
     /// <summary>Removes the specified keys from the underlying data store, updating all relevant shards and indices as necessary.</summary>
+    /// <param name="keys">An array of keys to remove from the data store. Cannot be null. If the array is empty, no action is taken.</param>
     /// <remarks>This method distributes key removals across internal shards for efficiency. For large numbers
     /// of keys, removals may be processed in parallel to improve performance. Any associated indices are updated
     /// accordingly when keys are removed.</remarks>
-    /// <param name="keys">An array of keys to remove from the data store. Cannot be null. If the array is empty, no action is taken.</param>
     private void RemoveKeysCore(TKey[] keys)
     {
         var count = keys.Length;
@@ -861,13 +865,15 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             {
                 var key = keysSpan[i];
                 var shardIdx = GetShard(key);
-                if (Quads[shardIdx].Remove(key, out var val))
+                if (!Quads[shardIdx].Remove(key, out var val))
                 {
-                    removed++;
-                    if (hasIndices)
-                    {
-                        NotifyIndicesRemoved(val);
-                    }
+                    continue;
+                }
+
+                removed++;
+                if (hasIndices)
+                {
+                    NotifyIndicesRemoved(val);
                 }
             }
         }
@@ -889,11 +895,11 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     }
 
     /// <summary>Removes the specified keys from the underlying data store, updating any associated indices as needed.</summary>
+    /// <param name="keys">A list of keys to remove from the data store. Cannot be null. Keys that do not exist are ignored.</param>
     /// <remarks>This method processes removals in parallel if the number of keys meets or exceeds a
     /// predefined threshold for improved performance. Associated indices are updated for each successfully removed key.
     /// The method is not thread-safe and should be called with appropriate synchronization if used in a multithreaded
     /// context.</remarks>
-    /// <param name="keys">A list of keys to remove from the data store. Cannot be null. Keys that do not exist are ignored.</param>
     private void RemoveKeysCore(IList<TKey> keys)
     {
         var count = keys.Count;
@@ -916,13 +922,15 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             {
                 var key = keys[i];
                 var shardIdx = GetShard(key);
-                if (Quads[shardIdx].Remove(key, out var val))
+                if (!Quads[shardIdx].Remove(key, out var val))
                 {
-                    removed++;
-                    if (hasIndices)
-                    {
-                        NotifyIndicesRemoved(val);
-                    }
+                    continue;
+                }
+
+                removed++;
+                if (hasIndices)
+                {
+                    NotifyIndicesRemoved(val);
                 }
             }
         }
@@ -1021,10 +1029,10 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         public bool IsReadOnly => false;
 
         /// <summary>Gets or sets the value associated with the specified key.</summary>
-        /// <remarks>Setting a value for an existing key may trigger index updates. Getting a value for a
-        /// key that does not exist will throw a KeyNotFoundException.</remarks>
         /// <param name="key">The key whose value to get or set.</param>
         /// <returns>The value associated with the specified key.</returns>
+        /// <remarks>Setting a value for an existing key may trigger index updates. Getting a value for a
+        /// key that does not exist will throw a KeyNotFoundException.</remarks>
         public TValue this[TKey key]
         {
             get
@@ -1059,6 +1067,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
         /// <summary>Adds the specified key/value pair to the collection.</summary>
         /// <param name="item">The key/value pair to add to the collection. The key must not already exist in the collection.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);
 
         /// <summary>Determines whether the dictionary contains an element with the specified key.</summary>
@@ -1132,21 +1141,21 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         }
 
         /// <summary>Determines whether the dictionary contains the specified key and value pair.</summary>
-        /// <remarks>The value comparison uses the default equality comparer for the value type. If the
-        /// key is not found, the method returns false.</remarks>
         /// <param name="item">The key and value pair to locate in the dictionary. The key is used to locate the entry, and the value is
         /// compared to the value associated with the key.</param>
         /// <returns>true if the dictionary contains an element with the specified key and value; otherwise, false.</returns>
+        /// <remarks>The value comparison uses the default equality comparer for the value type. If the
+        /// key is not found, the method returns false.</remarks>
         public bool Contains(KeyValuePair<TKey, TValue> item) =>
             TryGetValue(item.Key, out var v) && EqualityComparer<TValue>.Default.Equals(v, item.Value);
 
         /// <summary>Copies the elements of the collection to the specified array, starting at the given array index.</summary>
-        /// <remarks>The destination array must be large enough to contain all the elements of the
-        /// collection, starting at the specified index. The order of the copied elements matches the enumeration order
-        /// of the collection.</remarks>
         /// <param name="array">The one-dimensional array of key/value pairs that is the destination of the elements copied from the
         /// collection. The array must have zero-based indexing.</param>
         /// <param name="arrayIndex">The zero-based index in the destination array at which copying begins.</param>
+        /// <remarks>The destination array must be large enough to contain all the elements of the
+        /// collection, starting at the specified index. The order of the copied elements matches the enumeration order
+        /// of the collection.</remarks>
         public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
         {
             for (var i = 0; i < ShardCount; i++)
@@ -1174,6 +1183,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
         /// <summary>Returns an enumerator that iterates through the collection.</summary>
         /// <returns>An enumerator that can be used to iterate through the collection.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

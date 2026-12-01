@@ -1,19 +1,20 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-using CP.Reactive.Internal;
+using ReactiveList.Reactive.Internal;
 
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-using CP.Primitives.Internal;
+using ReactiveList.Internal;
 
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>Represents a group of items with a key for use in grouped views.</summary>
 /// <typeparam name="TKey">The type of the grouping key.</typeparam>
 /// <typeparam name="T">The type of elements in the group.</typeparam>
+[System.Diagnostics.DebuggerDisplay("ReactiveGroup: {Key}")]
 public sealed class ReactiveGroup<TKey, T> : IGrouping<TKey, T>, INotifyCollectionChanged, INotifyPropertyChanged
     where TKey : notnull
 {
@@ -127,9 +128,11 @@ public sealed class ReactiveGroup<TKey, T> : IGrouping<TKey, T>, INotifyCollecti
     public ReadOnlyObservableCollection<T> Items { get; }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IEnumerator<T> GetEnumerator() => _state.Items.GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Owns source notifications independently of the public facade.</summary>

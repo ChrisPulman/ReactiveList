@@ -1,6 +1,7 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
+
 #if NETFRAMEWORK
 namespace System.Runtime.CompilerServices;
 
@@ -10,24 +11,24 @@ namespace System.Runtime.CompilerServices;
 internal sealed class CallerArgumentExpressionAttribute(string parameterName) : Attribute
 {
     /// <summary>Gets the source parameter name.</summary>
-    internal string ParameterName { get; } = parameterName;
+    public string ParameterName { get; } = parameterName;
 }
 #elif REACTIVELIST_REACTIVE
-namespace CP.Reactive.Internal;
+namespace ReactiveList.Reactive.Internal;
 
 /// <summary>Marks the runtime-provided caller-argument-expression compatibility path.</summary>
 file enum CallerArgumentExpressionAttribute
 {
     /// <summary>Indicates that the target runtime provides the attribute.</summary>
-    RuntimeProvided,
+    RuntimeProvided = 0,
 }
 #else
-namespace CP.Primitives.Internal;
+namespace ReactiveList.Internal;
 
 /// <summary>Marks the runtime-provided caller-argument-expression compatibility path.</summary>
 file enum CallerArgumentExpressionAttribute
 {
     /// <summary>Indicates that the target runtime provides the attribute.</summary>
-    RuntimeProvided,
+    RuntimeProvided = 0,
 }
 #endif

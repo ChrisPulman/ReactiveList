@@ -1,26 +1,28 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Internal;
+namespace ReactiveList.Reactive.Internal;
 #else
-namespace CP.Primitives.Internal;
+namespace ReactiveList.Internal;
 #endif
 /// <summary>
 /// Provides a wrapper around a generic list that supports editable operations and optional synchronization with an
 /// observable collection.
 /// </summary>
+/// <typeparam name="T">The type of elements in the list.</typeparam>
+/// <param name="list">The underlying list to wrap.</param>
+/// <param name="observableCollection">The observable collection to keep in sync (optional).</param>
 /// <remarks>This class enables editing operations such as adding, removing, and moving items in the underlying
 /// list. If an observable collection is provided, all changes made through this wrapper are also applied to the
 /// observable collection, keeping both collections in sync. This is useful when you need to maintain consistency
 /// between a standard list and an observable collection, such as for data binding scenarios.</remarks>
-/// <typeparam name="T">The type of elements in the list.</typeparam>
 /// <remarks>
 /// Initializes a new instance of the <see cref="EditableListWrapper{T}"/> class.
 /// </remarks>
-/// <param name="list">The underlying list to wrap.</param>
-/// <param name="observableCollection">The observable collection to keep in sync (optional).</param>
 internal sealed class EditableListWrapper<T>(List<T> list, ObservableCollection<T>? observableCollection = null) : IEditableList<T>
 {
     /// <inheritdoc/>
@@ -76,18 +78,23 @@ internal sealed class EditableListWrapper<T>(List<T> list, ObservableCollection<
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(T item) => list.Contains(item);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void CopyTo(T[] array, int arrayIndex) => list.CopyTo(array, arrayIndex);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IEnumerator<T> GetEnumerator() => list.GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int IndexOf(T item) => list.IndexOf(item);
 
     /// <inheritdoc/>

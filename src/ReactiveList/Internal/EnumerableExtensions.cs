@@ -1,6 +1,7 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
+
 #if NET462 || NET47 || NET471
 using System.Collections.Generic;
 
@@ -20,21 +21,21 @@ internal static class EnumerableExtensions
     }
 }
 #elif REACTIVELIST_REACTIVE
-namespace CP.Reactive.Internal;
+namespace ReactiveList.Reactive.Internal;
 
 /// <summary>Marks the runtime-provided enumerable-extension compatibility path.</summary>
 file enum EnumerableExtensions
 {
     /// <summary>Indicates that the target runtime provides the extension.</summary>
-    RuntimeProvided,
+    RuntimeProvided = 0,
 }
 #else
-namespace CP.Primitives.Internal;
+namespace ReactiveList.Internal;
 
 /// <summary>Marks the runtime-provided enumerable-extension compatibility path.</summary>
 file enum EnumerableExtensions
 {
     /// <summary>Indicates that the target runtime provides the extension.</summary>
-    RuntimeProvided,
+    RuntimeProvided = 0,
 }
 #endif

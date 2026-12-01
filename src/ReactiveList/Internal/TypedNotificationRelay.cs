@@ -1,11 +1,11 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Internal;
+namespace ReactiveList.Reactive.Internal;
 #else
-namespace CP.Primitives.Internal;
+namespace ReactiveList.Internal;
 #endif
 
 /// <summary>Relays typed event delegates without wrapping away their subscription identity.</summary>
@@ -30,6 +30,7 @@ internal sealed class TypedNotificationRelay<TEventArgs, THandler>
     /// <summary>Initializes a new instance of the typed notification relay.</summary>
     /// <param name="sender">The facade instance to report as the notification sender.</param>
     /// <param name="invoke">Invokes the event delegate with its facade sender and notification data.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <c>sender</c> is <see langword="null"/>.</exception>
     internal TypedNotificationRelay(object sender, Action<THandler, object?, TEventArgs> invoke)
     {
         _sender = sender ?? throw new ArgumentNullException(nameof(sender));

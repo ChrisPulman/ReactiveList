@@ -1,11 +1,11 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>Specifies the type of action performed on a cache entry.</summary>
 /// <remarks>Use this enumeration to indicate the nature of a cache operation, such as when an entry is added,
@@ -14,32 +14,32 @@ namespace CP.Primitives.Core;
 public enum CacheAction
 {
     /// <summary>Gets or sets the date and time when the entity was added.</summary>
-    Added,
+    Added = 0,
 
     /// <summary>Gets or sets a value indicating whether the item has been removed.</summary>
-    Removed,
+    Removed = 1,
 
     /// <summary>Gets or sets the date and time when the entity was last updated.</summary>
-    Updated,
+    Updated = 2,
 
     /// <summary>Indicates whether the item has been moved from its original location.</summary>
-    Moved,
+    Moved = 3,
 
     /// <summary>Gets or sets a value indicating whether the data has been refreshed.</summary>
-    Refreshed,
+    Refreshed = 4,
 
     /// <summary>Indicates that the item has been cleared and is no longer in use.</summary>
-    Cleared,
+    Cleared = 5,
 
     /// <summary>Represents an operation that can be executed as part of a batch process.</summary>
     /// <remarks>Use this type to group multiple operations together for collective execution, which can
     /// improve performance and ensure consistency. The specific behavior and requirements of a batch operation depend
     /// on the implementation.</remarks>
-    BatchOperation,
+    BatchOperation = 6,
 
     /// <summary>Represents a batch addition operation where multiple items are added at once.</summary>
-    BatchAdded,
+    BatchAdded = 7,
 
     /// <summary>Represents a batch removal operation where multiple items are removed at once.</summary>
-    BatchRemoved
+    BatchRemoved = 8,
 }

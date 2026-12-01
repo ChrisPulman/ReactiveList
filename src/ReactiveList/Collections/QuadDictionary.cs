@@ -1,16 +1,20 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>
 /// Provides a high-performance, pooled hash table for storing key/value pairs, supporting fast lookup and insertion
 /// operations with customizable key equality comparison.
 /// </summary>
+/// <typeparam name="TKey">The type of keys in the dictionary. Can be null if the comparer supports it.</typeparam>
+/// <typeparam name="TValue">The type of values in the dictionary.</typeparam>
 /// <remarks>
 /// QuadDictionary is an internal shard optimized for scenarios where frequent additions and lookups are required,
 /// and memory efficiency is important. It uses array pooling to minimize allocations and supports custom equality
@@ -19,8 +23,7 @@ namespace CP.Primitives.Collections;
 /// Change notifications are NOT emitted from this class - the parent QuaternaryBase handles all notifications
 /// through its Stream pipeline.
 /// </remarks>
-/// <typeparam name="TKey">The type of keys in the dictionary. Can be null if the comparer supports it.</typeparam>
-/// <typeparam name="TValue">The type of values in the dictionary.</typeparam>
+[System.Diagnostics.DebuggerDisplay("QuadDictionary: {Count}")]
 [SkipLocalsInit]
 public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TValue>>
 {
@@ -349,13 +352,16 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     public Enumerator GetEnumerator() => new(this);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator<KeyValuePair<TKey, TValue>> IEnumerable<KeyValuePair<TKey, TValue>>.GetEnumerator() => new EnumeratorWrapper(this);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator<KeyValuePair<TKey, TValue>> IQuad<KeyValuePair<TKey, TValue>>.GetEnumerator() =>
         ((IEnumerable<KeyValuePair<TKey, TValue>>)this).GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => ((IQuad<KeyValuePair<TKey, TValue>>)this).GetEnumerator();
 
     /// <summary>Copies all keys to a list.</summary>
@@ -434,14 +440,14 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// Adds a new entry for the specified key and hash code to the underlying collection and returns a reference to the
     /// value slot for assignment.
     /// </summary>
-    /// <remarks>If the underlying storage requires resizing, the method will update the bucket reference to
-    /// reflect the new layout. The returned reference points to an uninitialized value slot, which should be assigned
-    /// by the caller before further use.</remarks>
     /// <param name="key">The key to associate with the new entry.</param>
     /// <param name="hashCode">The hash code computed for the key, used to determine the bucket placement.</param>
     /// <param name="bucket">A reference to the bucket index where the new entry will be inserted. This value may be updated if the
     /// underlying storage is resized.</param>
     /// <returns>A reference to the value field of the newly added entry, allowing direct assignment.</returns>
+    /// <remarks>If the underlying storage requires resizing, the method will update the bucket reference to
+    /// reflect the new layout. The returned reference points to an uninitialized value slot, which should be assigned
+    /// by the caller before further use.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private ref TValue? AddNewEntry(TKey key, uint hashCode, ref int bucket)
     {
@@ -477,13 +483,14 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <remarks>The new capacity is rounded up to the next power of two to optimize memory usage and
     /// performance. This method is intended for internal use and should not be called directly by consumers of the
     /// class.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Resize() => ResizeTo((int)BitOperationsCompat.RoundUpToPowerOf2((uint)_entries.Length * CapacityGrowthFactor));
 
     /// <summary>Resizes the internal storage arrays to accommodate the specified number of entries.</summary>
+    /// <param name="newSize">The new size for the internal storage arrays. Must be greater than zero.</param>
     /// <remarks>This method reinitializes the internal buckets and entries arrays to the specified size and
     /// rehashes existing entries. Existing data is preserved and reindexed to maintain correct lookup behavior. This
     /// operation may impact performance due to memory allocation and data copying.</remarks>
-    /// <param name="newSize">The new size for the internal storage arrays. Must be greater than zero.</param>
     private void ResizeTo(int newSize)
     {
         var newEntries = ArrayPool<Entry>.Shared.Rent(newSize);
@@ -522,14 +529,15 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     private uint InternalGetHashCode(TKey key) => (uint)(key is null ? 0 : _comparer.GetHashCode(key) & 0x7FFFFFFF);
 
     /// <summary>Calculates the index of the bucket corresponding to the specified hash code within the current bucket array.</summary>
-    /// <remarks>This method assumes that the bucket array length is a power of two, which enables efficient
-    /// computation of the index using a bitwise operation.</remarks>
     /// <param name="hashCode">The hash code for which to determine the bucket index. Typically generated from a key to be stored or retrieved.</param>
     /// <returns>The zero-based index of the bucket that corresponds to the specified hash code.</returns>
+    /// <remarks>This method assumes that the bucket array length is a power of two, which enables efficient
+    /// computation of the index using a bitwise operation.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private int GetBucketIndex(uint hashCode) => (int)(hashCode & ((uint)_bucketsLength - 1));
 
     /// <summary>Enumerates the elements of a <see cref="QuadDictionary{TKey, TValue}"/>.</summary>
+    [System.Diagnostics.DebuggerDisplay("Enumerator: {Current}")]
     public struct Enumerator : IEquatable<Enumerator>
     {
         /// <summary>The dictionary being enumerated.</summary>
@@ -557,6 +565,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         /// <param name="left">The left enumerator.</param>
         /// <param name="right">The right enumerator.</param>
         /// <returns>true if the enumerators are equal; otherwise, false.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool operator ==(Enumerator left, Enumerator right) => left.Equals(right);
 
         /// <summary>Determines whether two enumerators are not equal.</summary>
@@ -647,11 +656,11 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         readonly object IEnumerator.Current => _current;
 
         /// <summary>Advances the enumerator to the next element in the dictionary.</summary>
+        /// <returns>true if the enumerator was successfully advanced to the next element; otherwise, false if the enumerator has
+        /// passed the end of the collection.</returns>
         /// <remarks>After calling MoveNext, the Current property contains the next element in the
         /// dictionary if MoveNext returned true. If the collection is modified after the enumerator is created, the
         /// behavior of MoveNext is undefined.</remarks>
-        /// <returns>true if the enumerator was successfully advanced to the next element; otherwise, false if the enumerator has
-        /// passed the end of the collection.</returns>
         public bool MoveNext()
         {
             while (_index < _dictionary._entryIndex)
@@ -734,10 +743,12 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
 
         /// <summary>Gets the stored hash code.</summary>
         /// <returns>The stored hash code.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal readonly uint GetHashCodeValue() => _hashCode;
 
         /// <summary>Gets the stored key.</summary>
         /// <returns>The stored key.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal readonly TKey GetKey() => _key;
 
         /// <summary>Sets the stored key.</summary>
@@ -746,6 +757,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
 
         /// <summary>Gets the stored value.</summary>
         /// <returns>The stored value.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal readonly TValue GetValue() => _value;
 
         /// <summary>Sets the stored value.</summary>
@@ -754,6 +766,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
 
         /// <summary>Gets the next entry index in the bucket chain.</summary>
         /// <returns>The next entry index.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal readonly int GetNext() => _next;
 
         /// <summary>Sets the next entry index in the bucket chain.</summary>

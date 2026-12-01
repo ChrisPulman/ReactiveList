@@ -1,0 +1,28 @@
+name: SonarCloud
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  sonarcloud:
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-sonarcloud.yml@af603d4a2e933d92681b77919452a8bde4be9e13 # main
+    with:
+      productNamespacePrefix: ReactiveList
+      solutionFile: ReactiveList.slnx
+      testProjects: tests/**/*.csproj
+      minverMinimumMajorMinor: '7.0'
+      sonarProjectKey: reactiveui_ReactiveList
+      sonarOrganization: reactiveui
+      sonarExclusions: '**/tests/**,**/benchmarks/**,**/TestResults/**'
+      sonarCoverageExclusions: '**/tests/**,**/benchmarks/**,**/examples/**,**/*Tests/**,**/*Tests.cs'
+      sonarCpdExclusions: '**/tests/**,**/benchmarks/**,**/examples/**'
+      sonarTestExclusions: '**/tests/**,**/benchmarks/**,**/examples/**'
+      testTimeout: '15m'
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}

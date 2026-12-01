@@ -1,18 +1,19 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-using CP.Reactive.Internal;
+using ReactiveList.Reactive.Internal;
 
-namespace CP.Reactive.Views;
+namespace ReactiveList.Reactive.Views;
 #else
-using CP.Primitives.Internal;
+using ReactiveList.Internal;
 
-namespace CP.Primitives.Views;
+namespace ReactiveList.Views;
 #endif
 /// <summary>Provides a sorted, read-only view over a <see cref="IReactiveList{T}"/> that automatically updates when the source list changes.</summary>
 /// <typeparam name="T">The type of elements in the view.</typeparam>
+[System.Diagnostics.DebuggerDisplay("SortedReactiveView: {Count}")]
 public sealed class SortedReactiveView<T> : IReadOnlyList<T>, INotifyCollectionChanged, INotifyPropertyChanged, IReactiveView<SortedReactiveView<T>, T>
 where T : notnull
 {
@@ -132,20 +133,23 @@ where T : notnull
     public T this[int index] => _state.GetItem(index);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IEnumerator<T> GetEnumerator() => _state.GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Forces a rebuild of the sorted view from the source.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Refresh() => _state.Refresh();
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="SortedReactiveView{T}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
+    /// <remarks>This method is typically used to bind the internal collection to an external property, such
+    /// as a view model property, in a reactive UI pattern.</remarks>
     public SortedReactiveView<T> ToProperty(Action<ReadOnlyObservableCollection<T>> propertySetter)
     {
 #if NET8_0_OR_GREATER
@@ -170,6 +174,7 @@ where T : notnull
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose() => _state.Dispose();
 
     /// <summary>Owns the mutable sorted view after construction has completed.</summary>
@@ -201,6 +206,7 @@ where T : notnull
         /// <param name="comparer">The comparer for sorting items.</param>
         /// <param name="scheduler">The scheduler for dispatching updates.</param>
         /// <param name="throttle">The throttle duration for updates.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
         internal State(
             IReactiveList<T> source,
             IComparer<T> comparer,
@@ -230,6 +236,7 @@ where T : notnull
         /// <summary>Gets the item at the specified index.</summary>
         /// <param name="index">The zero-based item index.</param>
         /// <returns>The sorted item.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal T GetItem(int index) => _sortedItems[index];
 
         /// <summary>Starts collection forwarding and source observation after state construction.</summary>
@@ -251,6 +258,7 @@ where T : notnull
 
         /// <summary>Returns an enumerator over the sorted items.</summary>
         /// <returns>An enumerator over the sorted items.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal IEnumerator<T> GetEnumerator() => _sortedItems.GetEnumerator();
 
         /// <summary>Rebuilds the view from the current source state.</summary>
@@ -263,6 +271,7 @@ where T : notnull
         }
 
         /// <summary>Disposes the source subscription.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal void Dispose() => _disposables.Dispose();
 
         /// <summary>Handles source change notifications.</summary>
@@ -388,6 +397,7 @@ where T : notnull
         /// <summary>Forwards collection changes from the mutable collection.</summary>
         /// <param name="sender">The originating collection.</param>
         /// <param name="eventArgs">The collection change event data.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs) =>
             CollectionChanged?.Invoke(sender, eventArgs);
     }

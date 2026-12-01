@@ -1,21 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>$(CoreTargetFrameworks)</TargetFrameworks>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <RootNamespace>CP.Reactive</RootNamespace>
+    <TargetFrameworks>$(ReactiveListRuntimeTargets)</TargetFrameworks>
+    <RootNamespace>ReactiveList.Reactive</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <DefineConstants>$(DefineConstants);REACTIVELIST_REACTIVE</DefineConstants>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <PackageDescription>High-performance, thread-safe observable list, dictionary, sharded, indexed, and view-based collections recompiled against System.Reactive IScheduler.</PackageDescription>
+    <PackageTags>reactiveui;reactivelist;list;collections;system.reactive;rx;reactive;observable;views;dynamicdata</PackageTags>
   </PropertyGroup>
 
-  <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
+  <PropertyGroup Condition="!$(TargetFramework.StartsWith('net4'))">
+    <IsTrimmable>true</IsTrimmable>
     <IsAotCompatible>true</IsAotCompatible>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
   </PropertyGroup>
 
   <ItemGroup>
-    <Compile Include="..\ReactiveList\**\*.cs" Exclude="..\ReactiveList\bin\**;..\ReactiveList\obj\**" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\ReactiveList\**\*.cs" Exclude="..\ReactiveList\bin\**;..\ReactiveList\obj\**;..\ReactiveList\PublicAPI\**" Link="%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -34,33 +38,33 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Using Include="System.Buffers"/>
-    <Using Include="System.Collections"/>
-    <Using Include="System.Collections.Concurrent"/>
-    <Using Include="System.Collections.ObjectModel"/>
-    <Using Include="System.Collections.Specialized"/>
-    <Using Include="System.ComponentModel"/>
-    <Using Include="System.Diagnostics"/>
-    <Using Include="System.Diagnostics.CodeAnalysis"/>
-    <Using Include="System.Linq.Expressions"/>
-    <Using Include="System.Runtime.CompilerServices"/>
-    <Using Include="System.Runtime.ExceptionServices"/>
-    <Using Include="System.Runtime.InteropServices"/>
-    <Using Include="System.Runtime.Serialization"/>
-    <Using Include="System.Threading.Channels"/>
-    <Using Include="CP.Reactive.Core"/>
-    <Using Include="CP.Reactive.Collections"/>
-    <Using Include="CP.Reactive.Internal"/>
-    <Using Include="CP.Reactive.Views"/>
+    <Using Include="System.Buffers" />
+    <Using Include="System.Collections" />
+    <Using Include="System.Collections.Concurrent" />
+    <Using Include="System.Collections.ObjectModel" />
+    <Using Include="System.Collections.Specialized" />
+    <Using Include="System.ComponentModel" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Diagnostics.CodeAnalysis" />
+    <Using Include="System.Linq.Expressions" />
+    <Using Include="System.Runtime.CompilerServices" />
+    <Using Include="System.Runtime.ExceptionServices" />
+    <Using Include="System.Runtime.InteropServices" />
+    <Using Include="System.Runtime.Serialization" />
+    <Using Include="System.Threading.Channels" />
+    <Using Include="ReactiveList.Reactive.Collections" />
+    <Using Include="ReactiveList.Reactive.Core" />
+    <Using Include="ReactiveList.Reactive.Internal" />
+    <Using Include="ReactiveList.Reactive.Views" />
   </ItemGroup>
 
   <ItemGroup>
-    <Using Include="System.Reactive.Concurrency.IScheduler" Alias="ISequencer"/>
-    <Using Include="ReactiveUI.Primitives.Disposables"/>
-    <Using Include="ReactiveUI.Primitives.Reactive"/>
-    <Using Include="ReactiveUI.Primitives.Reactive.Concurrency"/>
-    <Using Include="ReactiveUI.Primitives.Reactive.Signals"/>
-    <Using Include="ReactiveUI.Primitives.Signals"/>
+    <Using Include="System.Reactive.Concurrency.IScheduler" Alias="ISequencer" />
+    <Using Include="ReactiveUI.Primitives.Disposables" />
+    <Using Include="ReactiveUI.Primitives.Reactive" />
+    <Using Include="ReactiveUI.Primitives.Reactive.Concurrency" />
+    <Using Include="ReactiveUI.Primitives.Reactive.Signals" />
+    <Using Include="ReactiveUI.Primitives.Signals" />
   </ItemGroup>
 
 </Project>

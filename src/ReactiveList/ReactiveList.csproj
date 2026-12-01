@@ -1,23 +1,24 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>$(CoreTargetFrameworks)</TargetFrameworks>
-    <ImplicitUsings>enable</ImplicitUsings>
-    <Nullable>enable</Nullable>
-    <RootNamespace>CP.Primitives</RootNamespace>
+    <TargetFrameworks>$(ReactiveListRuntimeTargets)</TargetFrameworks>
+    <RootNamespace>ReactiveList</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PackageDescription>High-performance, thread-safe observable list, dictionary, sharded, indexed, and view-based collections built on ReactiveUI.Primitives.</PackageDescription>
   </PropertyGroup>
 
-  <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
+  <PropertyGroup Condition="!$(TargetFramework.StartsWith('net4'))">
+    <IsTrimmable>true</IsTrimmable>
     <IsAotCompatible>true</IsAotCompatible>
-    <!-- Required for SkipLocalsInit attribute to reduce zero-initialization overhead -->
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="ReactiveUI.Primitives" PrivateAssets="analyzers" />
   </ItemGroup>
 
-  <!-- System.Buffers and System.Memory for .NET Framework -->
   <ItemGroup Condition="$(TargetFramework.StartsWith('net4'))">
     <PackageReference Include="System.Buffers" />
     <PackageReference Include="System.Memory" />
@@ -29,31 +30,31 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Using Include="System.Buffers"/>
-    <Using Include="System.Collections"/>
-    <Using Include="System.ComponentModel"/>
-    <Using Include="System.Collections.Concurrent"/>
-    <Using Include="System.Collections.Specialized"/>
-    <Using Include="System.Collections.ObjectModel"/>
-    <Using Include="System.Diagnostics"/>
-    <Using Include="System.Diagnostics.CodeAnalysis"/>
-    <Using Include="System.Linq.Expressions"/>
-    <Using Include="System.Runtime.CompilerServices"/>
-    <Using Include="System.Runtime.InteropServices"/>
-    <Using Include="System.Runtime.Serialization"/>
-    <Using Include="System.Runtime.ExceptionServices"/>
-    <Using Include="System.Threading.Channels"/>
-    <Using Include="CP.Primitives.Core"/>
-    <Using Include="CP.Primitives.Collections"/>
-    <Using Include="CP.Primitives.Internal"/>
-    <Using Include="CP.Primitives.Views"/>
+    <Using Include="System.Buffers" />
+    <Using Include="System.Collections" />
+    <Using Include="System.Collections.Concurrent" />
+    <Using Include="System.Collections.ObjectModel" />
+    <Using Include="System.Collections.Specialized" />
+    <Using Include="System.ComponentModel" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Diagnostics.CodeAnalysis" />
+    <Using Include="System.Linq.Expressions" />
+    <Using Include="System.Runtime.CompilerServices" />
+    <Using Include="System.Runtime.ExceptionServices" />
+    <Using Include="System.Runtime.InteropServices" />
+    <Using Include="System.Runtime.Serialization" />
+    <Using Include="System.Threading.Channels" />
+    <Using Include="ReactiveList.Collections" />
+    <Using Include="ReactiveList.Core" />
+    <Using Include="ReactiveList.Internal" />
+    <Using Include="ReactiveList.Views" />
   </ItemGroup>
 
   <ItemGroup>
-    <Using Include="ReactiveUI.Primitives.Concurrency"/>
-    <Using Include="ReactiveUI.Primitives"/>
-    <Using Include="ReactiveUI.Primitives.Disposables"/>
-    <Using Include="ReactiveUI.Primitives.Signals"/>
+    <Using Include="ReactiveUI.Primitives" />
+    <Using Include="ReactiveUI.Primitives.Concurrency" />
+    <Using Include="ReactiveUI.Primitives.Disposables" />
+    <Using Include="ReactiveUI.Primitives.Signals" />
   </ItemGroup>
 
 </Project>

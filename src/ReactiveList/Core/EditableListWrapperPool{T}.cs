@@ -1,11 +1,13 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>Provides type-specific management for pooled <see cref="PooledEditableListWrapper{T}"/> instances.</summary>
 /// <typeparam name="T">The wrapped element type.</typeparam>
@@ -25,11 +27,13 @@ public static class EditableListWrapperPool<T>
     public static int CurrentPoolSize => EditableListWrapperPool<T>.State.Count;
 
     /// <summary>Clears all wrappers retained for this element type.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Clear() => EditableListWrapperPool<T>.State.Clear();
 
     /// <summary>Attempts to rent a wrapper from the type-specific pool.</summary>
     /// <param name="wrapper">A wrapper from the pool when one is available; otherwise, <see langword="null"/>.</param>
     /// <returns><see langword="true"/> when a wrapper was rented; otherwise, <see langword="false"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool TryRent(out PooledEditableListWrapper<T>? wrapper) => State.TryRent(out wrapper);
 
     /// <summary>Returns a wrapper to the type-specific pool.</summary>

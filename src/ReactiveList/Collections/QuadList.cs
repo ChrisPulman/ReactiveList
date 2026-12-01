@@ -1,13 +1,16 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>Provides a high-performance, pooled list for storing elements with fast add, remove, and enumeration operations.</summary>
+/// <typeparam name="T">The type of elements in the list.</typeparam>
 /// <remarks>
 /// QuadList is an internal shard optimized for scenarios where frequent additions and removals are required.
 /// It uses array pooling to minimize allocations. The list is not thread-safe and should not
@@ -15,7 +18,7 @@ namespace CP.Primitives.Collections;
 /// Change notifications are NOT emitted from this class - the parent QuaternaryBase handles all notifications
 /// through its Stream pipeline.
 /// </remarks>
-/// <typeparam name="T">The type of elements in the list.</typeparam>
+[System.Diagnostics.DebuggerDisplay("QuadList: {Count}")]
 [SkipLocalsInit]
 public sealed class QuadList<T> : IQuad<T>
     where T : notnull
@@ -203,12 +206,15 @@ public sealed class QuadList<T> : IQuad<T>
     public Enumerator GetEnumerator() => new(this);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator<T> IEnumerable<T>.GetEnumerator() => new QuadListEnumerator(this);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator<T> IQuad<T>.GetEnumerator() => ((IEnumerable<T>)this).GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => ((IQuad<T>)this).GetEnumerator();
 
     /// <summary>Returns the internal array to the pool and releases resources.</summary>
@@ -285,6 +291,7 @@ public sealed class QuadList<T> : IQuad<T>
     }
 
     /// <summary>Performs the ThrowIndexOutOfRange operation.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">Always thrown for an invalid index.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowIndexOutOfRange() => throw new ArgumentOutOfRangeException("index");
 
@@ -320,6 +327,7 @@ public sealed class QuadList<T> : IQuad<T>
     }
 
     /// <summary>Enumerates the elements of a <see cref="QuadList{T}"/>.</summary>
+    [System.Diagnostics.DebuggerDisplay("Enumerator: {Current}")]
     public struct Enumerator : IEquatable<Enumerator>
     {
         /// <summary>The list being enumerated.</summary>
@@ -347,6 +355,7 @@ public sealed class QuadList<T> : IQuad<T>
         /// <param name="left">The left enumerator.</param>
         /// <param name="right">The right enumerator.</param>
         /// <returns>true if the enumerators are equal; otherwise, false.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool operator ==(Enumerator left, Enumerator right) => left.Equals(right);
 
         /// <summary>Determines whether two enumerators are not equal.</summary>

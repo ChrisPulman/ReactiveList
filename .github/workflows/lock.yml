@@ -1,0 +1,19 @@
+name: 'Lock Threads'
+
+on:
+  schedule:
+    - cron: '35 12 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lock
+
+jobs:
+  lock:
+    permissions:
+      issues: write
+      pull-requests: write
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-lock-threads.yml@af603d4a2e933d92681b77919452a8bde4be9e13 # main

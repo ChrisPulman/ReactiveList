@@ -1,0 +1,7 @@
+### YamlMime:ManagedReference
+ignore:
+  - src/tests
+  - src/benchmarks
+  - src/examples
+  - "**/Tests/"
+  - "**/*.Tests/"

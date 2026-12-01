@@ -1,18 +1,21 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Core;
+namespace ReactiveList.Reactive.Core;
 #else
-namespace CP.Primitives.Core;
+namespace ReactiveList.Core;
 #endif
 /// <summary>Represents a single change in a reactive collection.</summary>
+/// <typeparam name="T">The type of item that changed.</typeparam>
 /// <remarks>
 /// This is a struct-based change notification to minimize heap allocations.
 /// Compatible with DynamicData's change patterns.
 /// </remarks>
-/// <typeparam name="T">The type of item that changed.</typeparam>
+[System.Diagnostics.DebuggerDisplay("Change: {Reason}")]
 public readonly record struct Change<T>
 {
     /// <summary>Initializes a new instance of the <see cref="Change{T}"/> class.</summary>
@@ -75,6 +78,7 @@ public readonly record struct Change<T>
     /// <summary>Creates an Add change.</summary>
     /// <param name="item">The item being added.</param>
     /// <returns>A new Change representing an add operation.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Change<T> CreateAdd(T item) =>
         CreateAdd(item, -1);
 
@@ -88,6 +92,7 @@ public readonly record struct Change<T>
     /// <summary>Creates a Remove change.</summary>
     /// <param name="item">The item being removed.</param>
     /// <returns>A new Change representing a remove operation.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Change<T> CreateRemove(T item) =>
         CreateRemove(item, -1);
 
@@ -102,6 +107,7 @@ public readonly record struct Change<T>
     /// <param name="current">The new item value.</param>
     /// <param name="previous">The previous item value.</param>
     /// <returns>A new Change representing an update operation.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Change<T> CreateUpdate(T current, T previous) =>
         CreateUpdate(current, previous, -1);
 
@@ -124,6 +130,7 @@ public readonly record struct Change<T>
     /// <summary>Creates a Refresh change.</summary>
     /// <param name="item">The item being refreshed.</param>
     /// <returns>A new Change representing a refresh operation.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static Change<T> CreateRefresh(T item) =>
         CreateRefresh(item, -1);
 

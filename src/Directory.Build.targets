@@ -1,0 +1,16 @@
+<Project>
+  <PropertyGroup>
+    <Product>$(AssemblyName) ($(TargetFramework))</Product>
+  </PropertyGroup>
+
+  <!-- WPF tests target Windows TFMs and require the Windows Desktop runtime to execute.
+       Off Windows they still compile via EnableWindowsTargeting, while demoting them here keeps
+       dotnet test from attempting to launch them. -->
+  <PropertyGroup Condition="'$(IsWindowsDesktopTestProject)' == 'true' and !$([MSBuild]::IsOsPlatform('Windows'))">
+    <IsTestProject>false</IsTestProject>
+    <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
+    <TestingPlatformDotnetTestSupport>false</TestingPlatformDotnetTestSupport>
+    <OutputType>Library</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+</Project>

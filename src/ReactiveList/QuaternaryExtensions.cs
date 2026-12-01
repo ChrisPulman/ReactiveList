@@ -1,11 +1,13 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive;
+namespace ReactiveList.Reactive;
 #else
-namespace CP.Primitives;
+namespace ReactiveList;
 #endif
 /// <summary>
 /// Provides extension methods for creating reactive views over quaternary collections with optional filtering and
@@ -30,13 +32,13 @@ public static class QuaternaryExtensions
         /// <summary>
         /// Filters the cache notification stream to only include key-value pairs whose values match the specified secondary index key.
         /// </summary>
-        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary value index.
-        /// The returned observable emits filtered cache notifications that only contain items whose values match the specified key.</remarks>
         /// <typeparam name="TIndexKey">The type of the secondary index key.</typeparam>
         /// <param name="dict">The quaternary dictionary containing the secondary value index definition.</param>
         /// <param name="indexName">The name of the secondary value index to use for filtering.</param>
         /// <param name="indexKey">The key value to filter by.</param>
         /// <returns>An observable sequence of cache notifications that only includes items whose values match the specified secondary index key.</returns>
+        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary value index.
+        /// The returned observable emits filtered cache notifications that only contain items whose values match the specified key.</remarks>
         public IObservable<CacheNotify<KeyValuePair<TKey, TValue>>> FilterBySecondaryIndex<TIndexKey>(QuaternaryDictionary<TKey, TValue> dict, string indexName, TIndexKey indexKey)
             where TIndexKey : notnull
         {
@@ -63,15 +65,15 @@ public static class QuaternaryExtensions
         /// <summary>
         /// Filters the cache notification stream to only include key-value pairs whose values match any of the specified secondary index keys.
         /// </summary>
-        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary value index
-        /// with multiple keys (OR logic). The returned observable emits filtered cache notifications that only contain
-        /// items whose values match any of the specified keys.</remarks>
         /// <typeparam name="TIndexKey">The type of the secondary index key.</typeparam>
         /// <param name="dict">The quaternary dictionary containing the secondary value index definition.</param>
         /// <param name="indexName">The name of the secondary value index to use for filtering.</param>
         /// <param name="indexKeys">The key values to filter by. Items whose values match any of these keys are included.</param>
         /// <returns>An observable sequence of cache notifications that only includes items whose values match any of the specified
         /// secondary index keys.</returns>
+        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary value index
+        /// with multiple keys (OR logic). The returned observable emits filtered cache notifications that only contain
+        /// items whose values match any of the specified keys.</remarks>
         public IObservable<CacheNotify<KeyValuePair<TKey, TValue>>> FilterBySecondaryIndex<TIndexKey>(QuaternaryDictionary<TKey, TValue> dict, string indexName, params TIndexKey[] indexKeys)
             where TIndexKey : notnull
         {
@@ -104,14 +106,14 @@ public static class QuaternaryExtensions
         where T : notnull
     {
         /// <summary>Filters the cache notification stream to only include items that match the specified secondary index key.</summary>
-        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary index.
-        /// The returned observable emits filtered cache notifications that only contain items matching the specified key.
-        /// This is useful for reactive pipelines where you need to filter data changes by secondary index criteria.</remarks>
         /// <typeparam name="TKey">The type of the secondary index key.</typeparam>
         /// <param name="list">The quaternary list containing the secondary index definition.</param>
         /// <param name="indexName">The name of the secondary index to use for filtering.</param>
         /// <param name="key">The key value to filter by.</param>
         /// <returns>An observable sequence of cache notifications that only includes items matching the specified secondary index key.</returns>
+        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary index.
+        /// The returned observable emits filtered cache notifications that only contain items matching the specified key.
+        /// This is useful for reactive pipelines where you need to filter data changes by secondary index criteria.</remarks>
         public IObservable<CacheNotify<T>> FilterBySecondaryIndex<TKey>(QuaternaryList<T> list, string indexName, TKey key)
             where TKey : notnull
         {
@@ -136,15 +138,15 @@ public static class QuaternaryExtensions
         }
 
         /// <summary>Filters the cache notification stream to only include items that match any of the specified secondary index keys.</summary>
-        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary index
-        /// with multiple keys (OR logic). The returned observable emits filtered cache notifications that only contain
-        /// items matching any of the specified keys.</remarks>
         /// <typeparam name="TKey">The type of the secondary index key.</typeparam>
         /// <param name="list">The quaternary list containing the secondary index definition.</param>
         /// <param name="indexName">The name of the secondary index to use for filtering.</param>
         /// <param name="keys">The key values to filter by. Items matching any of these keys are included.</param>
         /// <returns>An observable sequence of cache notifications that only includes items matching any of the specified
         /// secondary index keys.</returns>
+        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary index
+        /// with multiple keys (OR logic). The returned observable emits filtered cache notifications that only contain
+        /// items matching any of the specified keys.</remarks>
         public IObservable<CacheNotify<T>> FilterBySecondaryIndex<TKey>(QuaternaryList<T> list, string indexName, params TKey[] keys)
             where TKey : notnull
         {
@@ -178,13 +180,14 @@ public static class QuaternaryExtensions
         where TKey : notnull
     {
         /// <summary>Creates a reactive view filtered by a secondary value index key.</summary>
-        /// <remarks>The view uses the specified secondary value index for efficient filtering. The index must have been
-        /// previously added using <see cref="QuaternaryDictionary{TKey, TValue}.AddValueIndex{TIndexKey}"/>.</remarks>
         /// <typeparam name="TIndexKey">The type of the secondary index key.</typeparam>
         /// <param name="indexName">The name of the secondary value index to use for filtering.</param>
         /// <param name="indexKey">The key value to filter by.</param>
         /// <param name="scheduler">The scheduler used to manage update notifications for the view.</param>
         /// <returns>A view filtered by the specified secondary index key.</returns>
+        /// <remarks>The view uses the specified secondary value index for efficient filtering. The index must have been
+        /// previously added using <see cref="QuaternaryDictionary{TKey, TValue}.AddValueIndex{TIndexKey}"/>.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReactiveView<KeyValuePair<TKey, TValue>> CreateViewBySecondaryIndex<TIndexKey>(
             string indexName,
             TIndexKey indexKey,
@@ -231,13 +234,14 @@ public static class QuaternaryExtensions
         }
 
         /// <summary>Creates a reactive view filtered by multiple secondary value index keys.</summary>
-        /// <remarks>The view includes items whose values match any of the specified keys (OR logic). The index must have
-        /// been previously added using <see cref="QuaternaryDictionary{TKey, TValue}.AddValueIndex{TIndexKey}"/>.</remarks>
         /// <typeparam name="TIndexKey">The type of the secondary index key.</typeparam>
         /// <param name="indexName">The name of the secondary value index to use for filtering.</param>
         /// <param name="indexKeys">The key values to filter by. Items whose values match any of these keys are included.</param>
         /// <param name="scheduler">The scheduler used to manage update notifications for the view.</param>
         /// <returns>A view filtered by any of the specified secondary index keys.</returns>
+        /// <remarks>The view includes items whose values match any of the specified keys (OR logic). The index must have
+        /// been previously added using <see cref="QuaternaryDictionary{TKey, TValue}.AddValueIndex{TIndexKey}"/>.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReactiveView<KeyValuePair<TKey, TValue>> CreateViewBySecondaryIndex<TIndexKey>(
             string indexName,
             TIndexKey[] indexKeys,
@@ -309,13 +313,14 @@ public static class QuaternaryExtensions
         /// <summary>
         /// Creates a reactive view with a dynamic secondary value index key filter that rebuilds when the key observable emits new keys.
         /// </summary>
-        /// <remarks>The view automatically rebuilds its contents when the key observable emits new key values.
-        /// This is useful for implementing dynamic filtering where the filter criteria can change over time.</remarks>
         /// <typeparam name="TIndexKey">The type of the secondary index key.</typeparam>
         /// <param name="indexName">The name of the secondary value index to use for filtering.</param>
         /// <param name="keysObservable">An observable that emits arrays of key values. When new keys are emitted, the view rebuilds its contents.</param>
         /// <param name="scheduler">The scheduler used to manage update notifications for the view.</param>
         /// <returns>A dynamic view filtered by the emitted secondary index keys.</returns>
+        /// <remarks>The view automatically rebuilds its contents when the key observable emits new key values.
+        /// This is useful for implementing dynamic filtering where the filter criteria can change over time.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue> CreateDynamicViewBySecondaryIndex<TIndexKey>(
             string indexName,
             IObservable<TIndexKey[]> keysObservable,
@@ -354,13 +359,14 @@ public static class QuaternaryExtensions
         where T : notnull
     {
         /// <summary>Creates a reactive view filtered by a secondary index key.</summary>
-        /// <remarks>The view uses the specified secondary index for efficient filtering. The index must have been
-        /// previously added using <see cref="QuaternaryList{T}.AddIndex{TKey}"/>.</remarks>
         /// <typeparam name="TKey">The type of the secondary index key.</typeparam>
         /// <param name="indexName">The name of the secondary index to use for filtering.</param>
         /// <param name="key">The key value to filter by.</param>
         /// <param name="scheduler">The scheduler used to manage update notifications for the view.</param>
         /// <returns>A view filtered by the specified secondary index key.</returns>
+        /// <remarks>The view uses the specified secondary index for efficient filtering. The index must have been
+        /// previously added using <see cref="QuaternaryList{T}.AddIndex{TKey}"/>.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReactiveView<T> CreateViewBySecondaryIndex<TKey>(string indexName, TKey key, ISequencer scheduler)
             where TKey : notnull =>
             QuaternaryExtensions.CreateViewBySecondaryIndex(list, indexName, key, scheduler, DefaultThrottleMs);
@@ -394,13 +400,14 @@ public static class QuaternaryExtensions
         }
 
         /// <summary>Creates a reactive view filtered by multiple secondary index keys.</summary>
-        /// <remarks>The view includes items that match any of the specified keys (OR logic). The index must have
-        /// been previously added using <see cref="QuaternaryList{T}.AddIndex{TKey}"/>.</remarks>
         /// <typeparam name="TKey">The type of the secondary index key.</typeparam>
         /// <param name="indexName">The name of the secondary index to use for filtering.</param>
         /// <param name="keys">The key values to filter by. Items matching any of these keys are included.</param>
         /// <param name="scheduler">The scheduler used to manage update notifications for the view.</param>
         /// <returns>A view filtered by any of the specified secondary index keys.</returns>
+        /// <remarks>The view includes items that match any of the specified keys (OR logic). The index must have
+        /// been previously added using <see cref="QuaternaryList{T}.AddIndex{TKey}"/>.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReactiveView<T> CreateViewBySecondaryIndex<TKey>(string indexName, TKey[] keys, ISequencer scheduler)
             where TKey : notnull =>
             QuaternaryExtensions.CreateViewBySecondaryIndex(list, indexName, keys, scheduler, DefaultThrottleMs);
@@ -458,13 +465,14 @@ public static class QuaternaryExtensions
         }
 
         /// <summary>Creates a reactive view with a dynamic secondary index key filter that rebuilds when the key observable emits new keys.</summary>
-        /// <remarks>The view automatically rebuilds its contents when the key observable emits new key values.
-        /// This is useful for implementing dynamic filtering where the filter criteria can change over time.</remarks>
         /// <typeparam name="TKey">The type of the secondary index key.</typeparam>
         /// <param name="indexName">The name of the secondary index to use for filtering.</param>
         /// <param name="keysObservable">An observable that emits arrays of key values. When new keys are emitted, the view rebuilds its contents.</param>
         /// <param name="scheduler">The scheduler used to manage update notifications for the view.</param>
         /// <returns>A dynamic view filtered by the emitted secondary index keys.</returns>
+        /// <remarks>The view automatically rebuilds its contents when the key observable emits new key values.
+        /// This is useful for implementing dynamic filtering where the filter criteria can change over time.</remarks>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public DynamicSecondaryIndexReactiveView<T, TKey> CreateDynamicViewBySecondaryIndex<TKey>(
             string indexName,
             IObservable<TKey[]> keysObservable,

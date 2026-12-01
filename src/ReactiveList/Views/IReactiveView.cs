@@ -1,11 +1,11 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Views;
+namespace ReactiveList.Reactive.Views;
 #else
-namespace CP.Primitives.Views;
+namespace ReactiveList.Views;
 #endif
 /// <summary>Defines methods for binding a reactive view's items collection to a property.</summary>
 /// <typeparam name="TView">The concrete view type (for fluent chaining).</typeparam>
@@ -19,11 +19,11 @@ public interface IReactiveView<TView, TItem> : IDisposable
     ReadOnlyObservableCollection<TItem> Items { get; }
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
+    /// <remarks>This method is typically used to bind the internal collection to an external property, such
+    /// as a view model property, in a reactive UI pattern.</remarks>
     TView ToProperty(Action<ReadOnlyObservableCollection<TItem>> propertySetter);
 
     /// <summary>Returns the current instance and provides a read-only observable collection of items contained in the view.</summary>

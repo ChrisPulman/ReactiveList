@@ -1,17 +1,20 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Views;
+namespace ReactiveList.Reactive.Views;
 #else
-namespace CP.Primitives.Views;
+namespace ReactiveList.Views;
 #endif
 /// <summary>
 /// Provides a dynamically filtered view over a <see cref="IReactiveList{T}"/> that automatically
 /// updates when the source list changes or the filter predicate changes.
 /// </summary>
 /// <typeparam name="T">The type of elements in the view.</typeparam>
+[System.Diagnostics.DebuggerDisplay("DynamicFilteredReactiveView: {Count}")]
 public sealed class DynamicFilteredReactiveView<T> : IReadOnlyList<T>, INotifyCollectionChanged, INotifyPropertyChanged, IReactiveView<DynamicFilteredReactiveView<T>, T>
 where T : notnull
 {
@@ -38,6 +41,7 @@ where T : notnull
     /// <param name="filterObservable">An observable that emits filter predicates.</param>
     /// <param name="scheduler">The scheduler for dispatching updates.</param>
     /// <param name="throttle">The quiet period for predicate changes and retained source updates; zero dispatches without debounce.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <c>filterObservable is null</c>.</exception>
     public DynamicFilteredReactiveView(
         IReactiveList<T> source,
         IObservable<Func<T, bool>> filterObservable,
@@ -85,20 +89,23 @@ where T : notnull
     public T this[int index] => _state.GetItem(index);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IEnumerator<T> GetEnumerator() => _state.GetEnumerator();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Forces a rebuild of the filtered view from the source using the current filter.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Refresh() => _state.Refresh();
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="DynamicFilteredReactiveView{T}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
+    /// <remarks>This method is typically used to bind the internal collection to an external property, such
+    /// as a view model property, in a reactive UI pattern.</remarks>
     public DynamicFilteredReactiveView<T> ToProperty(Action<ReadOnlyObservableCollection<T>> propertySetter)
     {
 #if NET8_0_OR_GREATER
@@ -123,6 +130,7 @@ where T : notnull
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose() => _state.Stop();
 
     /// <summary>Adds a collection handler and hooks the state when it is the first handler.</summary>
@@ -268,7 +276,7 @@ where T : notnull
         private readonly ViewChangeBuffer<T> _changes;
 
         /// <summary>Indicates that collection reconciliation is delivering notifications.</summary>
-        private bool _rebuilding;
+        private int _rebuilding;
 
         /// <summary>Defers a refresh requested by a collection notification handler.</summary>
         private bool _rebuildRequested;
@@ -284,6 +292,7 @@ where T : notnull
 
         /// <summary>Initializes a new instance of the <see cref="State"/> class.</summary>
         /// <param name="source">The source reactive list to filter.</param>
+        /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
         public State(IReactiveList<T> source)
         {
             _source = source ?? throw new ArgumentNullException(nameof(source));
@@ -301,6 +310,7 @@ where T : notnull
         /// <summary>Gets the item at the specified index.</summary>
         /// <param name="index">The zero-based index of the item to get.</param>
         /// <returns>The item at the specified index.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public T GetItem(int index) => _filteredItems[index];
 
         /// <summary>Starts dynamic-filter and source subscriptions after this state is fully constructed.</summary>
@@ -354,6 +364,7 @@ where T : notnull
 
         /// <summary>Gets an enumerator over the filtered items.</summary>
         /// <returns>An enumerator over the filtered items.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IEnumerator<T> GetEnumerator() => _filteredItems.GetEnumerator();
 
         /// <summary>Rebuilds the filtered view using its current predicate.</summary>
@@ -369,6 +380,7 @@ where T : notnull
         }
 
         /// <summary>Stops the dynamic-filter and source subscriptions.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Stop() => _disposables.Dispose();
 
         /// <summary>Handles filter change notifications.</summary>
@@ -405,12 +417,11 @@ where T : notnull
         /// <summary>Consumes retained deltas and defers reentrant refreshes.</summary>
         private void ApplyUpdates()
         {
-            if (_rebuilding)
+            if (Interlocked.Exchange(ref _rebuilding, 1) != 0)
             {
                 return;
             }
 
-            _rebuilding = true;
             try
             {
                 do
@@ -441,7 +452,7 @@ where T : notnull
             }
             finally
             {
-                _rebuilding = false;
+                Volatile.Write(ref _rebuilding, 0);
             }
         }
 
@@ -536,6 +547,7 @@ where T : notnull
 
         /// <summary>Raises a property change notification.</summary>
         /// <param name="propertyName">The name of the changed property.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void OnPropertyChanged(string propertyName) =>
             _propertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }

@@ -1,22 +1,22 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>
 /// Represents a two-dimensional reactive list, where each element is itself a reactive list of items of type
 /// <typeparamref name="T"/>. Provides methods for managing and observing changes to a collection of collections in a
 /// reactive manner.
 /// </summary>
+/// <typeparam name="T">The type of elements contained in the inner lists. Must be non-nullable.</typeparam>
 /// <remarks>Use <see cref="Reactive2DList{T}"/> to manage tabular or matrix-like data structures where both rows
 /// and individual items can be observed for changes. This class is useful in scenarios where you need to react to
 /// modifications at either the outer or inner list level, such as in UI data binding or dynamic data grids. All
 /// mutation operations are observable, enabling integration with reactive programming patterns.</remarks>
-/// <typeparam name="T">The type of elements contained in the inner lists. Must be non-nullable.</typeparam>
 public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     where T : notnull
 {
@@ -179,10 +179,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="item"/> is null.</exception>
     public void Insert(int index, T item)
     {
-        if (item is null)
-        {
-            throw new ArgumentNullException(nameof(item));
-        }
+        ThrowHelper.ThrowIfNull(item);
 
         base.Insert(index, [with(item)]);
     }

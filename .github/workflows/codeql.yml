@@ -1,0 +1,29 @@
+name: "CodeQL Advanced"
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '18 12 * * 3'
+
+permissions:
+  contents: read
+  packages: read
+  actions: read
+
+jobs:
+  codeql:
+    permissions:
+      security-events: write
+      contents: read
+      packages: read
+      actions: read
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-codeql.yml@af603d4a2e933d92681b77919452a8bde4be9e13 # main
+    with:
+      srcFolder: src
+      solutionFile: ReactiveList.slnx
+      analyzeCSharp: true
+      analyzeActions: true
+      analyzeJavaScript: false

@@ -1,27 +1,29 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
 
 #if NET6_0_OR_GREATER
 using System.Runtime.InteropServices;
 #endif
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Collections;
+namespace ReactiveList.Reactive.Collections;
 #else
-namespace CP.Primitives.Collections;
+namespace ReactiveList.Collections;
 #endif
 /// <summary>
 /// Represents a thread-safe, observable list that provides reactive notifications for item additions, removals, and
 /// changes.
 /// </summary>
+/// <typeparam name="T">The type of elements in the list. Must be non-nullable.</typeparam>
 /// <remarks><see cref="ReactiveList{T}"/> combines the features of a standard list with reactive extensions, allowing consumers
 /// to observe changes to the collection in real time. It implements standard collection interfaces and supports batch
 /// operations, making it suitable for scenarios where both collection manipulation and change tracking are required.
 /// The class raises collection and property change notifications, and exposes observables for added, removed, and
 /// changed items. All public methods are thread-safe. This type is not read-only or fixed-size, and supports dynamic
 /// modification.</remarks>
-/// <typeparam name="T">The type of elements in the list. Must be non-nullable.</typeparam>
 [Serializable]
 [DebuggerDisplay("Count = {Count}")]
 public class ReactiveList<T> : IReactiveList<T>
@@ -415,11 +417,12 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <summary>Gets a read-only span over the internal list for zero-copy access.</summary>
+    /// <returns>A read-only span over the internal items.</returns>
     /// <remarks>
     /// WARNING: This method does not acquire a lock. The caller must ensure thread safety.
     /// The returned span is only valid while no modifications are made to the list.
     /// </remarks>
-    /// <returns>A read-only span over the internal items.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ReadOnlySpan<T> AsSpan() =>
 #if NET6_0_OR_GREATER
         CollectionsMarshal.AsSpan(_internalList);
@@ -428,11 +431,12 @@ public class ReactiveList<T> : IReactiveList<T>
 #endif
 
     /// <summary>Gets a memory region over the internal list for async operations.</summary>
+    /// <returns>A read-only memory region over the internal items.</returns>
     /// <remarks>
     /// WARNING: This method does not acquire a lock. The caller must ensure thread safety.
     /// The returned memory is only valid while no modifications are made to the list.
     /// </remarks>
-    /// <returns>A read-only memory region over the internal items.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ReadOnlyMemory<T> AsMemory() => _internalList.ToArray().AsMemory();
 
     /// <summary>Clears all items from the list without releasing the internal array capacity.</summary>
@@ -440,6 +444,7 @@ public class ReactiveList<T> : IReactiveList<T>
     /// This method is more efficient than Clear() when you plan to add items back to the list,
     /// as it avoids the overhead of reallocating the internal array. The capacity is preserved.
     /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void ClearWithoutDeallocation() => ClearWithoutDeallocation(notifyChange: true);
 
     /// <summary>Clears all items from the list without releasing the internal array capacity.</summary>
@@ -482,9 +487,11 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void ICollection<T>.Clear() => ((IList)this).Clear();
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void IList.Clear() => Clear();
 
     /// <inheritdoc/>
@@ -560,6 +567,7 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <inheritdoc/>
@@ -588,6 +596,7 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Insert(int index, object? value) => Insert(index, (T)value!);
 
     /// <summary>Inserts the range.</summary>
@@ -613,6 +622,7 @@ public class ReactiveList<T> : IReactiveList<T>
     /// <summary>Moves an item from one index to another.</summary>
     /// <param name="oldIndex">The current index of the item.</param>
     /// <param name="newIndex">The new index for the item.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <c>oldIndex &lt; 0 || oldIndex &gt;= Count</c>.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Move(int oldIndex, int newIndex)
     {
@@ -675,11 +685,13 @@ public class ReactiveList<T> : IReactiveList<T>
             foreach (var item in itemArray)
             {
                 var index = _internalList.IndexOf(item);
-                if (index >= 0)
+                if (index < 0)
                 {
-                    _internalList.RemoveAt(index);
-                    removed.Add(item);
+                    continue;
                 }
+
+                _internalList.RemoveAt(index);
+                removed.Add(item);
             }
 
             if (removed.Count > 0)
@@ -724,24 +736,26 @@ public class ReactiveList<T> : IReactiveList<T>
                 for (var i = _internalList.Count - 1; i >= 0; i--)
                 {
                     var item = _internalList[i];
-                    if (predicate(item))
+                    if (!predicate(item))
                     {
-                        _internalList.RemoveAt(i);
-
-                        // Grow buffer if needed
-                        if (removedCount >= removedBuffer.Length)
-                        {
-                            var newBuffer = ArrayPool<T>.Shared.Rent(removedBuffer.Length * BufferGrowthFactor);
-                            Array.Copy(removedBuffer, newBuffer, removedCount);
-                            ArrayPool<T>.Shared.Return(
-                                removedBuffer,
-                                clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-                            removedBuffer = newBuffer;
-                        }
-
-                        removedBuffer[removedCount] = item;
-                        removedCount++;
+                        continue;
                     }
+
+                    _internalList.RemoveAt(i);
+
+                    // Grow buffer if needed
+                    if (removedCount >= removedBuffer.Length)
+                    {
+                        var newBuffer = ArrayPool<T>.Shared.Rent(removedBuffer.Length * BufferGrowthFactor);
+                        Array.Copy(removedBuffer, newBuffer, removedCount);
+                        ArrayPool<T>.Shared.Return(
+                            removedBuffer,
+                            clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
+                        removedBuffer = newBuffer;
+                    }
+
+                    removedBuffer[removedCount] = item;
+                    removedCount++;
                 }
 
                 if (removedCount > 0)
@@ -767,9 +781,11 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void IList<T>.RemoveAt(int index) => ((IList)this).RemoveAt(index);
 
     /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void IList.RemoveAt(int index) => RemoveAt(index);
 
     /// <inheritdoc/>
@@ -856,6 +872,7 @@ public class ReactiveList<T> : IReactiveList<T>
     /// <summary>Subscribes the specified observer to the CurrentItems.</summary>
     /// <param name="observer">The observer.</param>
     /// <returns>An IDisposable to release the subscription.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IDisposable Subscribe(IObserver<IEnumerable<T>> observer) => _currentItems!.Subscribe(observer);
 
     /// <inheritdoc/>
@@ -912,11 +929,11 @@ public class ReactiveList<T> : IReactiveList<T>
         (value is T) || (value is null && default(T) is null);
 
     /// <summary>Replaces all items in the specified observable collection with the elements from the provided array.</summary>
-    /// <remarks>The method clears the target collection before adding the new items. The order of items in
-    /// the collection will match the order in the provided array.</remarks>
     /// <param name="target">The observable collection to update. All existing items in this collection will be removed and replaced.</param>
     /// <param name="items">The array of items to add to the collection. The collection will contain these items after the operation
     /// completes.</param>
+    /// <remarks>The method clears the target collection before adding the new items. The order of items in
+    /// the collection will match the order in the provided array.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void UpdateTrackingCollection(RangeObservableCollection target, T[] items) => target.ReplaceAll(items);
 
@@ -1025,6 +1042,7 @@ public class ReactiveList<T> : IReactiveList<T>
     /// <summary>Sets data for the SetItem operation.</summary>
     /// <param name="index">The index value.</param>
     /// <param name="value">The new value.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <c>index &lt; 0 || index &gt;= _internalList.Count</c>.</exception>
     private void SetItem(int index, T value)
     {
         lock (SynchronizationLock)
@@ -1042,10 +1060,11 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <summary>Handles post-deserialization processing to restore the object's state after deserialization is complete.</summary>
-    /// <remarks>This method is automatically invoked by the deserialization infrastructure after the object
-    /// has been deserialized. It is used to reinitialize fields or properties that are not serialized.</remarks>
     /// <param name="context">The streaming context for the deserialization operation. Provides contextual information about the source or
     /// destination of the serialization stream.</param>
+    /// <remarks>This method is automatically invoked by the deserialization infrastructure after the object
+    /// has been deserialized. It is used to reinitialize fields or properties that are not serialized.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     [OnDeserialized]
     private void OnDeserialized(StreamingContext context) => InitializeNonSerializedFields();
 
@@ -1255,11 +1274,11 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <summary>Notifies observers that a range of items has been removed from the collection.</summary>
+    /// <param name="items">The array of items that were removed from the collection. Cannot be null.</param>
+    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
     /// <remarks>This method updates internal tracking collections and raises collection change notifications
     /// to observers. It should be called after items have been removed to ensure that all observers receive the
     /// appropriate notifications.</remarks>
-    /// <param name="items">The array of items that were removed from the collection. Cannot be null.</param>
-    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void NotifyRemovedRange(T[] items, bool notifyINPC = true)
     {
@@ -1280,11 +1299,11 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <summary>Notifies subscribers that the collection has been cleared and provides the items that were removed.</summary>
+    /// <param name="clearedItems">An array containing the items that were removed from the collection when it was cleared. Cannot be null.</param>
+    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
     /// <remarks>This method raises collection change notifications and updates internal tracking collections
     /// to reflect the cleared state. It should be called after the collection is cleared to ensure that observers
     /// receive accurate updates.</remarks>
-    /// <param name="clearedItems">An array containing the items that were removed from the collection when it was cleared. Cannot be null.</param>
-    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void NotifyCleared(T[] clearedItems, bool notifyINPC = true)
     {
@@ -1312,14 +1331,14 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <summary>Notifies observers that a single item has changed by updating the change collection and publishing the change event.</summary>
-    /// <remarks>This method is intended for scenarios where only one item has changed and should be
-    /// communicated as such to subscribers. It clears any previous change notifications before reporting the new
-    /// change.</remarks>
     /// <param name="item">The item that has changed and should be reported to observers.</param>
     /// <param name="reason">The reason for the change. Defaults to Refresh.</param>
     /// <param name="currentIndex">The current index, if applicable.</param>
     /// <param name="previousIndex">The previous index, if applicable (for moves).</param>
     /// <param name="previous">The previous item value (for update operations), or default if not applicable.</param>
+    /// <remarks>This method is intended for scenarios where only one item has changed and should be
+    /// communicated as such to subscribers. It clears any previous change notifications before reporting the new
+    /// change.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void NotifyChangedSingle(T item, ChangeReason reason = ChangeReason.Refresh, int currentIndex = -1, int previousIndex = -1, T? previous = default)
     {

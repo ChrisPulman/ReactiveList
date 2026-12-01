@@ -1,11 +1,11 @@
-// Copyright (c) 2023-2026 Chris Pulman and Contributors. All rights reserved.
-// Chris Pulman and Contributors licenses this file to you under the MIT license.
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-namespace CP.Reactive.Internal;
+namespace ReactiveList.Reactive.Internal;
 #else
-namespace CP.Primitives.Internal;
+namespace ReactiveList.Internal;
 #endif
 /// <summary>Represents a rented array buffer with tracking of the used length.</summary>
 /// <typeparam name="T">The type of item stored in the buffer.</typeparam>
@@ -37,10 +37,10 @@ internal sealed class PooledBuffer<T>(T[] buffer, int length) : IDisposable
     }
 
     /// <summary>Creates a new pooled buffer containing the elements of the specified list.</summary>
-    /// <remarks>The returned buffer uses a pooled array for storage. The caller is responsible for disposing
-    /// the buffer when it is no longer needed to return the underlying array to the pool.</remarks>
     /// <param name="source">The list whose elements are copied into the new pooled buffer. Cannot be null.</param>
     /// <returns>A new <see cref="PooledBuffer{T}"/> containing the elements of <paramref name="source"/>.</returns>
+    /// <remarks>The returned buffer uses a pooled array for storage. The caller is responsible for disposing
+    /// the buffer when it is no longer needed to return the underlying array to the pool.</remarks>
     internal static PooledBuffer<T> FromList(List<T> source)
     {
         var arr = ArrayPool<T>.Shared.Rent(source.Count);
