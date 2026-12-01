@@ -25,7 +25,7 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     private readonly Dictionary<TKey, GroupSlot<TKey, T>> _slots = [];
 
     /// <summary>The observable collection backing the public group view.</summary>
-    private readonly BatchObservableCollection<ReactiveGroup<TKey, T>> _groupCollection = [];
+    private readonly BatchObservableCollection<ReactiveGroup<TKey, T>> _groupCollection;
 
     /// <summary>Whether the batch being applied is larger than <see cref="ResetLimit"/> and is applied silently.</summary>
     private bool _quietBatch;
@@ -39,6 +39,7 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
 
         _keySelector = keySelector;
         _pump = new(source);
+        _groupCollection = new() { Gate = _pump.Gate };
         Groups = new(_groupCollection);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
         try
@@ -294,7 +295,7 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
         var key = _keySelector(item);
         if (!_slots.TryGetValue(key, out var slot))
         {
-            BatchObservableCollection<T> members = [];
+            BatchObservableCollection<T> members = new() { Gate = _pump.Gate };
             if (_quietBatch)
             {
                 members.BeginQuiet();

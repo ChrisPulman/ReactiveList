@@ -37,9 +37,6 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
 
-    /// <summary>The managed thread id of the drain that owns the projection.</summary>
-    private int _drainThread;
-
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
 
@@ -87,6 +84,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>Gets the retained notifications and ordered source mirror.</summary>
     internal ViewChangeBuffer<T> Buffer { get; }
 
+    /// <summary>Gets the gate that stops the sink collections once the pump is disposed.</summary>
+    internal DisposalGate Gate { get; } = new();
+
     /// <summary>Gets a value indicating whether the pump was disposed.</summary>
     internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
@@ -101,9 +101,11 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             return;
         }
 
+        // Closing the gate stops the sink collections from changing or raising anything more, including a drain that is
+        // blocked in user code right now. It does not wait, so disposing from a handler or the scheduler thread is safe.
+        Gate.Close();
         Volatile.Read(ref _dispatcher)?.Dispose();
         _disposables.Dispose();
-        DrainWait.ForDrain(ref _draining, ref _drainThread);
         Buffer.Dispose();
         _propertyChanges.Dispose();
     }
@@ -177,9 +179,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
 
             try
             {
-                // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the sink.
-                // The flag is held while the change is announced so no announcement can follow a completed Dispose.
-                _drainThread = Environment.CurrentManagedThreadId;
+                // Dispose closes the gate of the sink collections, so a drain that is still running cannot change them or raise from them.
                 if (!IsStopped && DrainOrStop() && !IsStopped)
                 {
                     NotifyCountChanged();
@@ -253,6 +253,11 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             Volatile.Read(ref _dispatcher)?.Dispose();
             _disposables.Dispose();
             Buffer.Dispose();
+            return false;
+        }
+        catch (ObjectDisposedException) when (IsDisposed)
+        {
+            // Disposal closed the sink collections part way through this drain, so the rest of it is abandoned.
             return false;
         }
     }

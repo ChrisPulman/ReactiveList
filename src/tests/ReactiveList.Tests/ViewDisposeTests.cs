@@ -22,14 +22,14 @@ public sealed class ViewDisposeTests
     /// <summary>The longest a blocked filter waits to be released, in seconds.</summary>
     private const int DrainWaitSeconds = 10;
 
-    /// <summary>How long after disposal starts the blocked filter is released, in milliseconds.</summary>
-    private const int ReleaseDelayMilliseconds = 20;
-
     /// <summary>The number of dispose-versus-delivery races run per view kind.</summary>
     private const int RaceRounds = 200;
 
     /// <summary>The number of batches the producer sends in each race.</summary>
     private const int RaceBatches = 20;
+
+    /// <summary>A batch of items added in one operation.</summary>
+    private static readonly int[] BatchOfThree = [1, 2, 3];
 
     /// <summary>A coalescing window long enough that a queued notification is never applied during a test.</summary>
     private static readonly TimeSpan NeverDrains = TimeSpan.FromHours(1);
@@ -122,17 +122,13 @@ public sealed class ViewDisposeTests
         var emitter = Task.Run(() => source.AddItem(BlockingItem));
         await TestWaitHelpers.WaitUntilAsync(() => inFilter.IsSet);
 
-        var releaser = Task.Run(async () =>
-        {
-            await Task.Delay(ReleaseDelayMilliseconds).ConfigureAwait(false);
-            release.Set();
-        });
-        engine.Dispose();
+        // Disposal must return while the drain is still blocked in the filter, and must stop that drain from changing the view.
+        await Task.Run(engine.Dispose).WaitAsync(TimeSpan.FromSeconds(DrainWaitSeconds));
         var atDispose = Volatile.Read(ref changes);
         var countAtDispose = engine.Filtered.Count;
 
+        release.Set();
         await emitter;
-        await releaser;
         await Assert.That(Volatile.Read(ref changes)).IsEqualTo(atDispose);
         await Assert.That(engine.Filtered.Count).IsEqualTo(countAtDispose);
     }
@@ -166,19 +162,68 @@ public sealed class ViewDisposeTests
         var emitter = Task.Run(() => source.AddItem(BlockingItem));
         await TestWaitHelpers.WaitUntilAsync(() => inFilter.IsSet);
 
-        var releaser = Task.Run(async () =>
-        {
-            await Task.Delay(ReleaseDelayMilliseconds).ConfigureAwait(false);
-            release.Set();
-        });
-        view.Dispose();
+        // Disposal must return while the drain is still blocked in the filter, and must stop that drain from changing the view.
+        await Task.Run(view.Dispose).WaitAsync(TimeSpan.FromSeconds(DrainWaitSeconds));
         var atDispose = Volatile.Read(ref changes);
         var countAtDispose = view.Items.Count;
 
+        release.Set();
         await emitter;
-        await releaser;
         await Assert.That(Volatile.Read(ref changes)).IsEqualTo(atDispose);
         await Assert.That(view.Items.Count).IsEqualTo(countAtDispose);
+    }
+
+    /// <summary>Verifies disposing from inside a change handler returns and stops the rest of the batch from raising.</summary>
+    /// <param name="kind">The view kind.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(EngineKind.Filtered)]
+    [Arguments(EngineKind.Sorted)]
+    [Arguments(EngineKind.SourceView)]
+    public async Task Dispose_FromInsideAHandler_StopsTheRestOfTheBatch(EngineKind kind)
+    {
+        using var list = new ReactiveList<int>();
+        var events = 0;
+        IDisposable? view = null;
+        NotifyCollectionChangedEventHandler onChanged = (_, _) =>
+        {
+            if (Interlocked.Increment(ref events) == 1)
+            {
+                view!.Dispose();
+            }
+        };
+
+        switch (kind)
+        {
+            case EngineKind.Filtered:
+            {
+                var filtered = new FilteredReactiveView<int>(list, static _ => true, Sequencer.Immediate, TimeSpan.Zero);
+                ((INotifyCollectionChanged)filtered.Items).CollectionChanged += onChanged;
+                view = filtered;
+                break;
+            }
+
+            case EngineKind.Sorted:
+            {
+                var sorted = new SortedReactiveView<int>(list, Comparer<int>.Default, Sequencer.Immediate, TimeSpan.Zero);
+                ((INotifyCollectionChanged)sorted.Items).CollectionChanged += onChanged;
+                view = sorted;
+                break;
+            }
+
+            default:
+            {
+                var sourceView = new ReactiveView<int>(list, static _ => true, TimeSpan.Zero, Sequencer.Immediate);
+                ((INotifyCollectionChanged)sourceView.Items).CollectionChanged += onChanged;
+                view = sourceView;
+                break;
+            }
+        }
+
+        await Task.Run(() => list.AddRange(BatchOfThree)).WaitAsync(TimeSpan.FromSeconds(DrainWaitSeconds));
+        list.Add(BatchLength);
+
+        await Assert.That(Volatile.Read(ref events)).IsEqualTo(1);
     }
 
     /// <summary>Verifies no pooled batch is left unreturned when disposal races with notifications being delivered.</summary>

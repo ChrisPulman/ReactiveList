@@ -43,7 +43,7 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
 
         _filter = filter;
         _pump = new(source);
-        Filtered = [];
+        Filtered = new() { Gate = _pump.Gate };
         Items = new(Filtered);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Filtered);
         try

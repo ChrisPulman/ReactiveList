@@ -11,6 +11,12 @@ namespace ReactiveList.Internal;
 /// <summary>Bridges observable inner-state streams onto public <see cref="INotifyCollectionChanged"/> and <see cref="INotifyPropertyChanged"/> facades.</summary>
 internal static class FacadeNotificationHelper
 {
+    /// <summary>The shared event args for a change of <c>Count</c>.</summary>
+    private static readonly PropertyChangedEventArgs CountChangedArgs = new("Count");
+
+    /// <summary>The shared event args for a change of the indexer.</summary>
+    private static readonly PropertyChangedEventArgs IndexerChangedArgs = new("Item[]");
+
     /// <summary>Creates a cold observable that forwards <see cref="ObservableCollection{T}.CollectionChanged"/> while subscribed.</summary>
     /// <typeparam name="T">The item type in <paramref name="collection"/>.</typeparam>
     /// <param name="collection">The observable collection to observe.</param>
@@ -41,8 +47,8 @@ internal static class FacadeNotificationHelper
         {
             NotifyCollectionChangedEventHandler typedHandler = (_, _) =>
             {
-                observer.OnNext(new("Count"));
-                observer.OnNext(new("Item[]"));
+                observer.OnNext(CountChangedArgs);
+                observer.OnNext(IndexerChangedArgs);
             };
             collection.CollectionChanged += typedHandler;
             return Scope.Create(

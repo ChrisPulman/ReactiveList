@@ -41,6 +41,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>The subscription to the stream.</summary>
     private readonly MultipleDisposable _disposables = [];
 
+    /// <summary>Stops the target collection once the projection is disposed.</summary>
+    private readonly DisposalGate _closeGate = new();
+
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
 
@@ -73,9 +76,6 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>The number of full source copies made, for tests.</summary>
     private int _resyncCount;
-
-    /// <summary>The managed thread id of the drain that owns the projection.</summary>
-    private int _drainThread;
 
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
@@ -110,7 +110,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         _select = select;
         _rules = rules;
         _changedArgs = new(changedProperty);
-        Target = new(synchronizeReads);
+        Target = new(synchronizeReads) { Gate = _closeGate };
         Items = new(Target);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Target);
     }
@@ -141,9 +141,11 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return;
         }
 
+        // Closing the gate stops the target collection from changing or raising anything more, including a drain that is
+        // blocked in user code right now. It does not wait, so disposing from a handler or the scheduler thread is safe.
+        _closeGate.Close();
         _dispatcher?.Dispose();
         _disposables.Dispose();
-        DrainWait.ForDrain(ref _draining, ref _drainThread);
         DropPending();
         _propertyChanges.Dispose();
     }
@@ -228,12 +230,10 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
             try
             {
-                // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the source.
-                // The flag is held while the change is announced so no announcement can follow a completed Dispose.
-                _drainThread = Environment.CurrentManagedThreadId;
-                if (!IsDisposed && DrainOrStop() && !IsDisposed && _propertyChanges.HasObservers)
+                // Dispose closes the gate of the target collection, so a drain that is still running cannot change it or raise from it.
+                if (!IsDisposed && DrainOrStop() && !IsDisposed)
                 {
-                    _propertyChanges.OnNext(_changedArgs);
+                    NotifyChanged();
                 }
             }
             finally
@@ -380,6 +380,22 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         }
     }
 
+    /// <summary>Publishes the change notification, tolerating a disposal that races with the publication.</summary>
+    private void NotifyChanged()
+    {
+        try
+        {
+            if (_propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(_changedArgs);
+            }
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            // The view was disposed while this drain was publishing, so nobody is listening any more.
+        }
+    }
+
     /// <summary>Applies every queued change, and stops quietly when a read of the source fails because the source was disposed.</summary>
     /// <returns><see langword="true"/> when the projection may have changed.</returns>
     private bool DrainOrStop()
@@ -395,6 +411,11 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             Volatile.Read(ref _dispatcher)?.Dispose();
             _disposables.Dispose();
             DropPending();
+            return false;
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            // Disposal closed the target collection part way through this drain, so the rest of it is abandoned.
             return false;
         }
     }

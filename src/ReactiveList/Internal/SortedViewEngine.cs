@@ -28,7 +28,7 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
 
         _comparer = comparer;
         _pump = new(source);
-        Sorted = [];
+        Sorted = new() { Gate = _pump.Gate };
         Items = new(Sorted);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Sorted);
         try
