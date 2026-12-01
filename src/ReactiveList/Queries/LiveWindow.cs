@@ -88,6 +88,19 @@ internal readonly record struct LiveWindow(LiveWindowOp[]? Operations)
         take = (int)taken;
     }
 
+    /// <summary>Finds the positions of a sequence a window exposes.</summary>
+    /// <param name="skip">The number of leading items left out.</param>
+    /// <param name="take">The most items exposed, or -1 for all.</param>
+    /// <param name="count">The number of items in the sequence.</param>
+    /// <param name="start">Receives the position of the first exposed item.</param>
+    /// <param name="end">Receives the position after the last exposed item.</param>
+    internal static void Range(int skip, int take, int count, out int start, out int end)
+    {
+        start = skip;
+        end = take < 0 ? count : (int)Math.Min(count, (long)skip + take);
+        end = Math.Max(start, end);
+    }
+
     /// <summary>Records one more skip or take after the ones already recorded.</summary>
     /// <param name="operation">The skip or take.</param>
     /// <returns>The extended window.</returns>

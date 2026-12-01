@@ -138,9 +138,14 @@ internal sealed class LiveSequence<TRaw, T>
     /// <param name="take">The most items exposed, or -1 for all.</param>
     internal void SetWindow(int skip, int take)
     {
+        var oldSkip = _skip;
+        var oldTake = _take;
         _skip = skip;
         _take = take;
-        Sync();
+        if (_windowBatch || _windowSyncPending || !TrySlide(oldSkip, oldTake))
+        {
+            Sync();
+        }
     }
 
     /// <summary>Adds an entry that passed the query.</summary>
@@ -415,6 +420,54 @@ internal sealed class LiveSequence<TRaw, T>
         }
 
         return -1;
+    }
+
+    /// <summary>Moves the exposed collection to a new window by removing the items that left it and adding the items that entered it.</summary>
+    /// <param name="oldSkip">The skip the exposed collection reflects.</param>
+    /// <param name="oldTake">The take the exposed collection reflects.</param>
+    /// <returns><see langword="false"/> when the windows share no item or differ too much, so the exposed collection must be reconciled instead.</returns>
+    private bool TrySlide(int oldSkip, int oldTake)
+    {
+        var count = _items.Count;
+        LiveWindow.Range(oldSkip, oldTake, count, out var oldStart, out var oldEnd);
+        LiveWindow.Range(_skip, _take, count, out var newStart, out var newEnd);
+        var sharedStart = Math.Max(oldStart, newStart);
+        var sharedEnd = Math.Min(oldEnd, newEnd);
+        if (sharedEnd <= sharedStart || Target.Count != oldEnd - oldStart)
+        {
+            return false;
+        }
+
+        var removedFront = sharedStart - oldStart;
+        var removedBack = oldEnd - sharedEnd;
+        var addedFront = sharedStart - newStart;
+        var addedBack = newEnd - sharedEnd;
+        if (removedFront + removedBack + addedFront + addedBack > BatchObservableCollection<T>.ResetThreshold)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < removedBack; i++)
+        {
+            Target.RemoveAt(Target.Count - 1);
+        }
+
+        for (var i = 0; i < removedFront; i++)
+        {
+            Target.RemoveAt(0);
+        }
+
+        for (var i = addedFront - 1; i >= 0; i--)
+        {
+            Target.Insert(0, _items[newStart + i].Value);
+        }
+
+        for (var i = 0; i < addedBack; i++)
+        {
+            Target.Add(_items[sharedEnd + i].Value);
+        }
+
+        return true;
     }
 
     /// <summary>Makes the exposed collection hold the window of the sequence.</summary>
