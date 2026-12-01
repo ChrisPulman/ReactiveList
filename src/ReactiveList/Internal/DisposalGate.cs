@@ -85,7 +85,7 @@ internal sealed class DisposalGate
         SpinWait spinner = default;
         while (!IsIdle)
         {
-            spinner.SpinOnce(-1);
+            spinner.SpinOnce();
         }
     }
 }
