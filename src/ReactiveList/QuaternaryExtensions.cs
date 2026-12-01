@@ -40,9 +40,9 @@ public static class QuaternaryExtensions
         public IObservable<CacheNotify<KeyValuePair<TKey, TValue>>> FilterBySecondaryIndex<TIndexKey>(QuaternaryDictionary<TKey, TValue> dict, string indexName, TIndexKey indexKey)
             where TIndexKey : notnull
         {
-            ThrowHelper.ThrowIfNull(stream);
-            ThrowHelper.ThrowIfNull(dict);
-            ThrowHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(stream);
+            ArgumentExceptionHelper.ThrowIfNull(dict);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
 
             var request = new SecondaryIndexFilterRequest<QuaternaryDictionary<TKey, TValue>, TIndexKey>(dict, indexName, indexKey, null);
             return BatchFilterHelper.FilterNotificationStream(
@@ -63,10 +63,10 @@ public static class QuaternaryExtensions
         public IObservable<CacheNotify<KeyValuePair<TKey, TValue>>> FilterBySecondaryIndex<TIndexKey>(QuaternaryDictionary<TKey, TValue> dict, string indexName, params TIndexKey[] indexKeys)
             where TIndexKey : notnull
         {
-            ThrowHelper.ThrowIfNull(stream);
-            ThrowHelper.ThrowIfNull(dict);
-            ThrowHelper.ThrowIfNull(indexName);
-            ThrowHelper.ThrowIfNull(indexKeys);
+            ArgumentExceptionHelper.ThrowIfNull(stream);
+            ArgumentExceptionHelper.ThrowIfNull(dict);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(indexKeys);
 
             var request = new SecondaryIndexFilterRequest<QuaternaryDictionary<TKey, TValue>, TIndexKey>(dict, indexName, default, indexKeys);
             return BatchFilterHelper.FilterNotificationStream(stream, request, MatchesAnyDictionaryKey);
@@ -88,9 +88,9 @@ public static class QuaternaryExtensions
         public IObservable<CacheNotify<T>> FilterBySecondaryIndex<TKey>(QuaternaryList<T> list, string indexName, TKey key)
             where TKey : notnull
         {
-            ThrowHelper.ThrowIfNull(stream);
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(stream);
+            ArgumentExceptionHelper.ThrowIfNull(list);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
 
             var request = new SecondaryIndexFilterRequest<QuaternaryList<T>, TKey>(list, indexName, key, null);
             return BatchFilterHelper.FilterNotificationStream(
@@ -109,10 +109,10 @@ public static class QuaternaryExtensions
         public IObservable<CacheNotify<T>> FilterBySecondaryIndex<TKey>(QuaternaryList<T> list, string indexName, params TKey[] keys)
             where TKey : notnull
         {
-            ThrowHelper.ThrowIfNull(stream);
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(indexName);
-            ThrowHelper.ThrowIfNull(keys);
+            ArgumentExceptionHelper.ThrowIfNull(stream);
+            ArgumentExceptionHelper.ThrowIfNull(list);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(keys);
 
             var request = new SecondaryIndexFilterRequest<QuaternaryList<T>, TKey>(list, indexName, default, keys);
             return BatchFilterHelper.FilterNotificationStream(stream, request, MatchesAnyListKey);
@@ -154,30 +154,16 @@ public static class QuaternaryExtensions
         public ReactiveView<KeyValuePair<TKey, TValue>> CreateViewBySecondaryIndex<TIndexKey>(string indexName, TIndexKey indexKey, ISequencer scheduler, int throttleMs)
             where TIndexKey : notnull
         {
-            ThrowHelper.ThrowIfNull(dict);
-            ThrowHelper.ThrowIfNull(indexName);
-
-            // Get initial snapshot from the secondary index - map values back to key-value pairs
-            var matchingValues = new HashSet<TValue>(dict.GetValuesBySecondaryIndex(indexName, indexKey));
-
-            IEnumerable<KeyValuePair<TKey, TValue>> GetSnapshot()
-            {
-                foreach (var item in dict)
-                {
-                    if (matchingValues.Contains(item.Value))
-                    {
-                        yield return item;
-                    }
-                }
-            }
+            ArgumentExceptionHelper.ThrowIfNull(dict);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
 
             // Create a filter that dynamically checks against the secondary index
             return new(
-                dict.Stream,
-                GetSnapshot(),
+                dict,
                 kvp => dict.ValueMatchesSecondaryIndex(indexName, kvp.Value, indexKey),
                 TimeSpan.FromMilliseconds(throttleMs),
-                scheduler);
+                scheduler,
+                static (left, right) => EqualityComparer<TKey>.Default.Equals(left.Key, right.Key));
         }
 
         /// <summary>Creates a reactive view filtered by multiple secondary value index keys.</summary>
@@ -208,30 +194,9 @@ public static class QuaternaryExtensions
         public ReactiveView<KeyValuePair<TKey, TValue>> CreateViewBySecondaryIndex<TIndexKey>(string indexName, TIndexKey[] indexKeys, ISequencer scheduler, int throttleMs)
             where TIndexKey : notnull
         {
-            ThrowHelper.ThrowIfNull(dict);
-            ThrowHelper.ThrowIfNull(indexName);
-            ThrowHelper.ThrowIfNull(indexKeys);
-
-            // Get initial snapshot from the secondary index for all keys
-            var matchingValues = new HashSet<TValue>();
-            foreach (var key in indexKeys)
-            {
-                foreach (var value in dict.GetValuesBySecondaryIndex(indexName, key))
-                {
-                    _ = matchingValues.Add(value);
-                }
-            }
-
-            IEnumerable<KeyValuePair<TKey, TValue>> GetSnapshot()
-            {
-                foreach (var item in dict)
-                {
-                    if (matchingValues.Contains(item.Value))
-                    {
-                        yield return item;
-                    }
-                }
-            }
+            ArgumentExceptionHelper.ThrowIfNull(dict);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(indexKeys);
 
             // Create a filter that dynamically checks against any of the keys
             var keySet = new HashSet<TIndexKey>(indexKeys);
@@ -250,11 +215,11 @@ public static class QuaternaryExtensions
             }
 
             return new(
-                dict.Stream,
-                GetSnapshot(),
+                dict,
                 kvp => MatchesAny(kvp.Value),
                 TimeSpan.FromMilliseconds(throttleMs),
-                scheduler);
+                scheduler,
+                static (left, right) => EqualityComparer<TKey>.Default.Equals(left.Key, right.Key));
         }
 
         /// <summary>
@@ -291,9 +256,9 @@ public static class QuaternaryExtensions
             int throttleMs)
             where TIndexKey : notnull
         {
-            ThrowHelper.ThrowIfNull(dict);
-            ThrowHelper.ThrowIfNull(indexName);
-            ThrowHelper.ThrowIfNull(keysObservable);
+            ArgumentExceptionHelper.ThrowIfNull(dict);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(keysObservable);
 
             return DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue>.Create(dict, indexName, keysObservable, scheduler, TimeSpan.FromMilliseconds(throttleMs));
         }
@@ -330,17 +295,13 @@ public static class QuaternaryExtensions
         public ReactiveView<T> CreateViewBySecondaryIndex<TKey>(string indexName, TKey key, ISequencer scheduler, int throttleMs)
             where TKey : notnull
         {
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(indexName);
-
-            // Get initial snapshot from the secondary index
-            var snapshot = list.GetItemsBySecondaryIndex(indexName, key);
+            ArgumentExceptionHelper.ThrowIfNull(list);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
 
             // Create a filter that dynamically checks against the secondary index
             // This ensures new items are properly filtered based on their key value
             return new(
-                list.Stream,
-                snapshot,
+                list,
                 item => list.ItemMatchesSecondaryIndex(indexName, item, key),
                 TimeSpan.FromMilliseconds(throttleMs),
                 scheduler);
@@ -371,21 +332,9 @@ public static class QuaternaryExtensions
         public ReactiveView<T> CreateViewBySecondaryIndex<TKey>(string indexName, TKey[] keys, ISequencer scheduler, int throttleMs)
             where TKey : notnull
         {
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(indexName);
-            ThrowHelper.ThrowIfNull(keys);
-
-            // Get initial snapshot from the secondary index for all keys
-            IEnumerable<T> GetSnapshot()
-            {
-                foreach (var key in keys)
-                {
-                    foreach (var item in list.GetItemsBySecondaryIndex(indexName, key))
-                    {
-                        yield return item;
-                    }
-                }
-            }
+            ArgumentExceptionHelper.ThrowIfNull(list);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(keys);
 
             // Create a filter that dynamically checks against any of the keys
             var keySet = new HashSet<TKey>(keys);
@@ -404,8 +353,7 @@ public static class QuaternaryExtensions
             }
 
             return new(
-                list.Stream,
-                GetSnapshot(),
+                list,
                 MatchesAny,
                 TimeSpan.FromMilliseconds(throttleMs),
                 scheduler);
@@ -439,9 +387,9 @@ public static class QuaternaryExtensions
         public DynamicSecondaryIndexReactiveView<T, TKey> CreateDynamicViewBySecondaryIndex<TKey>(string indexName, IObservable<TKey[]> keysObservable, ISequencer scheduler, int throttleMs)
             where TKey : notnull
         {
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(indexName);
-            ThrowHelper.ThrowIfNull(keysObservable);
+            ArgumentExceptionHelper.ThrowIfNull(list);
+            ArgumentExceptionHelper.ThrowIfNull(indexName);
+            ArgumentExceptionHelper.ThrowIfNull(keysObservable);
 
             return new(list, indexName, keysObservable, scheduler, TimeSpan.FromMilliseconds(throttleMs));
         }

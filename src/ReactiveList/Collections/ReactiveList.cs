@@ -40,7 +40,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
     public ReactiveList(IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         _internalList.AddRange(items);
         InitializeRuntimeState();
@@ -133,7 +133,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
     public void AddRange(IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         var itemArray = CopyToArray(items);
         if (itemArray.Length == 0)
@@ -167,7 +167,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="array"/> is <see langword="null"/>.</exception>
     public void CopyTo(T[] array, int arrayIndex)
     {
-        ThrowHelper.ThrowIfNull(array);
+        ArgumentExceptionHelper.ThrowIfNull(array);
 
         lock (SynchronizationLock)
         {
@@ -178,7 +178,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <inheritdoc/>
     public void CopyTo(Array array, int index)
     {
-        ThrowHelper.ThrowIfNull(array);
+        ArgumentExceptionHelper.ThrowIfNull(array);
         ValidateNonGenericCopyTarget(array, index);
 
         if (array is T[] tArray)
@@ -286,7 +286,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// </remarks>
     public void Edit(Action<IEditableList<T>> editAction)
     {
-        ThrowHelper.ThrowIfNull(editAction);
+        ArgumentExceptionHelper.ThrowIfNull(editAction);
 
         var change = default(ListChange<T>);
         var owner = false;
@@ -378,7 +378,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is negative or greater than <see cref="Count"/>.</exception>
     public void InsertRange(int index, IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         var itemArray = CopyToArray(items);
         ListChange<T> change;
@@ -472,7 +472,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <remarks>Each requested item removes one matching occurrence, earliest first, in a single pass.</remarks>
     public void Remove(IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         var requested = CopyToArray(items);
         if (requested.Length == 0)
@@ -518,7 +518,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int RemoveMany(Func<T, bool> predicate)
     {
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         ListChange<T> change;
         bool owner;
@@ -616,7 +616,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
     public void ReplaceAll(IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         var itemArray = CopyToArray(items);
         ListChange<T> change;

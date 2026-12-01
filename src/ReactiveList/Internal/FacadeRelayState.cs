@@ -108,8 +108,8 @@ internal sealed record FacadeRelayState
         where TEventArgs : EventArgs
         where THandler : Delegate
     {
-        ThrowHelper.ThrowIfNull(facade);
-        ThrowHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(facade);
+        ArgumentExceptionHelper.ThrowIfNull(source);
 
         if (handler is null)
         {

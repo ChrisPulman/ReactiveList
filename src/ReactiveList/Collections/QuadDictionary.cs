@@ -336,7 +336,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="list">The list to copy to.</param>
     public void CopyKeysTo(List<TKey> list)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
         CopyEntriesTo(list, static (key, _) => key);
     }
 
@@ -344,7 +344,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="list">The list to copy to.</param>
     public void CopyValuesTo(List<TValue> list)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
         CopyEntriesTo(list, static (_, value) => value);
     }
 
@@ -352,7 +352,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="list">The list to copy to.</param>
     public void CopyTo(List<KeyValuePair<TKey, TValue>> list)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
         CopyEntriesTo(list, static (key, value) => new(key, value));
     }
 
@@ -398,7 +398,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="selector">Projects each active key/value pair.</param>
     private void CopyEntriesTo<TResult>(List<TResult> list, Func<TKey, TValue, TResult> selector)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
 
         for (var i = 0; i < _entryIndex; i++)
         {

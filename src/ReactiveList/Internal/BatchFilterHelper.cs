@@ -24,8 +24,8 @@ internal static class BatchFilterHelper
         Func<T, TState, bool> predicate)
         where T : notnull
     {
-        ThrowHelper.ThrowIfNull(notification);
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(notification);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         if (notification.Batch is null)
         {
@@ -87,8 +87,8 @@ internal static class BatchFilterHelper
         Func<T, TState, bool> predicate)
         where T : notnull
     {
-        ThrowHelper.ThrowIfNull(stream);
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(stream);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         return stream
             .Map(notification => FilterNotification(notification, state, predicate))
@@ -109,8 +109,8 @@ internal static class BatchFilterHelper
         Func<T, TState, bool> predicate)
         where T : notnull
     {
-        ThrowHelper.ThrowIfNull(notification);
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(notification);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         return notification.Action switch
         {

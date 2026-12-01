@@ -68,7 +68,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="items"/> is null.</exception>
     public void AddRange(IEnumerable<IEnumerable<T>> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         base.AddRange(CreateRows(items));
     }
@@ -78,7 +78,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="items"/> is null.</exception>
     public void AddRange(IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         base.AddRange(CreateSingleItemRows(items));
     }
@@ -92,7 +92,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// collections.</exception>
     public void AddToInner(int outerIndex, IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         GetRow(outerIndex).AddRange(items);
     }
@@ -159,7 +159,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="item"/> is null.</exception>
     public void Insert(int index, T item)
     {
-        ThrowHelper.ThrowIfNull(item);
+        ArgumentExceptionHelper.ThrowIfNull(item);
 
         base.Insert(index, [with(item)]);
     }
@@ -171,7 +171,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="items"/> is null.</exception>
     public void Insert(int index, IEnumerable<T> items, int innerIndex)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         this[index].InsertRange(innerIndex, items);
     }
@@ -182,7 +182,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="items"/> is null.</exception>
     public void InsertRange(int index, IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         base.Insert(index, [.. items]);
     }
@@ -278,7 +278,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
         IEnumerable<TSource> items,
         Func<TSource, ReactiveList<T>> rowFactory)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         var result = items is ICollection<TSource> collection
             ? new List<ReactiveList<T>>(collection.Count)

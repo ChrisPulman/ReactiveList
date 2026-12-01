@@ -460,7 +460,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchAddedFromList(IList<TItem> items, int count)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         EmitListBatch(CacheAction.BatchAdded, items, count);
     }
@@ -499,7 +499,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchRemovedFromList(IList<TItem> items, int count)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         EmitListBatch(CacheAction.BatchRemoved, items, count);
     }
@@ -645,7 +645,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <returns>A handle that unsubscribes the observer.</returns>
     private IDisposable Subscribe(IObserver<CacheNotify<TItem>> observer)
     {
-        ThrowHelper.ThrowIfNull(observer);
+        ArgumentExceptionHelper.ThrowIfNull(observer);
 
         if (IsDisposed || !EnsureEventProcessorStarted())
         {

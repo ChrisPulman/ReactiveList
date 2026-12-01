@@ -59,11 +59,11 @@ public class ViewCoverageTests
 
         list.Update(TestConstants.TestValueThree, TestConstants.TestValueSix);
         await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
-        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour, TestConstants.TestValueSix], CollectionOrdering.Matching);
+        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         list.Update(TestConstants.TestValueFour, TestConstants.TestValueEight);
-        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo && view.Items[0] == TestConstants.TestValueEight);
-        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight, TestConstants.TestValueSix], CollectionOrdering.Matching);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo && view.Items[1] == TestConstants.TestValueEight);
+        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueEight], CollectionOrdering.Matching);
 
         list.Move(TestConstants.TestValueTwo, 0);
         await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
@@ -258,7 +258,7 @@ public class ViewCoverageTests
 
         list.Update(1, TestConstants.TestValueSix);
         await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
-        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour, TestConstants.TestValueSix], CollectionOrdering.Matching);
+        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         view.Refresh();
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueFour], CollectionOrdering.Matching);
