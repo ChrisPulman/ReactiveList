@@ -43,9 +43,9 @@ internal static class LivePlanner
         where T : notnull
     {
         var list = feed.Source as IReactiveList<TRaw>;
-        if (feed.Plain && !shape.Window.IsSet && shape.Order is null)
+        if (list is null && feed.Plain && !shape.Window.IsSet && shape.Order is null)
         {
-            return (ILiveViewCore<T>)(object)CreatePlainFiltered(feed, list, scheduler, throttle);
+            return (ILiveViewCore<T>)(object)CreatePlainFiltered(feed, scheduler, throttle);
         }
 
         var binding = new LiveBinding<TRaw, T>(feed.Map, feed.Comparer, feed.SameRaw);
@@ -99,25 +99,18 @@ internal static class LivePlanner
             ? new LiveTallyObservable<TRaw, TOut>(feed.Source, null, project, new LiveCountReader<TRaw, TOut>(feed.Source, project).Read)
             : new LiveTallyObservable<TRaw, TOut>(feed.Source, new LiveMatcher<TRaw, T>(feed.Map, extra).Matches, project, null);
 
-    /// <summary>Plans an unordered, unwindowed query over the source items themselves onto the existing filtered view for the source.</summary>
+    /// <summary>Plans an unordered, unwindowed query over the items of an unordered source onto the existing view for such sources.</summary>
     /// <typeparam name="TRaw">The source item type.</typeparam>
     /// <typeparam name="T">The item type the query exposes.</typeparam>
     /// <param name="feed">The recorded query.</param>
-    /// <param name="list">The source as a list, or <see langword="null"/>.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="throttle">The coalescing window.</param>
     /// <returns>The view engine.</returns>
-    private static LiveWrappedViewCore<TRaw> CreatePlainFiltered<TRaw, T>(LiveFeed<TRaw, T> feed, IReactiveList<TRaw>? list, ISequencer scheduler, TimeSpan throttle)
+    private static LiveWrappedViewCore<TRaw> CreatePlainFiltered<TRaw, T>(LiveFeed<TRaw, T> feed, ISequencer scheduler, TimeSpan throttle)
         where TRaw : notnull
         where T : notnull
     {
         Func<TRaw, bool> filter = feed.HasFilter ? new LiveMatcher<TRaw, T>(feed.Map, null).Matches : static _ => true;
-        if (list is not null)
-        {
-            var filtered = new FilteredReactiveView<TRaw>(list, filter, scheduler, throttle);
-            return new(filtered.Items, filtered, filtered, filtered.Refresh, filtered);
-        }
-
         var view = new ReactiveView<TRaw>(feed.Source, filter, throttle, scheduler, feed.SameRaw);
         return new(view.Items, view.Items, view, null, view);
     }

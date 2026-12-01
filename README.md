@@ -238,7 +238,7 @@ A cache notification (`CacheNotify<T>`) describes one change to a collection. A 
 
 ### ChangeSet
 
-A change set (`ChangeSet<T>`) is a read-only list of `Change<T>` entries for step-by-step diff processing, similar to DynamicData. Call `ToChangeSets()` on `Stream` or `Connect()` on a collection to receive change sets.
+A change set (`ChangeSet<T>`) is a read-only list of `Change<T>` entries for step-by-step diff processing. Call `ToChangeSets()` on `Stream` or `Connect()` on a collection to receive change sets.
 
 Each `Change<T>` carries a `ChangeReason` (`Add`, `Remove`, `Update`, `Move`, `Refresh`, or `Clear`) along with current and previous items and indexes. `ChangeSet<T>` exposes `Count`, `Adds`, `Removes`, `Updates`, `Moves`, and `AsSpan()`.
 

@@ -129,7 +129,15 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
     internal void Start()
     {
         _sequenceBase = _source.Version;
-        _disposables.Add(_source.Stream.Subscribe(OnNotification, OnError, OnCompleted));
+        try
+        {
+            _disposables.Add(_source.Stream.Subscribe(OnNotification, OnError, OnCompleted));
+        }
+        catch (ObjectDisposedException) when (_source.IsDisposed)
+        {
+            Volatile.Write(ref _completed, 1);
+        }
+
         Volatile.Write(ref _resync, 1);
         Signal();
     }

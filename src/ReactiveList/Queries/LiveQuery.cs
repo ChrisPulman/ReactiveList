@@ -137,6 +137,21 @@ public readonly record struct LiveQuery<T>
         return _feed.SelectMany(selector);
     }
 
+    /// <summary>Merges the observable each item produces into one sequence, combining every value with its item.</summary>
+    /// <typeparam name="TCollection">The value type of an item's observable.</typeparam>
+    /// <typeparam name="TResult">The combined value type.</typeparam>
+    /// <param name="collectionSelector">Creates the observable of an item.</param>
+    /// <param name="resultSelector">Combines an item with one of its values.</param>
+    /// <returns>The merged sequence.</returns>
+    public IObservable<TResult> SelectMany<TCollection, TResult>(
+        Func<T, IObservable<TCollection>> collectionSelector,
+        Func<T, TCollection, TResult> resultSelector)
+    {
+        ArgumentExceptionHelper.ThrowIfNull(collectionSelector);
+        ArgumentExceptionHelper.ThrowIfNull(resultSelector);
+        return _feed.SelectMany(new LiveResultSelector<T, TCollection, TResult>(collectionSelector, resultSelector).Observe);
+    }
+
     /// <summary>Reports how many items the query includes, now and whenever the number changes.</summary>
     /// <returns>The state stream, which completes when the source is disposed.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

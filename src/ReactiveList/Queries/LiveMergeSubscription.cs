@@ -40,6 +40,12 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
     /// <summary>The included entries in the order the projection holds them.</summary>
     private readonly List<LiveEntry<TRaw, T>> _mirror = [];
 
+    /// <summary>Ends the merge when the source ends.</summary>
+    private readonly Action _onSourceCompleted;
+
+    /// <summary>The source, set when the subscription starts.</summary>
+    private IReactiveSource<TRaw>? _source;
+
     /// <summary>Non-zero once disposed.</summary>
     private int _disposed;
 
@@ -59,6 +65,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         _output = new(observer);
         _onNext = _output.OnNext;
         _onError = OnInnerError;
+        _onSourceCompleted = OnSourceCompleted;
         var rules = ViewSourceRules.Create(
             source,
             binding.CreateEntry,
@@ -93,8 +100,22 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
     /// <param name="source">The source.</param>
     internal void Start(IReactiveSource<TRaw> source)
     {
+        _source = source;
+        if (source.IsDisposed)
+        {
+            OnSourceCompleted();
+            return;
+        }
+
         _projection.Target.CollectionChanged += OnTargetChanged;
-        _projection.StartFromSource(source.Stream, TimeSpan.Zero, ReactiveListScheduler.Immediate);
+        try
+        {
+            _projection.StartFromSource(Signal.Create<CacheNotify<TRaw>>(SubscribeRelay), TimeSpan.Zero, ReactiveListScheduler.Immediate);
+        }
+        catch (ObjectDisposedException) when (source.IsDisposed)
+        {
+            OnSourceCompleted();
+        }
     }
 
     /// <summary>Unsubscribes from the observable of an entry, once.</summary>
@@ -104,6 +125,25 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         var subscription = entry.Subscription;
         entry.Subscription = null;
         subscription?.Dispose();
+    }
+
+    /// <summary>Subscribes the projection to the source and watches for the source ending.</summary>
+    /// <param name="observer">The projection's observer.</param>
+    /// <returns>The subscription.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private IDisposable SubscribeRelay(IObserver<CacheNotify<TRaw>> observer) =>
+        _source!.Stream.Subscribe(new LiveCompletionRelay<TRaw>(observer, _onSourceCompleted));
+
+    /// <summary>Completes the merged sequence and releases every item subscription because the source ended.</summary>
+    private void OnSourceCompleted()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        _output.OnCompleted();
+        Dispose();
     }
 
     /// <summary>Ends the merge because an item's observable failed.</summary>

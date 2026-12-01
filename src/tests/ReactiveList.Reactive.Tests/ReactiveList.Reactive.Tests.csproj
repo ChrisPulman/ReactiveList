@@ -102,6 +102,16 @@
     <Compile Include="..\ReactiveList.Tests\LiveQueryOps.cs" Link="Shared\LiveQueryOps.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryModelCheck.cs" Link="Shared\LiveQueryModelCheck.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryModelTests.cs" Link="Shared\LiveQueryModelTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryRecorder.cs" Link="Shared\LiveQueryRecorder.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryHeavy.cs" Link="Shared\LiveQueryHeavy.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQuerySubscriptionCounter.cs" Link="Shared\LiveQuerySubscriptionCounter.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryCountingList.cs" Link="Shared\LiveQueryCountingList.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryCountingSource.cs" Link="Shared\LiveQueryCountingSource.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQuerySyntaxTests.cs" Link="Shared\LiveQuerySyntaxTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryStateTests.cs" Link="Shared\LiveQueryStateTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQuerySelectManyTests.cs" Link="Shared\LiveQuerySelectManyTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryConcurrencyTests.cs" Link="Shared\LiveQueryConcurrencyTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryPlanningTests.cs" Link="Shared\LiveQueryPlanningTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewCoverageTests.cs" Link="Shared\ViewCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ExtensionCoverageTests.cs" Link="Shared\ExtensionCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryExtensionsTests.cs" Link="Shared\QuaternaryExtensionsTests.cs" />

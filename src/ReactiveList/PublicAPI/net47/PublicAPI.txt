@@ -850,6 +850,7 @@ namespace ReactiveList.Queries
         public readonly ReactiveList.Queries.OrderedLiveQuery<T> OrderByDescending<TKey>(System.Func<T, TKey> keySelector, System.Collections.Generic.IComparer<TKey> comparer) { }
         public readonly ReactiveList.Queries.LiveQuery<TResult> Select<TResult>(System.Func<T, TResult> selector) where TResult : notnull { }
         public readonly System.IObservable<TResult> SelectMany<TResult>(System.Func<T, System.IObservable<TResult>> selector) { }
+        public readonly System.IObservable<TResult> SelectMany<TCollection, TResult>(System.Func<T, System.IObservable<TCollection>> collectionSelector, System.Func<T, TCollection, TResult> resultSelector) { }
         public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(System.IObservable<int> count) { }
         public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(int count) { }
         public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(System.IObservable<int> count) { }
@@ -916,6 +917,7 @@ namespace ReactiveList.Queries
         public readonly System.IObservable<int> Count() { }
         public readonly ReactiveList.Queries.GroupedLiveQuery<TKey, T> GroupBy<TKey>(System.Func<T, TKey> keySelector) where TKey : notnull { }
         public readonly System.IObservable<TResult> SelectMany<TResult>(System.Func<T, System.IObservable<TResult>> selector) { }
+        public readonly System.IObservable<TResult> SelectMany<TCollection, TResult>(System.Func<T, System.IObservable<TCollection>> collectionSelector, System.Func<T, TCollection, TResult> resultSelector) { }
         public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(System.IObservable<int> count) { }
         public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(int count) { }
         public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(System.IObservable<int> count) { }

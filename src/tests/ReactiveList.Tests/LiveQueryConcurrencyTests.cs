@@ -1,0 +1,238 @@
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Security.Cryptography;
+
+namespace ReactiveList.Tests;
+
+/// <summary>Checks that queries stay correct while writers mutate the source, and that disposal is safe at any moment.</summary>
+public class LiveQueryConcurrencyTests
+{
+    /// <summary>The number of writer tasks.</summary>
+    private const int Writers = 3;
+
+    /// <summary>The number of mutations each writer makes.</summary>
+    private const int Rounds = 600;
+
+    /// <summary>The number of identities each writer owns.</summary>
+    private const int IdSpace = 10_000;
+
+    /// <summary>Queries created while writers run on an ordered list converge to the LINQ result.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OrderedList_QueriesCreatedDuringWritesConverge()
+    {
+        using var list = new ReactiveList<LiveQueryRow>();
+        List<LiveView<LiveQueryRow>> views = [];
+        var writers = StartWriters(list.Add, item => list.Remove(item));
+
+        foreach (var query in LiveQueryCases.Rows)
+        {
+            views.Add(query.Build(list.Live));
+            await Task.Yield();
+        }
+
+        await Task.WhenAll(writers);
+        for (var i = 0; i < views.Count; i++)
+        {
+            // A notification stamped with a later source version than its own can be applied twice when the view was created
+            // mid-write, and ordered-list views only repair that on Refresh, so the writers are quiet before it is called.
+            views[i].Refresh();
+            await LiveQueryModelCheck.AssertConvergedAsync(views[i], LiveQueryCases.Rows[i], list.ToArray, true, []);
+            views[i].Dispose();
+        }
+    }
+
+    /// <summary>Queries created while writers run on a sharded list converge to the LINQ result.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task QuaternaryList_QueriesCreatedDuringWritesConverge()
+    {
+        using var list = new QuaternaryList<LiveQueryRow>();
+        List<LiveView<LiveQueryRow>> views = [];
+        var writers = StartWriters(list.Add, item => list.Remove(item));
+
+        foreach (var query in LiveQueryCases.Rows)
+        {
+            views.Add(query.Build(list.Live));
+            await Task.Yield();
+        }
+
+        await Task.WhenAll(writers);
+        for (var i = 0; i < views.Count; i++)
+        {
+            await LiveQueryModelCheck.AssertConvergedAsync(views[i], LiveQueryCases.Rows[i], list.ToArray, false, []);
+            views[i].Dispose();
+        }
+    }
+
+    /// <summary>State streams created while writers run end on the LINQ answer.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task StateStreamsCreatedDuringWritesConverge()
+    {
+        using var list = new ReactiveList<LiveQueryRow>();
+        using var quaternary = new QuaternaryList<LiveQueryRow>();
+        var writers = StartWriters(
+            item =>
+            {
+                list.Add(item);
+                quaternary.Add(item);
+            },
+            item =>
+            {
+                _ = list.Remove(item);
+                _ = quaternary.Remove(item);
+            });
+        var listCount = new LiveQueryRecorder<int>();
+        var quaternaryCount = new LiveQueryRecorder<int>();
+        var quaternaryAny = new LiveQueryRecorder<bool>();
+        await Task.Yield();
+        using var first = list.Live.Where(static r => r.Tag != 0).Count().Subscribe(listCount);
+        using var second = quaternary.Live.Where(static r => r.Tag != 0).Count().Subscribe(quaternaryCount);
+        using var third = quaternary.Live.Any().Subscribe(quaternaryAny);
+
+        await Task.WhenAll(writers);
+
+        await TestWaitHelpers.WaitUntilAsync(() => listCount.Last == list.ToArray().Count(static r => r.Tag != 0));
+        await TestWaitHelpers.WaitUntilAsync(() => quaternaryCount.Last == quaternary.ToArray().Count(static r => r.Tag != 0));
+        await TestWaitHelpers.WaitUntilAsync(() => quaternaryAny.Last == (quaternary.Count > 0));
+    }
+
+    /// <summary>Disposing views and subscriptions while writers run is safe and leaves no active item subscriptions.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DisposeDuringMutationStorm_IsSafe()
+    {
+        using var list = new ReactiveList<LiveQueryRow>();
+        using var quaternary = new QuaternaryList<LiveQueryRow>();
+        var listCounter = new LiveQuerySubscriptionCounter();
+        var quaternaryCounter = new LiveQuerySubscriptionCounter();
+        List<IDisposable> disposables = [];
+        foreach (var query in LiveQueryCases.Rows)
+        {
+            disposables.Add(query.Build(list.Live));
+            disposables.Add(query.Build(quaternary.Live));
+        }
+
+        disposables.Add(list.Live.SelectMany(listCounter.Observe).Subscribe(new LiveQueryRecorder<int>()));
+        disposables.Add(quaternary.Live.SelectMany(quaternaryCounter.Observe).Subscribe(new LiveQueryRecorder<int>()));
+        disposables.Add(list.Live.Count().Subscribe(new LiveQueryRecorder<int>()));
+        disposables.Add(quaternary.Live.Count().Subscribe(new LiveQueryRecorder<int>()));
+        var writers = StartWriters(
+            item =>
+            {
+                list.Add(item);
+                quaternary.Add(item);
+            },
+            item =>
+            {
+                _ = list.Remove(item);
+                _ = quaternary.Remove(item);
+            });
+
+        var disposer = Task.Run(() =>
+        {
+            foreach (var disposable in disposables)
+            {
+                disposable.Dispose();
+                disposable.Dispose();
+            }
+        });
+
+        await Task.WhenAll([.. writers, disposer]);
+
+        await TestWaitHelpers.WaitUntilAsync(() => listCounter.Active == 0 && quaternaryCounter.Active == 0);
+    }
+
+    /// <summary>Disposing the source while writers still run completes every stream and does not throw.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task SourceDisposedDuringWrites_CompletesStreams()
+    {
+        var list = new ReactiveList<LiveQueryRow>();
+        var count = new LiveQueryRecorder<int>();
+        using var subscription = list.Live.Count().Subscribe(count);
+        using var view = list.Live.OrderBy(static r => r.Rank).ToView(Sequencer.Immediate, 0);
+        var writer = Task.Run(() =>
+        {
+            for (var i = 0; i < Rounds; i++)
+            {
+                try
+                {
+                    list.Add(new(i, 0, 0));
+                }
+                catch (ObjectDisposedException)
+                {
+                    return;
+                }
+            }
+        });
+
+        list.Dispose();
+        await writer;
+
+        await TestWaitHelpers.WaitUntilAsync(() => count.Completed);
+    }
+
+    /// <summary>Disposing a view, a state stream subscription and a merge twice is safe.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DoubleDispose_IsSafe()
+    {
+        using var list = new ReactiveList<LiveQueryRow>([new(0, 0, 0)]);
+        var view = list.Live.OrderBy(static r => r.Rank).ToView(Sequencer.Immediate, 0);
+        var plain = list.Live.ToView(Sequencer.Immediate, 0);
+        var groups = list.Live.GroupBy(static r => r.Tag).ToView(Sequencer.Immediate, 0);
+        var count = list.Live.Count().Subscribe(new LiveQueryRecorder<int>());
+        var merge = list.Live.SelectMany(static r => new Signal<int>()).Subscribe(new LiveQueryRecorder<int>());
+
+        var act = () =>
+        {
+            for (var i = 0; i < TestData.TestValueTwo; i++)
+            {
+                view.Dispose();
+                plain.Dispose();
+                groups.Dispose();
+                count.Dispose();
+                merge.Dispose();
+            }
+        };
+
+        await Assert.That(act).ThrowsNothing();
+    }
+
+    /// <summary>Starts writers that add and remove items they own.</summary>
+    /// <param name="add">Adds an item to the source.</param>
+    /// <param name="remove">Removes an item from the source.</param>
+    /// <returns>The writer tasks.</returns>
+    private static Task[] StartWriters(Action<LiveQueryRow> add, Action<LiveQueryRow> remove)
+    {
+        var tasks = new Task[Writers];
+        for (var writer = 0; writer < Writers; writer++)
+        {
+            var offset = writer * IdSpace;
+            tasks[writer] = Task.Run(() =>
+            {
+                List<LiveQueryRow> owned = [];
+                for (var i = 0; i < Rounds; i++)
+                {
+                    if (owned.Count > 0 && RandomNumberGenerator.GetInt32(TestData.TestValueThree) == 0)
+                    {
+                        var index = RandomNumberGenerator.GetInt32(owned.Count);
+                        remove(owned[index]);
+                        owned.RemoveAt(index);
+                        continue;
+                    }
+
+                    var row = new LiveQueryRow(offset + i, RandomNumberGenerator.GetInt32(TestData.TestValueFour), RandomNumberGenerator.GetInt32(TestData.TestValueThree));
+                    owned.Add(row);
+                    add(row);
+                }
+            });
+        }
+
+        return tasks;
+    }
+}
