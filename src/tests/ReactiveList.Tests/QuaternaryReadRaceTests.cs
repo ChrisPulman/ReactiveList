@@ -169,7 +169,7 @@ public class QuaternaryReadRaceTests
     {
         using var list = new QuaternaryList<int>();
         var delivered = new System.Collections.Concurrent.ConcurrentQueue<(int Item, long Version)>();
-        using var subscription = list.Stream.Subscribe(n => delivered.Enqueue((n.Item, list.NotificationVersion)));
+        using var subscription = list.VersionedStream.Subscribe(n => delivered.Enqueue((n.Notification.Item, n.Version)));
 
         var snapshots = new List<(HashSet<int> Items, long Version)>();
         var writers = new Task[WriterCount];
@@ -211,7 +211,7 @@ public class QuaternaryReadRaceTests
     {
         using var dictionary = new QuaternaryDictionary<int, int>();
         var delivered = new System.Collections.Concurrent.ConcurrentQueue<(int Key, long Version)>();
-        using var subscription = dictionary.Stream.Subscribe(n => delivered.Enqueue((n.Item.Key, dictionary.NotificationVersion)));
+        using var subscription = dictionary.VersionedStream.Subscribe(n => delivered.Enqueue((n.Notification.Item.Key, n.Version)));
 
         var snapshots = new List<(HashSet<int> Keys, long Version)>();
         var writers = new Task[WriterCount];

@@ -13,7 +13,7 @@ namespace ReactiveList.Collections;
 /// QuadList is an internal shard optimized for scenarios where frequent additions and removals are required.
 /// It uses array pooling to minimize allocations. The list is not thread-safe and should not
 /// be accessed concurrently from multiple threads. Call Dispose to return internal arrays to the pool.
-/// Change notifications are NOT emitted from this class - the parent QuaternaryBase handles all notifications
+/// Change notifications are NOT emitted from this class - the parent QuaternaryList handles all notifications
 /// through its Stream pipeline.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("QuadList: {Count}")]

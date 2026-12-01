@@ -17,7 +17,7 @@ namespace ReactiveList.Core;
 /// and removes the stale entry, but lookups reflect the key the item had when it was added.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("SecondaryIndex: {_shards}")]
-public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T>
+public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T>
     where TKey : notnull
 {
     /// <summary>The fixed number of independently locked shards.</summary>

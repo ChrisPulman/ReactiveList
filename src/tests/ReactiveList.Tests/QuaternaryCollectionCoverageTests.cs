@@ -287,10 +287,10 @@ public class QuaternaryCollectionCoverageTests
         list.Dispose();
     }
 
-    /// <summary>Verifies QuaternaryBase dispatches legacy collection changes through a captured synchronization context.</summary>
+    /// <summary>Verifies the list dispatches legacy collection changes through a captured synchronization context.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task QuaternaryBase_CollectionChanged_ShouldUseCapturedSynchronizationContext()
+    public async Task List_CollectionChanged_ShouldUseCapturedSynchronizationContext()
     {
         var previousContext = SynchronizationContext.Current;
         var context = new ImmediateSynchronizationContext();
@@ -508,93 +508,90 @@ public class QuaternaryCollectionCoverageTests
         await Assert.That(action).IsEqualTo(NotifyCollectionChangedAction.Reset);
     }
 
-    /// <summary>Verifies protected QuaternaryBase batch helpers and null guard paths through a minimal harness.</summary>
+    /// <summary>Verifies that batch operations publish their cache actions and that null arguments are rejected by name.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task QuaternaryBase_BatchHelpers_ShouldEmitAndValidateArguments()
+    public async Task List_BatchOperations_ShouldPublishAndValidateArguments()
     {
-        using var harness = new QuaternaryBaseHarness();
+        using var list = new QuaternaryList<int>();
         var received = new List<CacheNotify<int>>();
-        using var subscription = harness.Stream.Subscribe(received.Add);
+        using var subscription = list.Stream.Subscribe(received.Add);
 
-        harness.EmitDirect([1, CollectionValueTwo]);
-        harness.EmitAddedFromList([CollectionValueThree, CollectionValueFour]);
-        harness.EmitRemovedFromList([CollectionValueFive, CollectionValueSix]);
-        await Assert.That(SpinWait.SpinUntil(() => received.Count >= 3, TimeSpan.FromSeconds(CollectionValueTwo))).IsTrue();
+        list.AddRange([1, CollectionValueTwo]);
+        list.RemoveRange([1, CollectionValueTwo]);
+        list.Edit(static editor => editor.Add(CollectionValueThree));
+        await TestWaitHelpers.WaitUntilAsync(() => received.Count >= CollectionValueThree);
 
-        await Assert.That(ExtractActions(received)).IsEquivalentTo([CacheAction.BatchOperation, CacheAction.BatchAdded, CacheAction.BatchRemoved], CollectionOrdering.Matching);
-        await Assert.That(ExtractBatchCounts(received)).IsEquivalentTo([CollectionValueTwo, CollectionValueTwo, CollectionValueTwo], CollectionOrdering.Matching);
+        await Assert.That(ExtractActions(received)).IsEquivalentTo([CacheAction.BatchAdded, CacheAction.BatchRemoved, CacheAction.BatchOperation], CollectionOrdering.Matching);
 
-        Action nullAdded = () => harness.EmitAddedFromList(null!);
-        Action nullRemoved = () => harness.EmitRemovedFromList(null!);
+        await Assert.That(ExtractBatchCounts(received.GetRange(0, CollectionValueTwo))).IsEquivalentTo([CollectionValueTwo, CollectionValueTwo], CollectionOrdering.Matching);
 
-        await Assert.That(nullAdded).Throws<ArgumentNullException>().WithParameterName("items");
-        await Assert.That(nullRemoved).Throws<ArgumentNullException>().WithParameterName("items");
+        Action nullAdded = () => list.AddRange(null!);
+        Action nullRemoved = () => list.RemoveRange(null!);
 
-        foreach (var notification in received)
-        {
-            notification.Batch!.Dispose();
-        }
+        await Assert.That(nullAdded).Throws<ArgumentNullException>().WithParameterName("collection");
+        await Assert.That(nullRemoved).Throws<ArgumentNullException>().WithParameterName("collection");
     }
 
-    /// <summary>Verifies QuaternaryBase no-observer fast paths and legacy collection changed mappings.</summary>
+    /// <summary>Verifies the no-observer fast paths and that every legacy collection change is reported as a reset.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task QuaternaryBase_NoObserverAndLegacyCollectionChangedBranches_ShouldExecute()
+    public async Task List_NoObserverAndLegacyCollectionChangedBranches_ShouldExecute()
     {
-        using var noObserverHarness = new QuaternaryBaseHarness();
+        using var noObserverList = new QuaternaryList<int>();
         NotifyCollectionChangedEventHandler? nullHandler = null;
-        noObserverHarness.CollectionChanged += nullHandler;
-        noObserverHarness.CollectionChanged -= nullHandler;
+        noObserverList.CollectionChanged += nullHandler;
+        noObserverList.CollectionChanged -= nullHandler;
 
-        noObserverHarness.EmitDirect([1, CollectionValueTwo]);
-        noObserverHarness.EmitOwnedRemoved([CollectionValueThree, CollectionValueFour]);
-        noObserverHarness.EmitRemovedFromList([CollectionValueFive, CollectionValueSix]);
+        noObserverList.AddRange([1, CollectionValueTwo]);
+        noObserverList.RemoveRange([1, CollectionValueTwo]);
+        noObserverList.Clear();
 
-        using var harness = new QuaternaryBaseHarness();
+        using var list = new QuaternaryList<int>();
         var actions = new List<NotifyCollectionChangedAction>();
-        harness.CollectionChanged += (_, args) => actions.Add(args.Action);
+        list.CollectionChanged += (_, args) => actions.Add(args.Action);
 
-        harness.EmitDirect([1, CollectionValueTwo]);
-        harness.EmitSingle(CacheAction.Added, CollectionValueThree);
-        harness.EmitSingle(CacheAction.Removed, CollectionValueFour);
-        harness.EmitSingle(CacheAction.Moved, CollectionValueFive);
+        list.AddRange([1, CollectionValueTwo]);
+        list.Add(CollectionValueThree);
+        _ = list.Remove(CollectionValueThree);
+        list.Clear();
 
-        await Assert.That(SpinWait.SpinUntil(() => actions.Count >= 4, TimeSpan.FromSeconds(CollectionValueTwo))).IsTrue();
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref actions).Count >= CollectionValueFour);
         NotifyCollectionChangedAction[] expectedActions =
             [NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Reset, NotifyCollectionChangedAction.Reset];
         await Assert.That(actions).IsEquivalentTo(expectedActions, CollectionOrdering.Matching);
     }
 
-    /// <summary>Verifies that emitting without observers, after disposal, and while the processor starts concurrently never throws.</summary>
+    /// <summary>Verifies that changing without observers, after disposal, and while the processor starts concurrently behaves correctly.</summary>
     /// <returns>A task representing the asynchronous unit test.</returns>
     [Test]
-    public async Task QuaternaryBase_EventProcessorEdges_ShouldExecute()
+    public async Task List_EventProcessorEdges_ShouldExecute()
     {
-        using (var unobservedHarness = new QuaternaryBaseHarness())
+        using (var unobservedList = new QuaternaryList<int>())
         {
-            unobservedHarness.EmitDirect([1, CollectionValueTwo]);
-            await Assert.That(unobservedHarness.Version).IsGreaterThan(0L);
+            unobservedList.AddRange([1, CollectionValueTwo]);
+            await Assert.That(unobservedList.Version).IsGreaterThan(0L);
         }
 
-        var disposedHarness = new QuaternaryBaseHarness();
+        var disposedList = new QuaternaryList<int>();
         var actions = new List<NotifyCollectionChangedAction>();
-        disposedHarness.Dispose();
-        disposedHarness.CollectionChanged += (_, args) => actions.Add(args.Action);
-        disposedHarness.EmitDirect([1, CollectionValueTwo]);
+        disposedList.Dispose();
+        disposedList.CollectionChanged += (_, args) => actions.Add(args.Action);
+        Action addToDisposed = () => disposedList.Add(1);
 
+        await Assert.That(addToDisposed).Throws<ObjectDisposedException>();
         await Assert.That(actions).IsEmpty();
 
-        using var startedRaceHarness = new QuaternaryBaseHarness();
+        using var startedRaceList = new QuaternaryList<int>();
         var handled = 0;
         var subscribers = new Task[CollectionValueFive];
         for (var i = 0; i < subscribers.Length; i++)
         {
-            subscribers[i] = Task.Run(() => startedRaceHarness.CollectionChanged += (_, _) => Interlocked.Increment(ref handled));
+            subscribers[i] = Task.Run(() => startedRaceList.CollectionChanged += (_, _) => Interlocked.Increment(ref handled));
         }
 
         await Task.WhenAll(subscribers);
-        startedRaceHarness.EmitSingle(CacheAction.Added, CollectionValueThree);
+        startedRaceList.Add(CollectionValueThree);
 
         await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref handled) == subscribers.Length);
     }
@@ -916,41 +913,6 @@ public class QuaternaryCollectionCoverageTests
         public override bool Equals(object? obj) => Equals(obj as ConstantShardKey);
 
         public override int GetHashCode() => 0;
-    }
-
-    /// <summary>Provides QuaternaryBaseHarness.</summary>
-    private sealed class QuaternaryBaseHarness : QuaternaryBase<int, int>
-    {
-        protected override IReadOnlyList<IQuad<int>> BaseQuads { get; } =
-        [
-            new QuadList<int>(),
-            new QuadList<int>(),
-            new QuadList<int>(),
-            new QuadList<int>()
-        ];
-
-        /// <summary>Provides EmitDirect.</summary>
-        /// <param name="items">The items value.</param>
-        public void EmitDirect(int[] items) => EmitBatchDirect(items, items.Length);
-
-        /// <summary>Provides EmitAddedFromList.</summary>
-        /// <param name="items">The items value.</param>
-        public void EmitAddedFromList(IList<int> items) => EmitBatchAddedFromList(items, items?.Count ?? 0);
-
-        /// <summary>Provides EmitRemovedFromList.</summary>
-        /// <param name="items">The items value.</param>
-        public void EmitRemovedFromList(IList<int> items) => EmitBatchRemovedFromList(items, items?.Count ?? 0);
-
-        /// <summary>Provides EmitOwnedRemoved.</summary>
-        /// <param name="items">The items value.</param>
-        public void EmitOwnedRemoved(int[] items) => EmitOwnedBatchRemoved(items, items.Length);
-
-        /// <summary>Provides EmitSingle.</summary>
-        /// <param name="action">The action value.</param>
-        /// <param name="item">The item value.</param>
-        public void EmitSingle(CacheAction action, int item) => Emit(action, item);
-
-        public override IEnumerator<int> GetEnumerator() => ((IEnumerable<int>)Array.Empty<int>()).GetEnumerator();
     }
 }
 #endif
