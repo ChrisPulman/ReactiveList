@@ -109,7 +109,7 @@ public readonly record struct LiveQuery<T>
     public WindowedLiveQuery<T> Take(int count)
     {
         ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(count);
-        return new(_feed, null, new(0, count, null, null));
+        return new(_feed, null, LiveWindow.None.With(new(true, count, null)));
     }
 
     /// <summary>Exposes only the first items, with a count that can change over time.</summary>
@@ -118,7 +118,7 @@ public readonly record struct LiveQuery<T>
     public WindowedLiveQuery<T> Take(IObservable<int> count)
     {
         ArgumentExceptionHelper.ThrowIfNull(count);
-        return new(_feed, null, new(0, -1, null, count));
+        return new(_feed, null, LiveWindow.None.With(new(true, 0, count)));
     }
 
     /// <summary>Leaves out the first items.</summary>
@@ -127,7 +127,7 @@ public readonly record struct LiveQuery<T>
     public WindowedLiveQuery<T> Skip(int count)
     {
         ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(count);
-        return new(_feed, null, new(count, -1, null, null));
+        return new(_feed, null, LiveWindow.None.With(new(false, count, null)));
     }
 
     /// <summary>Leaves out the first items, with a count that can change over time.</summary>
@@ -136,7 +136,7 @@ public readonly record struct LiveQuery<T>
     public WindowedLiveQuery<T> Skip(IObservable<int> count)
     {
         ArgumentExceptionHelper.ThrowIfNull(count);
-        return new(_feed, null, new(0, -1, count, null));
+        return new(_feed, null, LiveWindow.None.With(new(false, 0, count)));
     }
 
     /// <summary>Merges the observable each item produces into one sequence.</summary>

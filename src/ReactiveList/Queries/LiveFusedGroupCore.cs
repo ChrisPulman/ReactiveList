@@ -52,11 +52,8 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
     /// <summary>The keys in the order of their first occurrence.</summary>
     private readonly List<TKey> _desired = [];
 
-    /// <summary>Non-zero while a thread is applying a change to the groups.</summary>
-    private int _busy;
-
-    /// <summary>Non-zero when the groups must be rebuilt from the output.</summary>
-    private int _full;
+    /// <summary>Lets one thread at a time change the groups.</summary>
+    private readonly LiveChangeSerializer _serializer;
 
     /// <summary>Non-zero once disposed.</summary>
     private int _disposed;
@@ -75,9 +72,9 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
         _elementSelector = elementSelector;
         Groups = new(_groupCollection);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
-        Volatile.Write(ref _full, 1);
+        _serializer = new(ApplyChange, Regroup, IsStopped);
         flat.Storage.CollectionChanged += OnFlatChanged;
-        DrainFull();
+        _serializer.Rebuild();
     }
 
     /// <inheritdoc/>
@@ -189,8 +186,7 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
     public void Refresh()
     {
         _flat.Refresh();
-        Volatile.Write(ref _full, 1);
-        DrainFull();
+        _serializer.Rebuild();
     }
 
     /// <inheritdoc/>
@@ -205,74 +201,32 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
         _flat.Dispose();
     }
 
-    /// <summary>Applies one change of the query output to the groups.</summary>
+    /// <summary>Passes one change of the query output to the serializer.</summary>
     /// <param name="sender">The output collection.</param>
     /// <param name="e">The change.</param>
-    private void OnFlatChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnFlatChanged(object? sender, NotifyCollectionChangedEventArgs e) => _serializer.Handle(e);
 
-        if (Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
-        {
-            try
-            {
-                ApplyOrRebuild(e);
-            }
-            finally
-            {
-                _ = Interlocked.Exchange(ref _busy, 0);
-            }
-        }
-        else
-        {
-            // Another thread is changing the groups. It rebuilds them from the output once it is done, which includes this change.
-            Volatile.Write(ref _full, 1);
-        }
+    /// <summary>Tells whether the view was disposed.</summary>
+    /// <returns><see langword="true"/> when it was.</returns>
+    private bool IsStopped() => Volatile.Read(ref _disposed) != 0;
 
-        DrainFull();
-    }
-
-    /// <summary>Rebuilds the groups while a rebuild is requested and no other thread is changing them.</summary>
-    private void DrainFull()
-    {
-        while (Volatile.Read(ref _full) != 0 && Volatile.Read(ref _disposed) == 0 && Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
-        {
-            try
-            {
-                Volatile.Write(ref _full, 0);
-                Regroup();
-            }
-            finally
-            {
-                _ = Interlocked.Exchange(ref _busy, 0);
-            }
-        }
-    }
-
-    /// <summary>Applies a change to the groups, or rebuilds them when the change cannot be applied exactly.</summary>
+    /// <summary>Applies a change to the groups and puts them back in order.</summary>
     /// <param name="e">The change.</param>
-    private void ApplyOrRebuild(NotifyCollectionChangedEventArgs e)
+    /// <returns><see langword="false"/> when the change cannot be applied exactly, so the groups must be rebuilt.</returns>
+    private bool ApplyChange(NotifyCollectionChangedEventArgs e)
     {
-        if (Volatile.Read(ref _full) != 0)
-        {
-            Volatile.Write(ref _full, 0);
-            Regroup();
-            return;
-        }
-
         if (!TryApply(e))
         {
-            Regroup();
-            return;
+            return false;
         }
 
         if (_orderDirty)
         {
             ReorderGroups();
         }
+
+        return true;
     }
 
     /// <summary>Applies a change of one position or a few positions to the groups it affects.</summary>

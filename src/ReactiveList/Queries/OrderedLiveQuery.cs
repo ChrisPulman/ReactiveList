@@ -8,7 +8,10 @@ namespace ReactiveList.Reactive.Queries;
 namespace ReactiveList.Queries;
 #endif
 
-/// <summary>A live query whose items are ordered. Equal items keep source order.</summary>
+/// <summary>
+/// A live query whose items are ordered. Over an ordered source such as a list, items that compare equal keep source order. Over a sharded
+/// source, which has no order, they keep the order in which the view received them, so add a final key that is unique when ties matter.
+/// </summary>
 /// <typeparam name="T">The item type the query exposes.</typeparam>
 [System.Diagnostics.DebuggerDisplay("OrderedLiveQuery")]
 public readonly record struct OrderedLiveQuery<T>
@@ -27,6 +30,26 @@ public readonly record struct OrderedLiveQuery<T>
     {
         _feed = feed;
         _order = order;
+    }
+
+    /// <summary>Keeps the items that satisfy a condition. The items that remain keep their order.</summary>
+    /// <param name="predicate">The condition.</param>
+    /// <returns>The extended query.</returns>
+    public OrderedLiveQuery<T> Where(Func<T, bool> predicate)
+    {
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
+        return new(_feed.Where(predicate), _order);
+    }
+
+    /// <summary>Projects each ordered item into a new form. The projections keep the order of the items they come from.</summary>
+    /// <typeparam name="TResult">The projected item type.</typeparam>
+    /// <param name="selector">The projection.</param>
+    /// <returns>The extended query. A condition added to it tests the projection, and runs the projection again for each test.</returns>
+    public LiveQuery<TResult> Select<TResult>(Func<T, TResult> selector)
+        where TResult : notnull
+    {
+        ArgumentExceptionHelper.ThrowIfNull(selector);
+        return new(new LiveOrderedProjectionFeed<T, TResult>(_feed, _order, selector));
     }
 
     /// <summary>Breaks ties ascending by another key.</summary>
@@ -91,7 +114,7 @@ public readonly record struct OrderedLiveQuery<T>
     public WindowedLiveQuery<T> Take(int count)
     {
         ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(count);
-        return new(_feed, _order, new(0, count, null, null));
+        return new(_feed, _order, LiveWindow.None.With(new(true, count, null)));
     }
 
     /// <summary>Exposes only the first items, with a count that can change over time.</summary>
@@ -100,7 +123,7 @@ public readonly record struct OrderedLiveQuery<T>
     public WindowedLiveQuery<T> Take(IObservable<int> count)
     {
         ArgumentExceptionHelper.ThrowIfNull(count);
-        return new(_feed, _order, new(0, -1, null, count));
+        return new(_feed, _order, LiveWindow.None.With(new(true, 0, count)));
     }
 
     /// <summary>Leaves out the first items.</summary>
@@ -109,7 +132,7 @@ public readonly record struct OrderedLiveQuery<T>
     public WindowedLiveQuery<T> Skip(int count)
     {
         ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(count);
-        return new(_feed, _order, new(count, -1, null, null));
+        return new(_feed, _order, LiveWindow.None.With(new(false, count, null)));
     }
 
     /// <summary>Leaves out the first items, with a count that can change over time.</summary>
@@ -118,7 +141,7 @@ public readonly record struct OrderedLiveQuery<T>
     public WindowedLiveQuery<T> Skip(IObservable<int> count)
     {
         ArgumentExceptionHelper.ThrowIfNull(count);
-        return new(_feed, _order, new(0, -1, count, null));
+        return new(_feed, _order, LiveWindow.None.With(new(false, 0, count)));
     }
 
     /// <summary>Merges the observable each item produces into one sequence. The order does not affect the result.</summary>

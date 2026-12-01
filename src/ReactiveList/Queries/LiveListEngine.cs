@@ -48,14 +48,17 @@ internal sealed class LiveListEngine<TRaw, T> : IViewMirrorSink<TRaw>, ILiveView
         _binding = binding;
         _ordered = shape.Order is not null;
         _pump = new(source);
-        if (shape.Window.SkipSource is not null || shape.Window.TakeSource is not null)
+        var skip = shape.Window.Skip;
+        var take = shape.Window.Take;
+        if (shape.Window.HasSources)
         {
             _driver = new(shape.Window, _pump.RequestDrain);
             _driver.Start();
             _ = _driver.TryTakePending(out _, out _);
+            _driver.Current(out skip, out take);
         }
 
-        _sequence = new(shape.Order, _driver?.Skip ?? shape.Window.Skip, _driver?.Take ?? shape.Window.Take, _entries);
+        _sequence = new(shape.Order, skip, take, _entries);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_sequence.Target);
         MirrorReset();
     }

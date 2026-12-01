@@ -55,6 +55,12 @@ internal sealed record LiveFeed<TRaw, T>(
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ILiveViewCore<TOut> CreateProjectedView<TOut>(in LiveShape<T> shape, Func<T, TOut> project, ISequencer scheduler, TimeSpan throttle)
+        where TOut : notnull =>
+        new LiveProjectedViewCore<T, TOut>(LivePlanner.CreateView(this, in shape, scheduler, throttle), project);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ILiveGroupCore<TKey, TElement> CreateGroups<TKey, TElement>(
         Func<T, TKey> keySelector,
         Func<T, TElement> elementSelector,

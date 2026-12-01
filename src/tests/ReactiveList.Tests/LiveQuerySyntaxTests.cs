@@ -90,6 +90,85 @@ public class LiveQuerySyntaxTests
         await TestWaitHelpers.WaitUntilAsync(() => recorder.Values.SequenceEqual([TestData.TestValueTen + 1]));
     }
 
+    /// <summary>A projection after an ordering clause compiles and projects the ordered items.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OrderBySelect_QuerySyntaxProjectsTheOrderedItems()
+    {
+        using var list = new ReactiveList<LiveQueryRow>([new(0, 0, TestData.TestValueTwo), new(1, 0, 0), new(TestData.TestValueTwo, 0, 1)]);
+
+        var query = from row in list.Live
+                    orderby row.Rank
+                    select row.Id;
+        using var view = query.ToView(Sequencer.Immediate, 0);
+
+        await TestWaitHelpers.WaitUntilAsync(() => view.SequenceEqual([1, TestData.TestValueTwo, 0]));
+    }
+
+    /// <summary>A where clause after an ordering clause filters and keeps the order.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OrderByWhere_QuerySyntaxFiltersAndKeepsTheOrder()
+    {
+        using var list = new ReactiveList<LiveQueryRow>([new(0, KeptTag, TestData.TestValueTwo), new(1, 0, 0), new(TestData.TestValueTwo, KeptTag, 1)]);
+
+        var query = from row in list.Live
+                    orderby row.Rank
+                    where row.Tag == KeptTag
+                    select row;
+        using var view = query.ToView(Sequencer.Immediate, 0);
+
+        await TestWaitHelpers.WaitUntilAsync(() => view.Select(static r => r.Id).SequenceEqual([TestData.TestValueTwo, 0]));
+    }
+
+    /// <summary>A grouping clause with an element projects the elements into the groups.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task GroupByElement_QuerySyntaxHoldsTheElements()
+    {
+        using var list = new ReactiveList<LiveQueryRow>([new(0, 1, 0), new(1, 0, 0), new(TestData.TestValueTwo, 1, 0)]);
+
+        var query = from row in list.Live
+                    orderby row.Id descending
+                    group row.Id by row.Tag;
+        using var view = query.ToView(Sequencer.Immediate, 0);
+
+        await TestWaitHelpers.WaitUntilAsync(() => view.Groups.Select(static g => g.Key).SequenceEqual([1, 0]) && view[1].SequenceEqual([TestData.TestValueTwo, 0]));
+    }
+
+    /// <summary>A projection after a window written with method syntax continues in query syntax.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task SelectAfterWindow_QuerySyntaxBindsToTheWindowedQuery()
+    {
+        using var list = new ReactiveList<LiveQueryRow>([new(0, 0, TestData.TestValueTwo), new(1, 0, 0), new(TestData.TestValueTwo, 0, 1)]);
+
+        var query = from row in list.Live.OrderBy(static r => r.Rank).Skip(1).Take(TestData.TestValueTwo)
+                    select row.Id * TestData.TestValueTen;
+        using var view = query.ToView(Sequencer.Immediate, 0);
+
+        await TestWaitHelpers.WaitUntilAsync(() => view.SequenceEqual([TestData.TestValueTwenty, 0]));
+    }
+
+    /// <summary>The live query of a dictionary resolves to the dictionary overload and its clauses bind in query syntax.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Dictionary_LiveResolvesWithoutAmbiguity()
+    {
+        using var dictionary = new QuaternaryDictionary<int, LiveQueryRow>();
+        dictionary.AddRange([new(1, new(1, 0, TestData.TestValueTwo)), new(TestData.TestValueTwo, new(TestData.TestValueTwo, 0, 0))]);
+
+        var query = from entry in dictionary.Live
+                    orderby entry.Value.Rank
+                    select entry.Key;
+        using var view = query.ToView(Sequencer.Immediate, 0);
+        var observed = dictionary.Live.ObserveValue(1);
+        var recorder = new LiveQueryRecorder<LiveValue<LiveQueryRow>>();
+        using var subscription = observed.Subscribe(recorder);
+
+        await TestWaitHelpers.WaitUntilAsync(() => view.SequenceEqual([TestData.TestValueTwo, 1]) && recorder.Last.Found);
+    }
+
     /// <summary>LINQ operators still bind to plain enumerables in the same file, so the live query adds no ambiguity.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

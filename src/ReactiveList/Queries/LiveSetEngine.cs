@@ -53,14 +53,17 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
             binding.SameRaw is null ? null : binding.SameEntry,
             previousIsReliable: binding.SameRaw is null);
         _projection = new(source, binding.CreateEntry, _rules, "Count");
-        if (shape.Window.SkipSource is not null || shape.Window.TakeSource is not null)
+        var skip = shape.Window.Skip;
+        var take = shape.Window.Take;
+        if (shape.Window.HasSources)
         {
             _driver = new(shape.Window, RequestApply);
             _driver.Start();
             _ = _driver.TryTakePending(out _, out _);
+            _driver.Current(out skip, out take);
         }
 
-        _sequence = new(shape.Order, _driver?.Skip ?? shape.Window.Skip, _driver?.Take ?? shape.Window.Take, null);
+        _sequence = new(shape.Order, skip, take, null);
         _projection.Target.CollectionChanged += OnTargetChanged;
         _projection.StartFromSource(throttle, scheduler);
     }

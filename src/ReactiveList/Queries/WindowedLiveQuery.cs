@@ -34,26 +34,53 @@ public readonly record struct WindowedLiveQuery<T>
         _window = window;
     }
 
-    /// <summary>Exposes only the first items of what remains after the skip.</summary>
+    /// <summary>Exposes only the first items of the window so far, as LINQ does: <c>Take(10).Skip(2)</c> exposes the items from the third to the tenth.</summary>
     /// <param name="count">The most items to expose.</param>
     /// <returns>The windowed query.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when the query already limits how many items it exposes.</exception>
     public WindowedLiveQuery<T> Take(int count)
     {
         ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(count);
-        EnsureNoTake();
-        return new(_feed, _order, _window with { Take = count });
+        return new(_feed, _order, _window.With(new(true, count, null)));
     }
 
-    /// <summary>Exposes only the first items of what remains after the skip, with a count that can change over time.</summary>
+    /// <summary>Exposes only the first items of the window so far, with a count that can change over time.</summary>
     /// <param name="count">An observable of the most items to expose. The view is empty until it emits, and negative values count as zero.</param>
     /// <returns>The windowed query.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when the query already limits how many items it exposes.</exception>
     public WindowedLiveQuery<T> Take(IObservable<int> count)
     {
         ArgumentExceptionHelper.ThrowIfNull(count);
-        EnsureNoTake();
-        return new(_feed, _order, _window with { TakeSource = count });
+        return new(_feed, _order, _window.With(new(true, 0, count)));
+    }
+
+    /// <summary>Leaves out the first items of the window so far, as LINQ does.</summary>
+    /// <param name="count">The number of items to leave out.</param>
+    /// <returns>The windowed query.</returns>
+    public WindowedLiveQuery<T> Skip(int count)
+    {
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(count);
+        return new(_feed, _order, _window.With(new(false, count, null)));
+    }
+
+    /// <summary>Leaves out the first items of the window so far, with a count that can change over time.</summary>
+    /// <param name="count">An observable of the number of items to leave out. Negative values count as zero.</param>
+    /// <returns>The windowed query.</returns>
+    public WindowedLiveQuery<T> Skip(IObservable<int> count)
+    {
+        ArgumentExceptionHelper.ThrowIfNull(count);
+        return new(_feed, _order, _window.With(new(false, 0, count)));
+    }
+
+    /// <summary>Projects each item of the window into a new form. Skips and takes added afterwards apply to the same sequence.</summary>
+    /// <typeparam name="TResult">The projected item type.</typeparam>
+    /// <param name="selector">The projection.</param>
+    /// <returns>The windowed query of projections.</returns>
+    public WindowedLiveQuery<TResult> Select<TResult>(Func<T, TResult> selector)
+        where TResult : notnull
+    {
+        ArgumentExceptionHelper.ThrowIfNull(selector);
+        return _order is null
+            ? new(_feed.Select(selector), null, _window)
+            : new(new LiveOrderedProjectionFeed<T, TResult>(_feed, _order, selector), null, _window);
     }
 
     /// <summary>Creates a view with the default scheduler and throttle.</summary>
@@ -80,14 +107,4 @@ public readonly record struct WindowedLiveQuery<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public LiveView<T> ToView(ISequencer? scheduler, int throttleMs) =>
         LiveQueryPlans.View(_feed, new(_order, _window), scheduler, throttleMs);
-
-    /// <summary>Rejects a second limit on the number of items.</summary>
-    /// <exception cref="InvalidOperationException">Thrown when the query already limits how many items it exposes.</exception>
-    private void EnsureNoTake()
-    {
-        if (_window.HasTake)
-        {
-            throw new InvalidOperationException("The query already limits how many items it exposes.");
-        }
-    }
 }

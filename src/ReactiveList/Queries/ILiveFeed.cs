@@ -41,6 +41,16 @@ internal interface ILiveFeed<T>
     /// <returns>The view engine.</returns>
     ILiveViewCore<T> CreateView(in LiveShape<T> shape, ISequencer scheduler, TimeSpan throttle);
 
+    /// <summary>Plans the query onto one view, orders and windows its items and then projects the survivors.</summary>
+    /// <typeparam name="TOut">The projected item type.</typeparam>
+    /// <param name="shape">The ordering and window, applied to the items before the projection.</param>
+    /// <param name="project">Projects an item that remains in the window.</param>
+    /// <param name="scheduler">The scheduler that applies changes.</param>
+    /// <param name="throttle">The coalescing window.</param>
+    /// <returns>The view engine.</returns>
+    ILiveViewCore<TOut> CreateProjectedView<TOut>(in LiveShape<T> shape, Func<T, TOut> project, ISequencer scheduler, TimeSpan throttle)
+        where TOut : notnull;
+
     /// <summary>Plans the query onto one grouped view.</summary>
     /// <typeparam name="TKey">The grouping key type.</typeparam>
     /// <typeparam name="TElement">The member type.</typeparam>
