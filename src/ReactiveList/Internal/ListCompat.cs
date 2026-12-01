@@ -39,16 +39,33 @@ internal static class ListCompat
 #endif
     }
 
-    /// <summary>Gets the items of a list as a span without copying where the runtime allows it.</summary>
+    /// <summary>Gets a span over the items, copying only if the backing storage is not accessible.</summary>
     /// <typeparam name="T">The item type.</typeparam>
-    /// <param name="list">The list.</param>
-    /// <returns>A span over the items; the list must not be modified while the span is in use.</returns>
-    /// <remarks>On .NET Framework the span covers a copy, because the backing array of a list cannot be reached.</remarks>
+    /// <param name="items">The items to read.</param>
+    /// <returns>A span over the items. Do not modify the source while using the span.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static ReadOnlySpan<T> AsSpan<T>(List<T> list) =>
-#if NETFRAMEWORK
-        list.ToArray();
-#else
-        System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list);
+    internal static ReadOnlySpan<T> AsSpanOrCopy<T>(IEnumerable<T> items) => items switch
+    {
+        T[] array => array,
+#if !NETFRAMEWORK
+        List<T> list => CollectionsMarshal.AsSpan(list),
 #endif
+        _ => CopyToArray(items)
+    };
+
+    /// <summary>Copies a sequence to a new array.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="items">The items to copy.</param>
+    /// <returns>The copied items.</returns>
+    private static T[] CopyToArray<T>(IEnumerable<T> items)
+    {
+        if (items is not ICollection<T> collection)
+        {
+            return [.. items];
+        }
+
+        var copy = new T[collection.Count];
+        collection.CopyTo(copy, 0);
+        return copy;
+    }
 }

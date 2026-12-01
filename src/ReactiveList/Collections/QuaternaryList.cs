@@ -196,7 +196,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     {
         ArgumentExceptionHelper.ThrowIfNull(collection);
 
-        AddFromCollection(collection, replace: false);
+        AddCore(ListCompat.AsSpanOrCopy(collection), replace: false);
     }
 
     /// <summary>Removes all elements in the specified collection from the current set.</summary>
@@ -207,22 +207,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     {
         ArgumentExceptionHelper.ThrowIfNull(collection);
 
-        if (collection is T[] array)
-        {
-            _ = RemoveRangeCore(array);
-            return;
-        }
-
-#if NET8_0_OR_GREATER
-        if (collection is List<T> list)
-        {
-            _ = RemoveRangeCore(CollectionsMarshal.AsSpan(list));
-            return;
-        }
-#endif
-
-        var items = collection is ICollection<T> sized ? CopyToArray(sized) : [.. collection];
-        _ = RemoveRangeCore(items);
+        _ = RemoveRangeCore(ListCompat.AsSpanOrCopy(collection));
     }
 
     /// <summary>Removes all elements that match the specified predicate from the collection.</summary>
@@ -310,7 +295,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     {
         ArgumentExceptionHelper.ThrowIfNull(collection);
 
-        AddFromCollection(collection, replace: true);
+        AddCore(ListCompat.AsSpanOrCopy(collection), replace: true);
     }
 
     /// <summary>Adds a secondary index to enable efficient lookups based on a specified key selector.</summary>
@@ -503,16 +488,6 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(T? item) => ShardHash.GetShardIndex4(item);
 
-    /// <summary>Copies the items of a sized collection into a new array.</summary>
-    /// <param name="collection">The collection to copy.</param>
-    /// <returns>An array holding the items.</returns>
-    private static T[] CopyToArray(ICollection<T> collection)
-    {
-        var copy = new T[collection.Count];
-        collection.CopyTo(copy, 0);
-        return copy;
-    }
-
     /// <summary>Retrieves the element at the specified global index across all shards.</summary>
     /// <param name="index">The zero-based global index of the element to retrieve. Must be greater than or equal to 0 and less than the
     /// total number of elements.</param>
@@ -572,28 +547,6 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         {
             QuaternaryShardHelpers.ExitAllReadLocks(_locks);
         }
-    }
-
-    /// <summary>Adds or replaces the contents from any collection shape without copying when the shape allows it.</summary>
-    /// <param name="collection">The items.</param>
-    /// <param name="replace">Whether the existing items are removed first.</param>
-    private void AddFromCollection(IEnumerable<T> collection, bool replace)
-    {
-        if (collection is T[] array)
-        {
-            AddCore(array, replace);
-            return;
-        }
-
-#if NET8_0_OR_GREATER
-        if (collection is List<T> list)
-        {
-            AddCore(CollectionsMarshal.AsSpan(list), replace);
-            return;
-        }
-#endif
-
-        AddCore(collection is ICollection<T> sized ? CopyToArray(sized) : [.. collection], replace);
     }
 
     /// <summary>Adds the items to the shards, optionally replacing the current contents, and publishes one notification.</summary>
