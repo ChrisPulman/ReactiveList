@@ -808,7 +808,7 @@ public static class ReactiveListExtensions
         /// specified throttling.</returns>
         /// <remarks>The returned view provides a thread-safe, observable snapshot of the source. Change
         /// notifications are throttled to avoid excessive updates when the source changes rapidly. Use this method to
-        /// efficiently bind UI or other observers to dynamic data sources.</remarks>
+        /// efficiently bind UI or other observers to changing sources.</remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public ReactiveView<T> CreateView(ISequencer scheduler) =>
             source.CreateView(scheduler, DefaultThrottleMs);
@@ -855,7 +855,7 @@ public static class ReactiveListExtensions
             return new(source, filter, TimeSpan.FromMilliseconds(throttleMs), scheduler);
         }
 
-        /// <summary>Connects to the change stream and converts to ChangeSet format for compatibility with DynamicData-style processing.</summary>
+        /// <summary>Connects to the change stream and converts it to ChangeSet format.</summary>
         /// <returns>An observable stream of change sets representing all modifications to the source.</returns>
         /// <remarks>
         /// This is a convenience method that bridges the Stream-based notification model

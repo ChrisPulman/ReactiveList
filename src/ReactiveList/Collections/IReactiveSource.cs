@@ -10,7 +10,7 @@ namespace ReactiveList.Collections;
 /// <summary>Base interface for all reactive collections providing change observation.</summary>
 /// <typeparam name="T">The type of elements in the collection. Must be non-nullable.</typeparam>
 /// <remarks>
-/// This interface provides a unified API for reactive collections, compatible with DynamicData patterns.
+/// This interface provides a unified API for reactive collections.
 /// All implementations should support change tracking via IObservable streams.
 /// </remarks>
 public interface IReactiveSource<T> : IEnumerable<T>, INotifyCollectionChanged, IDisposable

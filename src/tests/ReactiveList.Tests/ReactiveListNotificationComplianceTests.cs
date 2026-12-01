@@ -4,7 +4,7 @@
 
 namespace ReactiveList.Tests;
 
-/// <summary>Tests notification contracts used by UI binding and DynamicData-style pipelines.</summary>
+/// <summary>Tests notification contracts used by UI binding and change-set pipelines.</summary>
 public class ReactiveListNotificationComplianceTests
 {
     /// <summary>Indexer replacement should be one replace notification and should not report a count change.</summary>
