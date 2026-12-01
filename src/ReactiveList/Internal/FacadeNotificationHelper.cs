@@ -73,17 +73,27 @@ internal static class FacadeNotificationHelper
         state.AddCollectionHandler(facade, source, handler);
     }
 
+    /// <summary>Adds a collection-changed handler to a relay state that is created on the first handler, so a facade nobody listens to never allocates one.</summary>
+    /// <param name="state">The facade's relay state slot.</param>
+    /// <param name="facade">The public facade instance reported as the sender on relayed events.</param>
+    /// <param name="source">The observable stream of collection-change notifications.</param>
+    /// <param name="handler">The handler to add, or <see langword="null"/>.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void AddCollectionChanged(
+        ref FacadeRelayState? state,
+        object facade,
+        IObservable<NotifyCollectionChangedEventArgs> source,
+        NotifyCollectionChangedEventHandler? handler) =>
+        (Volatile.Read(ref state) ?? CreateState(ref state)).AddCollectionHandler(facade, source, handler);
+
     /// <summary>Removes a collection-changed handler from <paramref name="state"/>.</summary>
     /// <param name="state">The facade relay state.</param>
     /// <param name="handler">The handler to remove, or <see langword="null"/>.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void RemoveCollectionChanged(
-        FacadeRelayState state,
-        NotifyCollectionChangedEventHandler? handler)
-    {
-        ArgumentExceptionHelper.ThrowIfNull(state);
-        state.RemoveCollectionHandler(handler);
-    }
+        FacadeRelayState? state,
+        NotifyCollectionChangedEventHandler? handler) =>
+        state?.RemoveCollectionHandler(handler);
 
     /// <summary>Adds a property-changed handler to <paramref name="state"/> backed by <paramref name="source"/>.</summary>
     /// <param name="state">The facade relay state.</param>
@@ -101,16 +111,35 @@ internal static class FacadeNotificationHelper
         state.AddPropertyHandler(facade, source, handler);
     }
 
+    /// <summary>Adds a property-changed handler to a relay state that is created on the first handler, so a facade nobody listens to never allocates one.</summary>
+    /// <param name="state">The facade's relay state slot.</param>
+    /// <param name="facade">The public facade instance reported as the sender on relayed events.</param>
+    /// <param name="source">The observable stream of property-change notifications.</param>
+    /// <param name="handler">The handler to add, or <see langword="null"/>.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void AddPropertyChanged(
+        ref FacadeRelayState? state,
+        object facade,
+        IObservable<PropertyChangedEventArgs> source,
+        PropertyChangedEventHandler? handler) =>
+        (Volatile.Read(ref state) ?? CreateState(ref state)).AddPropertyHandler(facade, source, handler);
+
     /// <summary>Removes a property-changed handler from <paramref name="state"/>.</summary>
     /// <param name="state">The facade relay state.</param>
     /// <param name="handler">The handler to remove, or <see langword="null"/>.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void RemovePropertyChanged(
-        FacadeRelayState state,
-        PropertyChangedEventHandler? handler)
+        FacadeRelayState? state,
+        PropertyChangedEventHandler? handler) =>
+        state?.RemovePropertyHandler(handler);
+
+    /// <summary>Creates the relay state for a slot, or returns the one another thread stored first.</summary>
+    /// <param name="slot">The relay state slot.</param>
+    /// <returns>The relay state.</returns>
+    private static FacadeRelayState CreateState(ref FacadeRelayState? slot)
     {
-        ArgumentExceptionHelper.ThrowIfNull(state);
-        state.RemovePropertyHandler(handler);
+        FacadeRelayState created = new();
+        return Interlocked.CompareExchange(ref slot, created, null) ?? created;
     }
 
     /// <summary>Carries an observable collection and registered handler for deterministic unsubscription.</summary>

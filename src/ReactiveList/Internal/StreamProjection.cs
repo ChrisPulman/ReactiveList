@@ -35,6 +35,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <summary>Whether the source declares that items cannot change in place.</summary>
     private readonly bool _ignoreRefreshes;
 
+    /// <summary>The comparer that finds an element by value, or <see langword="null"/> for the default search.</summary>
+    private readonly IEqualityComparer<T>? _itemComparer;
+
     /// <summary>The cached property-change notification.</summary>
     private readonly PropertyChangedEventArgs _changedArgs;
 
@@ -52,6 +55,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
 
     /// <summary>The subscription to the stream.</summary>
     private IDisposable? _subscription;
+
+    /// <summary>Applies work queued by the owner inside the drain, or <see langword="null"/>.</summary>
+    private Func<bool>? _applyQueued;
+
+    /// <summary>Reports whether the owner has queued work, or <see langword="null"/>.</summary>
+    private Func<bool>? _hasQueued;
 
     /// <summary>The handler for stream failures, or <see langword="null"/> to rethrow them.</summary>
     private Action<Exception>? _onError;
@@ -128,17 +137,20 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <param name="rules">The initial rules.</param>
     /// <param name="changedProperty">The property name raised after each applied drain.</param>
     /// <param name="synchronizeReads">Whether the facade reads the collection independently of the dispatcher.</param>
+    /// <param name="itemComparer">Finds an element by value for element types whose default equality allocates, or <see langword="null"/>.</param>
     internal StreamProjection(
         IReactiveSource<TSource>? source,
         Func<TSource, T> select,
         ProjectionRules<T> rules,
         string changedProperty,
-        bool synchronizeReads = false)
+        bool synchronizeReads = false,
+        IEqualityComparer<T>? itemComparer = null)
     {
         ArgumentExceptionHelper.ThrowIfNull(select);
         ArgumentExceptionHelper.ThrowIfNull(rules);
 
         _source = source;
+        _itemComparer = itemComparer;
         _ignoreRefreshes = source is IReactiveSourceWithOptions { Options.ItemsAreImmutable: true };
         _select = select;
         _rules = rules;
@@ -246,14 +258,20 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <param name="onError">An optional handler for stream failures.</param>
     /// <param name="onCompleted">An optional handler for stream completion.</param>
     /// <param name="quietFirstFill">Whether the owner guarantees nobody listens to the target yet, so the first build raises no events.</param>
+    /// <param name="applyQueued">Applies work the owner queued, such as a window change, inside the drain without rebuilding from the source, or <see langword="null"/>.</param>
+    /// <param name="hasQueued">Reports whether the owner has queued work, or <see langword="null"/>.</param>
     internal void StartFromSource(
         TimeSpan throttle,
         ISequencer scheduler,
         Action<Exception>? onError = null,
         Action? onCompleted = null,
-        bool quietFirstFill = false)
+        bool quietFirstFill = false,
+        Func<bool>? applyQueued = null,
+        Func<bool>? hasQueued = null)
     {
         _quietFirstFill = quietFirstFill;
+        _applyQueued = applyQueued;
+        _hasQueued = hasQueued;
         Subscribe(null, throttle, scheduler, onError, onCompleted);
         try
         {
@@ -284,6 +302,18 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     {
         RequestResync();
         Drain();
+    }
+
+    /// <summary>Asks for a drain, on the calling thread when the view applies changes immediately and otherwise on the view scheduler.</summary>
+    internal void RequestDrain()
+    {
+        if (_immediate)
+        {
+            Drain();
+            return;
+        }
+
+        Volatile.Read(ref _dispatcher)?.Notify();
     }
 
     /// <summary>Applies queued work on the calling thread.</summary>
@@ -484,24 +514,13 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
         RequestDrain();
     }
 
-    /// <summary>Asks for a drain, on the calling thread when the view applies changes immediately and otherwise on the view scheduler.</summary>
-    private void RequestDrain()
-    {
-        if (_immediate)
-        {
-            Drain();
-            return;
-        }
-
-        Volatile.Read(ref _dispatcher)?.Notify();
-    }
-
     /// <summary>Gets whether more work arrived while draining.</summary>
     /// <returns><see langword="true"/> when another drain pass is needed.</returns>
     private bool HasWork() =>
         Volatile.Read(ref _resyncRequested) != 0
         || Volatile.Read(ref _pendingRules) is not null
-        || Volatile.Read(ref _pendingCount) != 0;
+        || Volatile.Read(ref _pendingCount) != 0
+        || _hasQueued?.Invoke() == true;
 
     /// <summary>Takes the notification handed straight to the drain, or else the next retained one.</summary>
     /// <param name="notification">The notification.</param>
@@ -641,6 +660,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
         do
         {
             AdoptPendingRules();
+            changed |= _applyQueued?.Invoke() == true;
             var anomaly = ApplyPending(ref changed);
             var settle = _settlePending && _appliedSinceCopy;
             if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild() || settle)
@@ -1108,5 +1128,5 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <param name="item">The item to find.</param>
     /// <returns>The index, or -1.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int IndexOf(T item) => Target.FindLast(item);
+    private int IndexOf(T item) => _itemComparer is null ? Target.FindLast(item) : Target.FindLast(item, _itemComparer);
 }

@@ -22,11 +22,11 @@ where TKey : notnull
     /// <summary>The name of the property raised after the view changes.</summary>
     private const string CountPropertyName = "Count";
 
-    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
-    private readonly FacadeRelayState _relays = new();
-
     /// <summary>The projection that owns the collection and source subscription.</summary>
     private readonly StreamProjection<KeyValuePair<TKey, TValue>, TValue> _projection;
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade, created when a handler is first added.</summary>
+    private FacadeRelayState? _relays;
 
     /// <summary>Initializes a new instance of the <see cref="SecondaryIndexReactiveView{TKey, TValue}"/> class.</summary>
     /// <param name="source">The source dictionary to filter.</param>
@@ -47,7 +47,7 @@ where TKey : notnull
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _projection.CollectionChanges, value);
+        add => FacadeNotificationHelper.AddCollectionChanged(ref _relays, this, _projection.CollectionChanges, value);
 
         remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
@@ -55,7 +55,7 @@ where TKey : notnull
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _projection.PropertyChanges, value);
+        add => FacadeNotificationHelper.AddPropertyChanged(ref _relays, this, _projection.PropertyChanges, value);
 
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }

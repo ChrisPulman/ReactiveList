@@ -67,6 +67,13 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal int FindLast(T item) => ItemComparison.FindLastIndex(Items, item);
 
+    /// <summary>Finds the last occurrence of an item with a caller-supplied comparer.</summary>
+    /// <param name="item">The item to find.</param>
+    /// <param name="comparer">The comparer that decides equality.</param>
+    /// <returns>The index, or -1.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int FindLast(T item, IEqualityComparer<T> comparer) => ItemComparison.FindLastIndex(Items, item, comparer);
+
     /// <summary>Reads the number of stored items independently of the dispatcher.</summary>
     /// <returns>The number of items.</returns>
     internal int ReadCount()

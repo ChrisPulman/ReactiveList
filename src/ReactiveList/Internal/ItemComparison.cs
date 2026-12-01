@@ -83,6 +83,25 @@ internal static class ItemComparison
         return item is IEquatable<T> ? FindLastValueIndex(items, item) : FindLastBoxedIndex(items, item);
     }
 
+    /// <summary>Finds the last occurrence of an item with a caller-supplied comparer, for structs whose default equality allocates.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="items">The list to search.</param>
+    /// <param name="item">The occurrence to locate.</param>
+    /// <param name="comparer">The comparer that decides equality.</param>
+    /// <returns>The matching index, or -1.</returns>
+    internal static int FindLastIndex<T>(IList<T> items, T item, IEqualityComparer<T> comparer)
+    {
+        for (var i = items.Count - 1; i >= 0; i--)
+        {
+            if (comparer.Equals(items[i], item))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
     /// <summary>Gets the comparer that treats two items as the same occurrence the way <see cref="SameItem{T}"/> does.</summary>
     /// <typeparam name="T">The item type.</typeparam>
     /// <returns>The comparer.</returns>

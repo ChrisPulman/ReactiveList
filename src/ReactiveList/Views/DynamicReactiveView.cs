@@ -27,17 +27,14 @@ where T : notnull
     /// <summary>The name of the property raised after the view changes.</summary>
     private const string ItemsPropertyName = "Items";
 
-    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
-    private readonly FacadeRelayState _relays = new();
-
-    /// <summary>The source whose notifications update this view.</summary>
-    private readonly IReactiveSource<T> _source;
-
     /// <summary>The projection that owns the collection and source subscription.</summary>
     private readonly StreamProjection<T, T> _projection;
 
-    /// <summary>The subscriptions owned by this view.</summary>
-    private readonly MultipleDisposable _disposables = [];
+    /// <summary>The subscription to the filters.</summary>
+    private readonly IDisposable _filterSubscription;
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade, created when a handler is first added.</summary>
+    private FacadeRelayState? _relays;
 
     /// <summary>Indicates whether this view has been disposed.</summary>
     private int _disposedValue;
@@ -66,17 +63,15 @@ where T : notnull
         ArgumentExceptionHelper.ThrowIfNull(filterObservable);
         ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
-        _source = source;
-        var initial = ReactiveViewHelpers.ProbeInitialValue(filterObservable);
-        _projection = new(source, static item => item, RulesFor(source, initial.Value), ItemsPropertyName);
+        // The first value only starts the view. The same observer then receives the live values, so no closure or wrapper is allocated.
+        DynamicFilterRelay<T> relay = new(source);
+        filterObservable.Subscribe(relay).Dispose();
+        _projection = new(source, static item => item, RulesFor(source, relay.Initial), ItemsPropertyName);
         Items = _projection.Items;
         _projection.StartFromSource(throttle, scheduler, quietFirstFill: true);
 
-        var filterChanges = initial.HasValue ? filterObservable.Skip(1) : filterObservable;
-        _ = filterChanges
-            .ObserveOn(scheduler)
-            .Subscribe(OnFilterChanged)
-            .DisposeWith(_disposables);
+        relay.Attach(_projection);
+        _filterSubscription = filterObservable.ObserveOn(scheduler).Subscribe(relay);
     }
 
     /// <summary>Occurs when a property value changes.</summary>
@@ -85,7 +80,7 @@ where T : notnull
     /// value has changed.</remarks>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _projection.PropertyChanges, value);
+        add => FacadeNotificationHelper.AddPropertyChanged(ref _relays, this, _projection.PropertyChanges, value);
 
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
@@ -140,7 +135,7 @@ where T : notnull
             return;
         }
 
-        _disposables.Dispose();
+        _filterSubscription?.Dispose();
         _projection.Dispose();
     }
 
@@ -151,9 +146,4 @@ where T : notnull
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static ProjectionRules<T> RulesFor(IReactiveSource<T> source, Func<T, bool>? filter) =>
         ViewSourceRules.Create(source, filter ?? (static _ => true));
-
-    /// <summary>Applies a new filter and rebuilds the view.</summary>
-    /// <param name="filter">The new filter, or <see langword="null"/> to include everything.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnFilterChanged(Func<T, bool>? filter) => _projection.SetRules(RulesFor(_source, filter));
 }

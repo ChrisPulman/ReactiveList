@@ -23,11 +23,11 @@ where T : notnull
     /// <summary>The name of the property raised after the view changes.</summary>
     private const string ItemsPropertyName = "Items";
 
-    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
-    private readonly FacadeRelayState _relays = new();
-
     /// <summary>The projection that owns the collection and source subscription.</summary>
     private readonly StreamProjection<T, T> _projection;
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade, created when a handler is first added.</summary>
+    private FacadeRelayState? _relays;
 
     /// <summary>Indicates whether this view has been disposed.</summary>
     private int _disposedValue;
@@ -80,7 +80,7 @@ where T : notnull
     /// <summary>Occurs when a property value changes.</summary>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _projection.PropertyChanges, value);
+        add => FacadeNotificationHelper.AddPropertyChanged(ref _relays, this, _projection.PropertyChanges, value);
 
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }

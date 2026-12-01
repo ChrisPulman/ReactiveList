@@ -61,7 +61,7 @@ where TKey : notnull
         _source = source;
         _indexName = indexName;
         _valueMatchesIndex = valueMatchesIndex;
-        _projection = new(source, static entry => entry, RulesFor([]), CountPropertyName);
+        _projection = new(source, static entry => entry, RulesFor([]), CountPropertyName, itemComparer: KeyValueItemComparer<TKey, TValue>.Instance);
         Items = _projection.Items;
     }
 

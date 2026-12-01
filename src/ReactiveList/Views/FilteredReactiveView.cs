@@ -14,11 +14,11 @@ namespace ReactiveList.Views;
 public sealed class FilteredReactiveView<T> : IReadOnlyList<T>, INotifyCollectionChanged, INotifyPropertyChanged, IReactiveView<FilteredReactiveView<T>, T>
 where T : notnull
 {
-    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
-    private readonly FacadeRelayState _relays = new();
-
     /// <summary>The engine that owns filtering and the source subscription.</summary>
     private readonly FilteredViewEngine<T> _engine;
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade, created when a handler is first added.</summary>
+    private FacadeRelayState? _relays;
 
     /// <summary>Initializes a new instance of the <see cref="FilteredReactiveView{T}"/> class.</summary>
     /// <param name="source">The source reactive list to filter.</param>
@@ -39,7 +39,7 @@ where T : notnull
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _engine.CollectionChanges, value);
+        add => FacadeNotificationHelper.AddCollectionChanged(ref _relays, this, _engine.CollectionChanges, value);
 
         remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
@@ -47,7 +47,7 @@ where T : notnull
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _engine.PropertyChanges, value);
+        add => FacadeNotificationHelper.AddPropertyChanged(ref _relays, this, _engine.PropertyChanges, value);
 
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }

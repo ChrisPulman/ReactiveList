@@ -20,11 +20,11 @@ public sealed class GroupedReactiveView<T, TKey> :
 where T : notnull
 where TKey : notnull
 {
-    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
-    private readonly FacadeRelayState _relays = new();
-
     /// <summary>The engine that owns grouping and the source subscription.</summary>
     private readonly GroupedViewEngine<T, TKey> _engine;
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade, created when a handler is first added.</summary>
+    private FacadeRelayState? _relays;
 
     /// <summary>Initializes a new instance of the <see cref="GroupedReactiveView{T, TKey}"/> class.</summary>
     /// <param name="source">The source reactive list to group.</param>
@@ -45,7 +45,7 @@ where TKey : notnull
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _engine.CollectionChanges, value);
+        add => FacadeNotificationHelper.AddCollectionChanged(ref _relays, this, _engine.CollectionChanges, value);
 
         remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
@@ -53,7 +53,7 @@ where TKey : notnull
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _engine.PropertyChanges, value);
+        add => FacadeNotificationHelper.AddPropertyChanged(ref _relays, this, _engine.PropertyChanges, value);
 
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
