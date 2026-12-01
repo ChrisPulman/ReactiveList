@@ -183,6 +183,56 @@ public class LiveQueryModelTests
         await WaitForIdsAsync(fromList, fromQuaternary, [1, TestData.TestValueTwo, TestData.TestValueThree]);
     }
 
+    /// <summary>Windows whose skip and take change between mutations follow the LINQ slice of the totally ordered rows.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ObservableWindows_ChangingBetweenMutations_FollowLinq()
+    {
+        foreach (var script in LiveQueryModelCheck.SampleScripts())
+        {
+            using var list = new ReactiveList<LiveQueryRow>();
+            using var sharded = new QuaternaryList<LiveQueryRow>();
+            var skip = new Signal<int>();
+            var take = new Signal<int>();
+            using var fromList = list.Live.OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Skip(skip).Take(take).ToView(Sequencer.Immediate, 0);
+            using var fromSharded = sharded.Live.OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Skip(skip).Take(take).ToView(Sequencer.Immediate, 0);
+            var skipped = 0;
+            var taken = TestData.TestValueThree;
+            skip.OnNext(skipped);
+            take.OnNext(taken);
+            var listId = 0;
+            var shardedId = 0;
+            for (var i = 0; i < script.Length; i++)
+            {
+                LiveQueryOps.Apply(list, script[i], ref listId);
+                LiveQueryOps.Apply(sharded, script[i], ref shardedId);
+                if (script[i].B % TestData.TestValueThree == 0)
+                {
+                    skipped = script[i].A % TestData.TestValueFive;
+                    skip.OnNext(skipped);
+                }
+                else if (script[i].B % TestData.TestValueFour == 0)
+                {
+                    taken = script[i].A % TestData.TestValueFive;
+                    take.OnNext(taken);
+                }
+            }
+
+            await TestWaitHelpers.WaitUntilAsync(() => SameWindow(fromList, list.ToArray(), skipped, taken));
+            await TestWaitHelpers.WaitUntilAsync(() => SameWindow(fromSharded, sharded.ToArray(), skipped, taken));
+        }
+    }
+
+    /// <summary>Tells whether a windowed view holds the LINQ window of the totally ordered rows.</summary>
+    /// <param name="view">The view.</param>
+    /// <param name="rows">The source rows.</param>
+    /// <param name="skip">The number of rows skipped.</param>
+    /// <param name="take">The most rows taken.</param>
+    /// <returns><see langword="true"/> when the view agrees.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool SameWindow(LiveView<LiveQueryRow> view, LiveQueryRow[] rows, int skip, int take) =>
+        view.SequenceEqual(rows.OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Skip(skip).Take(take));
+
     /// <summary>Waits until both views hold the expected identities in order.</summary>
     /// <param name="first">The first view.</param>
     /// <param name="second">The second view.</param>

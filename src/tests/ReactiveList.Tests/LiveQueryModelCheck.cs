@@ -15,7 +15,7 @@ internal static class LiveQueryModelCheck
 
     /// <summary>Generates mutation scripts.</summary>
     internal static readonly Gen<LiveQueryOp[]> ScriptGen =
-        Gen.Select(Gen.Int[0, 7], Gen.Int[0, 9], Gen.Int[0, 9], static (kind, a, b) => new LiveQueryOp(kind, a, b)).Array[0, MaxScriptLength];
+        Gen.Select(Gen.Int[0, LiveQueryOps.KindCount - 1], Gen.Int[0, 9], Gen.Int[0, 9], static (kind, a, b) => new LiveQueryOp(kind, a, b)).Array[0, MaxScriptLength];
 
     /// <summary>Takes random scripts from the generator.</summary>
     /// <returns>The scripts.</returns>
@@ -37,7 +37,7 @@ internal static class LiveQueryModelCheck
         where T : notnull
     {
         var expected = query.Expect(source).ToArray();
-        if (strict)
+        if (strict || query.TotalOrder)
         {
             return actual.SequenceEqual(expected);
         }
@@ -52,7 +52,9 @@ internal static class LiveQueryModelCheck
             return false;
         }
 
-        return query.Windowed || actual.Select(query.Id).Order().SequenceEqual(expected.Select(query.Id).Order());
+        return query.Windowed
+            ? IsSubMultiset(actual.Select(query.Id), source.Select(query.Id))
+            : actual.Select(query.Id).Order().SequenceEqual(expected.Select(query.Id).Order());
     }
 
     /// <summary>Waits until a view agrees with the model, then asserts it.</summary>
@@ -77,5 +79,31 @@ internal static class LiveQueryModelCheck
             var actual = string.Join(", ", view);
             throw new InvalidOperationException($"{query.Name} did not converge. Script: {string.Join(' ', script)}. Expected: [{expected}]. Actual: [{actual}].");
         }
+    }
+
+    /// <summary>Tells whether every identity occurs in the whole at least as often as in the part.</summary>
+    /// <param name="part">The identities of the part.</param>
+    /// <param name="whole">The identities of the whole.</param>
+    /// <returns><see langword="true"/> when the part is a sub-multiset of the whole.</returns>
+    private static bool IsSubMultiset(IEnumerable<long> part, IEnumerable<long> whole)
+    {
+        Dictionary<long, int> available = [];
+        foreach (var id in whole)
+        {
+            available[id] = available.GetValueOrDefault(id) + 1;
+        }
+
+        foreach (var id in part)
+        {
+            var remaining = available.GetValueOrDefault(id) - 1;
+            if (remaining < 0)
+            {
+                return false;
+            }
+
+            available[id] = remaining;
+        }
+
+        return true;
     }
 }

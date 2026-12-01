@@ -7,6 +7,9 @@ namespace ReactiveList.Tests;
 /// <summary>Applies generated mutations to each kind of source.</summary>
 internal static class LiveQueryOps
 {
+    /// <summary>The number of distinct mutation kinds.</summary>
+    internal const int KindCount = Deferred + 1;
+
     /// <summary>The number of distinct tags.</summary>
     private const int Tags = TestData.TestValueFour;
 
@@ -33,6 +36,21 @@ internal static class LiveQueryOps
 
     /// <summary>Removes an existing item by value.</summary>
     private const int RemoveItem = TestData.TestValueSeven;
+
+    /// <summary>Adds an equal copy of an item that is already present.</summary>
+    private const int Duplicate = 8;
+
+    /// <summary>Changes the source in one edit.</summary>
+    private const int EditKind = 9;
+
+    /// <summary>Replaces every item at once.</summary>
+    private const int ReplaceAllKind = 10;
+
+    /// <summary>Removes the items with one tag in one call.</summary>
+    private const int RemoveManyKind = 11;
+
+    /// <summary>Adds items while notifications are deferred.</summary>
+    private const int Deferred = 12;
 
     /// <summary>Applies a mutation to an ordered list.</summary>
     /// <param name="list">The list.</param>
@@ -75,7 +93,11 @@ internal static class LiveQueryOps
 
             default:
             {
-                ApplyOther(list, op, ref nextId);
+                if (!ApplyBulk(list, op, ref nextId))
+                {
+                    ApplyOther(list, op, ref nextId);
+                }
+
                 break;
             }
         }
@@ -89,7 +111,7 @@ internal static class LiveQueryOps
     {
         switch (op.Kind)
         {
-            case ClearOrAdd:
+            case ClearOrAdd or RemoveManyKind:
             {
                 _ = list.RemoveMany(r => r.Tag == op.A % Tags);
                 break;
@@ -114,7 +136,7 @@ internal static class LiveQueryOps
 
             default:
             {
-                list.Add(Row(ref nextId, op));
+                ApplyShardedBulk(list, op, ref nextId);
                 break;
             }
         }
@@ -146,9 +168,161 @@ internal static class LiveQueryOps
                 break;
             }
 
+            case Duplicate:
+            {
+                var snapshot = dictionary.ToArray();
+                if (snapshot.Length > 0)
+                {
+                    var entry = snapshot[op.A % snapshot.Length];
+                    dictionary.AddOrUpdate(entry.Key, entry.Value);
+                }
+
+                break;
+            }
+
+            case EditKind:
+            {
+                var first = Row(ref nextId, op);
+                var second = Row(ref nextId, op);
+                dictionary.Edit(d =>
+                {
+                    d[op.A] = first;
+                    d[op.B] = second;
+                });
+                break;
+            }
+
+            case Deferred:
+            {
+                using (dictionary.DeferNotifications())
+                {
+                    dictionary.AddOrUpdate(op.A, Row(ref nextId, op));
+                    dictionary.AddOrUpdate(op.B, Row(ref nextId, op));
+                }
+
+                break;
+            }
+
             default:
             {
                 dictionary.AddOrUpdate(op.A, Row(ref nextId, op));
+                break;
+            }
+        }
+    }
+
+    /// <summary>Applies a duplicate, edit, replace-all, bulk removal or deferred mutation to an ordered list.</summary>
+    /// <param name="list">The list.</param>
+    /// <param name="op">The mutation.</param>
+    /// <param name="nextId">The next unused identity.</param>
+    /// <returns><see langword="true"/> when the mutation was one of those kinds.</returns>
+    private static bool ApplyBulk(ReactiveList<LiveQueryRow> list, LiveQueryOp op, ref int nextId)
+    {
+        switch (op.Kind)
+        {
+            case Duplicate:
+            {
+                list.Add(list.Count > 0 ? list[op.A % list.Count] : Row(ref nextId, op));
+                return true;
+            }
+
+            case EditKind:
+            {
+                var first = Row(ref nextId, op);
+                var second = Row(ref nextId, op);
+                list.Edit(e =>
+                {
+                    e.Add(first);
+                    e.AddRange([second]);
+                    if (e.Count > TestData.TestValueThree)
+                    {
+                        e.Move(0, e.Count - 1);
+                    }
+                });
+                return true;
+            }
+
+            case ReplaceAllKind:
+            {
+                list.ReplaceAll([Row(ref nextId, op), Row(ref nextId, op), Row(ref nextId, op)]);
+                return true;
+            }
+
+            case RemoveManyKind:
+            {
+                _ = list.RemoveMany(r => r.Tag == op.A % Tags);
+                return true;
+            }
+
+            case Deferred:
+            {
+                using (list.DeferNotifications())
+                {
+                    list.Add(Row(ref nextId, op));
+                    list.Add(Row(ref nextId, op));
+                    if (list.Count > 0)
+                    {
+                        list.RemoveAt(op.A % list.Count);
+                    }
+                }
+
+                return true;
+            }
+
+            default:
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Applies a duplicate, edit, replace-all or deferred mutation to a sharded list, or adds an item.</summary>
+    /// <param name="list">The list.</param>
+    /// <param name="op">The mutation.</param>
+    /// <param name="nextId">The next unused identity.</param>
+    private static void ApplyShardedBulk(QuaternaryList<LiveQueryRow> list, LiveQueryOp op, ref int nextId)
+    {
+        switch (op.Kind)
+        {
+            case Duplicate:
+            {
+                var snapshot = list.ToArray();
+                list.Add(snapshot.Length > 0 ? snapshot[op.A % snapshot.Length] : Row(ref nextId, op));
+                break;
+            }
+
+            case EditKind:
+            {
+                var first = Row(ref nextId, op);
+                var second = Row(ref nextId, op);
+                list.Edit(c =>
+                {
+                    c.Add(first);
+                    c.Add(second);
+                });
+                break;
+            }
+
+            case ReplaceAllKind:
+            {
+                list.ReplaceAll([Row(ref nextId, op), Row(ref nextId, op), Row(ref nextId, op)]);
+                break;
+            }
+
+            case Deferred:
+            {
+                using (list.DeferNotifications())
+                {
+                    list.Add(Row(ref nextId, op));
+                    list.Add(Row(ref nextId, op));
+                }
+
+                break;
+            }
+
+            default:
+            {
+                list.Add(Row(ref nextId, op));
                 break;
             }
         }

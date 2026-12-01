@@ -10,6 +10,9 @@ internal static class LiveQueryCases
     /// <summary>Weights a primary sort key above a secondary one.</summary>
     internal const long Weight = 10;
 
+    /// <summary>Separates the rank from the identity in a combined key.</summary>
+    internal const long IdSpan = 1_000_000;
+
     /// <summary>The number of items a window skips.</summary>
     internal const int SkipCount = 1;
 
@@ -48,6 +51,32 @@ internal static class LiveQueryCases
             static r => r.Rank,
             true,
             static r => r.Id),
+        new(
+            "orderBy thenBy id skip take",
+            static q => q.OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Skip(SkipCount).Take(TakeCount).ToView(Sequencer.Immediate, 0),
+            static s => s.OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Skip(SkipCount).Take(TakeCount),
+            static r => (r.Rank * IdSpan) + r.Id,
+            true,
+            static r => r.Id,
+            true),
+        new(
+            "where orderBy thenBy id skip take select",
+            static q => q.Where(static r => r.Tag != ExcludedTag).OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Skip(SkipCount).Take(TakeCount)
+                .Select(static r => r with { Tag = r.Tag + 1 }).ToView(Sequencer.Immediate, 0),
+            static s => s.Where(static r => r.Tag != ExcludedTag).OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Skip(SkipCount).Take(TakeCount)
+                .Select(static r => r with { Tag = r.Tag + 1 }),
+            null,
+            true,
+            static r => r.Id,
+            true),
+        new(
+            "orderBy take skip",
+            static q => q.OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Take(TakeCount + 1).Skip(SkipCount).ToView(Sequencer.Immediate, 0),
+            static s => s.OrderBy(static r => r.Rank).ThenBy(static r => r.Id).Take(TakeCount + 1).Skip(SkipCount),
+            null,
+            true,
+            static r => r.Id,
+            true),
         new(
             "skip take",
             static q => q.Skip(SkipCount).Take(ShortTakeCount).ToView(Sequencer.Immediate, 0),
@@ -89,6 +118,14 @@ internal static class LiveQueryCases
             static kv => -kv.Value.Rank,
             true,
             static kv => kv.Key),
+        new(
+            "orderBy thenBy key skip take",
+            static q => q.OrderBy(static kv => kv.Value.Rank).ThenBy(static kv => kv.Key).Skip(SkipCount).Take(TakeCount).ToView(Sequencer.Immediate, 0),
+            static s => s.OrderBy(static kv => kv.Value.Rank).ThenBy(static kv => kv.Key).Skip(SkipCount).Take(TakeCount),
+            null,
+            true,
+            static kv => kv.Key,
+            true),
         new(
             "where select",
             static q => q.Where(static kv => kv.Value.Tag != ExcludedTag).Select(Bump).ToView(Sequencer.Immediate, 0),

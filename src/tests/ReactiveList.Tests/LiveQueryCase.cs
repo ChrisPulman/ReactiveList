@@ -11,12 +11,14 @@ namespace ReactiveList.Tests;
 /// <param name="Expect">Computes the expected items from the source items.</param>
 /// <param name="Key">The sort key of the query, or <see langword="null"/> when the query is unordered.</param>
 /// <param name="Windowed">Whether the query skips or takes items.</param>
-/// <param name="Id">The unique identity of an item.</param>
+/// <param name="Id">The identity of an item.</param>
+/// <param name="TotalOrder">Whether the ordering ends in the identity, so the result has one possible sequence even over an unordered source.</param>
 internal sealed record LiveQueryCase<T>(
     string Name,
     Func<LiveQuery<T>, LiveView<T>> Build,
     Func<T[], IEnumerable<T>> Expect,
     Func<T, long>? Key,
     bool Windowed,
-    Func<T, long> Id)
+    Func<T, long> Id,
+    bool TotalOrder = false)
     where T : notnull;
