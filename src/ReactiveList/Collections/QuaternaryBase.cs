@@ -13,20 +13,21 @@ namespace ReactiveList.Collections;
 /// </summary>
 /// <typeparam name="TItem">The type of items stored in the collection. Must be non-nullable.</typeparam>
 /// <typeparam name="TValue">The type used for secondary indexing within the collection.</typeparam>
-/// <remarks>This class implements partitioning logic using four shards to improve concurrency and scalability for
-/// collections that require frequent updates and notifications. It provides observable change tracking via both
-/// INotifyCollectionChanged and IObservable patterns, making it suitable for use in UI-bound or reactive scenarios.
-/// Derived classes should implement enumeration and may extend synchronization or notification behavior as needed.
-/// Thread safety is managed internally using per-shard locks and a background event processing pipeline.</remarks>
+/// <remarks>
+/// Items are partitioned across four shards, each guarded by its own reader-writer lock. Operations that touch several
+/// shards take the locks in ascending shard order and release them in reverse order. Change notifications are queued while the
+/// shard lock is still held, so observers see changes in the order they happened, and are delivered by a single background reader.
+/// After <see cref="Dispose()"/> every operation that reads or writes items throws <see cref="ObjectDisposedException"/>.
+/// </remarks>
 [System.Diagnostics.DebuggerDisplay("QuaternaryBase: {Count}")]
 public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, INotifyPropertyChanged
     where TItem : notnull
 {
+    /// <summary>The fixed number of shards used by every closed collection type.</summary>
+    internal const int FixedShardCount = 4;
+
     /// <summary>The number of shards used for partitioning.</summary>
     protected static readonly int ShardCount = GetShardCount<TItem>();
-
-    /// <summary>The fixed number of shards used by every closed collection type.</summary>
-    private const int FixedShardCount = 4;
 
     /// <summary>The property name used when the collection indexer changes.</summary>
     private const string ItemArray = "Item[]";
@@ -36,6 +37,18 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
 
     /// <summary>Cached property-change arguments for the collection indexer.</summary>
     private static readonly PropertyChangedEventArgs ItemArrayPropertyChangedEventArgs = new(ItemArray);
+
+    /// <summary>Cached arguments reported for every legacy collection change.</summary>
+    private static readonly NotifyCollectionChangedEventArgs ResetEventArgs = new(NotifyCollectionChangedAction.Reset);
+
+    /// <summary>The per-shard reader-writer locks.</summary>
+    private readonly ReaderWriterLockSlim[] _locks =
+    [
+        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
+        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
+        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
+        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
+    ];
 
     /// <summary>The synchronization context captured when this collection was created.</summary>
     private readonly SynchronizationContext? _syncContext;
@@ -49,11 +62,14 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <summary>The signal that publishes queued collection notifications.</summary>
     private Signal<CacheNotify<TItem>>? _pipeline;
 
-    /// <summary>Cancellation source for the event processor.</summary>
-    private CancellationTokenSource? _cts;
+    /// <summary>The cached observable returned by <see cref="Stream"/>.</summary>
+    private StreamSource? _stream;
 
     /// <summary>The currently registered collection-change handlers.</summary>
     private NotifyCollectionChangedEventHandler? _collectionChanged;
+
+    /// <summary>The registered indexes as an array, so mutations can notify them without allocating.</summary>
+    private ISecondaryIndex<TValue>[] _indexList = [];
 
     /// <summary>The current item count.</summary>
     private int _count;
@@ -64,14 +80,15 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <summary>The number of active stream subscribers.</summary>
     private int _hasSubscribers;
 
+    /// <summary>Set to one once the collection is disposed.</summary>
+    private int _disposed;
+
     /// <summary>The collection version incremented by each emitted change.</summary>
     private long _version;
 
     /// <summary>Initializes a new instance of the <see cref="QuaternaryBase{TItem, TValue}"/> class.</summary>
     /// <remarks>This constructor captures the current synchronization context, which is typically associated
-    /// with the UI thread in WPF or Windows Forms applications. It also initiates a background task to process events
-    /// asynchronously. Derived classes can rely on the synchronization context being set for thread-safe operations
-    /// that require marshaling to the original context.</remarks>
+    /// with the UI thread in WPF or Windows Forms applications. Legacy collection-changed handlers are raised on it.</remarks>
     protected QuaternaryBase()
     {
         // Capture the current synchronization context (UI thread context in WPF/WinForms)
@@ -79,20 +96,12 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     }
 
     /// <summary>Occurs when the collection changes.</summary>
+    /// <remarks>An exception thrown by a handler is isolated: later notifications are still delivered.</remarks>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
+        add => AddCollectionChangedHandler(value);
 
-            EnsureEventProcessorStarted();
-            _collectionChanged += value;
-        }
-
-        remove => _collectionChanged -= value;
+        remove => RemoveCollectionChangedHandler(value);
     }
 
     /// <inheritdoc/>
@@ -112,29 +121,30 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <remarks>
     /// This is the primary observable for change notifications. It provides all change information
     /// including single item changes and batch operations. The Stream uses a channel-based pipeline
-    /// for efficient, low-allocation event delivery.
+    /// for efficient, low-allocation event delivery. An observer that throws from <c>OnNext</c> is unsubscribed and
+    /// receives the exception through its own <c>OnError</c>; other observers are unaffected. Subscribing to a disposed
+    /// collection completes immediately, and disposing the collection completes the stream after queued notifications are delivered.
     /// </remarks>
-    public IObservable<CacheNotify<TItem>> Stream => Signal.Create<CacheNotify<TItem>>(observer =>
-                                                               {
-                                                                   EnsureEventProcessorStarted();
-                                                                   _ = Interlocked.Increment(ref _hasSubscribers);
-                                                                   var subscription = _pipeline!.Subscribe(observer);
-                                                                   return Scope.Create(
-                                                                       (Subscription: subscription, Source: this),
-                                                                       static state =>
-                                                                       {
-                                                                           state.Subscription.Dispose();
-                                                                           _ = Interlocked.Decrement(ref state.Source._hasSubscribers);
-                                                                       });
-                                                               });
+    public IObservable<CacheNotify<TItem>> Stream => Volatile.Read(ref _stream) ?? CreateStream();
 
     /// <summary>Gets a value indicating whether the object has been disposed.</summary>
-    public bool IsDisposed { get; private set; }
+    public bool IsDisposed
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _disposed) != 0;
+    }
 
     /// <summary>Gets the current version number of the collection, which is incremented on each modification.</summary>
     /// <remarks>This property can be used for efficient change detection without acquiring locks.
     /// The version is incremented atomically using <see cref="Interlocked.Increment(ref long)"/>.</remarks>
     public long Version => Interlocked.Read(ref _version);
+
+    /// <summary>Gets a value indicating whether any secondary index is registered.</summary>
+    internal bool HasIndices
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _indexList.Length != 0;
+    }
 
     /// <summary>Gets thread-safe secondary indices associated with the current instance.</summary>
     /// <remarks>Each entry maps a unique index name to its corresponding secondary index. This dictionary
@@ -142,45 +152,34 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     protected ConcurrentDictionary<string, ISecondaryIndex<TValue>> Indices { get; } = new();
 
     /// <summary>Gets the array of ReaderWriterLockSlim instances used to synchronize access to shared resources.</summary>
-    protected ReaderWriterLockSlim[] Locks { get; } =
-    [
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
-    ];
+    protected ReaderWriterLockSlim[] Locks => _locks;
 
     /// <summary>Gets the shard containers used by the base class for generic lifecycle operations.</summary>
     protected abstract IReadOnlyList<IQuad<TItem>> BaseQuads { get; }
 
     /// <summary>Removes all items from the cache.</summary>
+    /// <exception cref="ObjectDisposedException">The collection is disposed.</exception>
     public void Clear()
     {
-        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
+        QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
         try
         {
-            for (var i = 0; i < ShardCount; i++)
+            ThrowIfDisposed();
+            for (var i = 0; i < FixedShardCount; i++)
             {
                 BaseQuads[i].Clear();
             }
 
             SetCount(0);
+            ClearIndices();
+            PublishLocked(CacheAction.Cleared, default);
         }
         finally
         {
-            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
+            QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
         }
 
-        // Clear indices outside of locks
-        if (!Indices.IsEmpty)
-        {
-            foreach (var pair in Indices)
-            {
-                pair.Value.Clear();
-            }
-        }
-
-        Emit(CacheAction.Cleared, default);
+        RaisePropertyChanged();
     }
 
     /// <summary>Releases all resources used by the current instance.</summary>
@@ -193,8 +192,12 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <summary>Returns an array containing all elements in the collection.</summary>
     /// <returns>An array of type TItem that contains all elements of the collection. The array is empty if the collection
     /// contains no elements.</returns>
-    public TItem[] ToArray() =>
-        [.. this];
+    /// <exception cref="ObjectDisposedException">The collection is disposed.</exception>
+    public TItem[] ToArray()
+    {
+        ThrowIfDisposed();
+        return CopyToArray();
+    }
 
     /// <summary>Returns an enumerator that iterates through the collection.</summary>
     /// <returns>An enumerator that can be used to iterate through the collection.</returns>
@@ -219,9 +222,182 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
         return Interlocked.CompareExchange(ref _eventGate, newGate, null) ?? newGate;
     }
 
+    /// <summary>Throws when the collection has been disposed.</summary>
+    /// <exception cref="ObjectDisposedException">The collection is disposed.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void ThrowIfDisposed()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            ThrowObjectDisposed();
+        }
+    }
+
+    /// <summary>Copies every item into a new array while holding all shard read locks.</summary>
+    /// <returns>An array holding a consistent snapshot of the collection.</returns>
+    internal virtual TItem[] CopyToArray()
+    {
+        QuaternaryShardHelpers.EnterAllReadLocks(_locks);
+        try
+        {
+            ThrowIfDisposed();
+            var result = new TItem[SumShardCounts()];
+            var offset = 0;
+            for (var i = 0; i < FixedShardCount; i++)
+            {
+                foreach (var item in BaseQuads[i])
+                {
+                    result[offset] = item;
+                    offset++;
+                }
+            }
+
+            return result;
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(_locks);
+        }
+    }
+
+    /// <summary>Queues a single-item notification and advances the version; call while the shard lock is held.</summary>
+    /// <param name="action">The cache action type.</param>
+    /// <param name="item">The item associated with the action.</param>
+    /// <param name="previous">The previous item value for updates.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void PublishLocked(CacheAction action, TItem? item, TItem? previous = default)
+    {
+        _ = Interlocked.Increment(ref _version);
+        if (!HasChangeObservers())
+        {
+            return;
+        }
+
+        Enqueue(new(action, item, null, -1, -1, previous));
+    }
+
+    /// <summary>Queues a batch notification that copies <paramref name="items"/>; call while the shard locks are held.</summary>
+    /// <param name="action">The cache action type.</param>
+    /// <param name="items">The items to include; they are copied only when someone is listening.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void PublishBatchLocked(CacheAction action, ReadOnlySpan<TItem> items)
+    {
+        _ = Interlocked.Increment(ref _version);
+        if (!HasChangeObservers())
+        {
+            return;
+        }
+
+        PublishOwnedBatch(action, items.ToArray());
+    }
+
+    /// <summary>Queues a batch notification that takes ownership of <paramref name="items"/>; call while the shard lock is held.</summary>
+    /// <param name="action">The cache action type.</param>
+    /// <param name="items">The exactly sized array of items to publish.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void PublishOwnedBatch(CacheAction action, TItem[] items) =>
+        Enqueue(new(action, default, new(items, items.Length, ReturnToPool: false)));
+
+    /// <summary>Advances the version without queuing anything.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AdvanceVersion() => _ = Interlocked.Increment(ref _version);
+
+    /// <summary>Advances the version and queues an owned batch when someone is listening; call while the shard lock is held.</summary>
+    /// <param name="action">The cache action type.</param>
+    /// <param name="items">The buffer holding the items.</param>
+    /// <param name="count">The number of valid items in <paramref name="items"/>.</param>
+    internal void PublishOwnedBatchLocked(CacheAction action, TItem[] items, int count)
+    {
+        _ = Interlocked.Increment(ref _version);
+        if (HasChangeObservers())
+        {
+            PublishOwnedBatch(action, count == items.Length ? items : items.AsSpan(0, count).ToArray());
+        }
+    }
+
+    /// <summary>Advances the version without a payload; call while the shard lock is held.</summary>
+    /// <param name="action">The cache action type.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void PublishMarkerLocked(CacheAction action) => PublishLocked(action, default);
+
+    /// <summary>Raises the property change events for <see cref="Count"/> and the indexer; call after releasing locks.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void RaisePropertyChanged()
+    {
+        var handler = PropertyChanged;
+        if (handler is null)
+        {
+            return;
+        }
+
+        handler(this, CountPropertyChangedEventArgs);
+        handler(this, ItemArrayPropertyChangedEventArgs);
+    }
+
+    /// <summary>Registers an index; call while every shard write lock is held.</summary>
+    /// <param name="name">The index name.</param>
+    /// <param name="index">The populated index.</param>
+    internal void RegisterIndex(string name, ISecondaryIndex<TValue> index)
+    {
+        Indices[name] = index;
+        var values = Indices.Values;
+        var snapshot = new ISecondaryIndex<TValue>[values.Count];
+        values.CopyTo(snapshot, 0);
+        Volatile.Write(ref _indexList, snapshot);
+    }
+
+    /// <summary>Notifies every index of an added value without allocating.</summary>
+    /// <param name="item">The value that was added.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void IndexAdded(TValue item)
+    {
+        var indexes = _indexList;
+        for (var i = 0; i < indexes.Length; i++)
+        {
+            indexes[i].OnAdded(item);
+        }
+    }
+
+    /// <summary>Notifies every index of a removed value without allocating.</summary>
+    /// <param name="item">The value that was removed.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void IndexRemoved(TValue item)
+    {
+        var indexes = _indexList;
+        for (var i = 0; i < indexes.Length; i++)
+        {
+            indexes[i].OnRemoved(item);
+        }
+    }
+
+    /// <summary>Clears every registered index.</summary>
+    internal void ClearIndices()
+    {
+        var indexes = _indexList;
+        for (var i = 0; i < indexes.Length; i++)
+        {
+            indexes[i].Clear();
+        }
+    }
+
+    /// <summary>Sums the item counts of every shard; call while the shard locks are held.</summary>
+    /// <returns>The total number of items stored in the shards.</returns>
+    internal int SumShardCounts()
+    {
+        var quads = BaseQuads;
+        var total = 0;
+        for (var i = 0; i < FixedShardCount; i++)
+        {
+            total += quads[i].Count;
+        }
+
+        return total;
+    }
+
     /// <summary>Attempts to enqueue a cache event for processing and increments the version counter.</summary>
     /// <param name="action">The cache action type.</param>
     /// <param name="item">The item associated with the action.</param>
+    /// <remarks>Call after releasing the shard locks. Prefer the internal publish methods that run under the lock.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void Emit(CacheAction action, TItem? item) =>
         Emit(action, item, null);
@@ -230,85 +406,55 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <param name="action">The cache action type.</param>
     /// <param name="item">The item associated with the action.</param>
     /// <param name="batch">The batch of items, or <see langword="null"/> for a single-item event.</param>
+    /// <remarks>Call after releasing the shard locks.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void Emit(CacheAction action, TItem? item, PooledBatch<TItem>? batch)
     {
-        // Increment version atomically for change tracking
         _ = Interlocked.Increment(ref _version);
-        OnPropertyChanged(CountPropertyChangedEventArgs);
-        OnPropertyChanged(ItemArrayPropertyChangedEventArgs);
-
-        // Fast path: skip channel write if no subscribers and no INCC
-        if (!HasChangeObservers())
+        if (HasChangeObservers())
+        {
+            Enqueue(new(action, item, batch));
+        }
+        else
         {
             batch?.Dispose();
-            return;
         }
 
-        EnsureEventProcessorStarted();
-        if (_eventChannel!.Writer.TryWrite(new(action, item, batch)))
-        {
-            return;
-        }
-
-        batch?.Dispose();
+        RaisePropertyChanged();
     }
 
     /// <summary>Emits a batch operation using the specified items and count without additional validation or copying.</summary>
     /// <param name="items">The array of items to include in the batch operation. Must contain at least <paramref name="count"/> elements.</param>
     /// <param name="count">The number of items from <paramref name="items"/> to include in the batch operation. Must be greater than or
     /// equal to zero and less than or equal to the length of <paramref name="items"/>.</param>
-    /// <remarks>This method is intended for scenarios where the caller can guarantee the validity of the
-    /// input parameters. No parameter validation is performed. The method may rent temporary arrays from the shared
-    /// pool for performance reasons.</remarks>
+    /// <remarks>No parameter validation is performed. The items are copied only when someone is listening.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchDirect(TItem[] items, int count)
     {
-        if (!HasChangeObservers())
-        {
-            Emit(CacheAction.BatchOperation, default);
-            return;
-        }
-
-        EmitCopiedBatch(CacheAction.BatchOperation, items, count);
+        PublishBatchLocked(CacheAction.BatchOperation, items.AsSpan(0, count));
+        RaisePropertyChanged();
     }
 
     /// <summary>Emits a batch added notification using the specified items and count without additional validation or copying.</summary>
     /// <param name="items">The array of items to include in the batch operation. Must contain at least <paramref name="count"/> elements.</param>
     /// <param name="count">The number of items from <paramref name="items"/> to include in the batch operation. Must be greater than or
     /// equal to zero and less than or equal to the length of <paramref name="items"/>.</param>
-    /// <remarks>This method is intended for scenarios where the caller can guarantee the validity of the
-    /// input parameters. No parameter validation is performed. The method may rent temporary arrays from the shared
-    /// pool for performance reasons.</remarks>
+    /// <remarks>No parameter validation is performed. The items are copied only when someone is listening.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchAddedDirect(TItem[] items, int count)
     {
-        if (!HasChangeObservers())
-        {
-            Emit(CacheAction.BatchAdded, default);
-            return;
-        }
-
-        EmitCopiedBatch(CacheAction.BatchAdded, items, count);
+        PublishBatchLocked(CacheAction.BatchAdded, items.AsSpan(0, count));
+        RaisePropertyChanged();
     }
 
     /// <summary>Emits a batch added notification using the specified number of items from the provided list.</summary>
     /// <param name="items">The list of items to include in the batch operation. Items are taken from the start of the list.</param>
     /// <param name="count">The number of items from the list to include in the batch. Must be less than or equal to the number of items in
     /// the list and greater than or equal to zero.</param>
-    /// <remarks>The method copies the specified number of items from the list into a pooled array before
-    /// emitting the batch added notification. The caller is responsible for ensuring that the list contains at least the
-    /// specified number of items.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchAddedFromList(IList<TItem> items, int count)
     {
         ThrowHelper.ThrowIfNull(items);
-
-        if (!HasChangeObservers())
-        {
-            Emit(CacheAction.BatchAdded, default);
-            return;
-        }
 
         EmitListBatch(CacheAction.BatchAdded, items, count);
     }
@@ -317,19 +463,11 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <param name="items">The array of items that have been removed. Only the first <paramref name="count"/> elements are considered.</param>
     /// <param name="count">The number of items to include from the <paramref name="items"/> array. Must be less than or equal to the length
     /// of <paramref name="items"/>.</param>
-    /// <remarks>This method uses a pooled array to optimize memory usage when emitting the batch removed
-    /// event. The caller should ensure that the <paramref name="items"/> array contains at least <paramref
-    /// name="count"/> elements.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitBatchRemoved(TItem[] items, int count)
     {
-        if (!HasChangeObservers())
-        {
-            Emit(CacheAction.BatchRemoved, default);
-            return;
-        }
-
-        EmitCopiedBatch(CacheAction.BatchRemoved, items, count);
+        PublishBatchLocked(CacheAction.BatchRemoved, items.AsSpan(0, count));
+        RaisePropertyChanged();
     }
 
     /// <summary>Emits a batch removed notification using an already-owned array.</summary>
@@ -338,13 +476,13 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitOwnedBatchRemoved(TItem[] items, int count)
     {
-        if (!HasChangeObservers())
+        _ = Interlocked.Increment(ref _version);
+        if (HasChangeObservers())
         {
-            Emit(CacheAction.BatchRemoved, default);
-            return;
+            PublishOwnedBatch(CacheAction.BatchRemoved, count == items.Length ? items : items.AsSpan(0, count).ToArray());
         }
 
-        EmitOwnedBatch(CacheAction.BatchRemoved, items, count);
+        RaisePropertyChanged();
     }
 
     /// <summary>Emits a notification that a batch of items has been removed from the list.</summary>
@@ -357,70 +495,48 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     {
         ThrowHelper.ThrowIfNull(items);
 
-        if (!HasChangeObservers())
-        {
-            Emit(CacheAction.BatchRemoved, default);
-            return;
-        }
-
         EmitListBatch(CacheAction.BatchRemoved, items, count);
     }
 
     /// <summary>Notifies all registered indices that a new item has been added.</summary>
     /// <param name="item">The item that was added and should be communicated to all indices.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    protected void NotifyIndicesAdded(TValue item)
-    {
-        if (Indices.IsEmpty)
-        {
-            return;
-        }
-
-        foreach (var kvp in Indices)
-        {
-            kvp.Value.OnAdded(item);
-        }
-    }
+    protected void NotifyIndicesAdded(TValue item) => IndexAdded(item);
 
     /// <summary>Notifies all registered index listeners that the specified item has been removed.</summary>
     /// <param name="item">The item that was removed and for which index listeners should be notified.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    protected void NotifyIndicesRemoved(TValue item)
-    {
-        if (Indices.IsEmpty)
-        {
-            return;
-        }
-
-        foreach (var kvp in Indices)
-        {
-            kvp.Value.OnRemoved(item);
-        }
-    }
+    protected void NotifyIndicesRemoved(TValue item) => IndexRemoved(item);
 
     /// <summary>Releases the unmanaged resources and optionally releases the managed resources.</summary>
     /// <param name="disposing">true to release both managed and unmanaged resources; false to release only unmanaged resources.</param>
+    /// <remarks>Disposal is idempotent and safe to call from several threads. The shards are released under their write locks,
+    /// so an operation already running finishes first and later operations throw <see cref="ObjectDisposedException"/>.
+    /// The notification stream completes after the notifications already queued are delivered.</remarks>
     protected virtual void Dispose(bool disposing)
     {
-        if (IsDisposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0 || !disposing)
         {
             return;
         }
 
-        if (disposing)
+        QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
+        try
         {
-            _cts?.Cancel();
-            _cts?.Dispose();
-            foreach (var l in Locks)
+            var quads = BaseQuads;
+            for (var i = 0; i < FixedShardCount; i++)
             {
-                l.Dispose();
+                quads[i].Dispose();
             }
 
-            _pipeline?.OnCompleted();
-            _pipeline?.Dispose();
+            ClearIndices();
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
         }
 
-        IsDisposed = true;
+        _ = Volatile.Read(ref _eventChannel)?.Writer.TryComplete();
     }
 
     /// <summary>Atomically adds the specified delta to the cached item count.</summary>
@@ -437,7 +553,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <returns><see langword="true"/> when change notifications need to be materialized; otherwise, <see langword="false"/>.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected bool HasChangeObservers() =>
-        Interlocked.CompareExchange(ref _hasSubscribers, 0, 0) != 0 || _collectionChanged is not null;
+        Volatile.Read(ref _hasSubscribers) != 0 || Volatile.Read(ref _collectionChanged) is not null;
 
     /// <summary>Gets the fixed shard count while associating the cached field with the closed item type.</summary>
     /// <typeparam name="T">The item type associated with the closed generic collection.</typeparam>
@@ -448,185 +564,359 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
         return FixedShardCount;
     }
 
-    /// <summary>Creates data for the CreateBatch operation.</summary>
-    /// <param name="items">The items value.</param>
-    /// <param name="count">The count value.</param>
-    /// <returns>A pooled batch wrapping a copy of the specified items.</returns>
-    private static PooledBatch<TItem> CreateBatch(TItem[] items, int count)
+    /// <summary>Throws the exception for use after disposal.</summary>
+    /// <exception cref="ObjectDisposedException">Always thrown.</exception>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ThrowObjectDisposed() => throw new ObjectDisposedException(nameof(QuaternaryBase<,>));
+
+    /// <summary>Delivers one queued notification to the stream observers.</summary>
+    /// <param name="pipeline">The signal feeding the observers.</param>
+    /// <param name="notification">The notification to deliver.</param>
+    private static void DeliverToObservers(Signal<CacheNotify<TItem>> pipeline, CacheNotify<TItem> notification)
     {
-        var batchItems = new TItem[count];
-        Array.Copy(items, batchItems, count);
-        return new(batchItems, count, ReturnToPool: false);
+        try
+        {
+            pipeline.OnNext(notification);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Observers are wrapped so they cannot throw here; this guards the pipeline itself.
+        }
     }
 
-    /// <summary>Asynchronously processes events from the event channel until cancellation is requested.</summary>
-    /// <returns>A task that represents the asynchronous operation.</returns>
-    /// <remarks>This method reads events from the internal event channel and processes them through the
-    /// pipeline. The operation continues until the associated cancellation token is triggered. If a legacy collection
-    /// changed handler is registered, it is invoked for each event.</remarks>
-    private async Task ProcessEventsAsync()
+    /// <summary>Adds a collection-changed handler without losing concurrent additions.</summary>
+    /// <param name="value">The handler to add.</param>
+    private void AddCollectionChangedHandler(NotifyCollectionChangedEventHandler? value)
     {
-        var channel = _eventChannel;
-        var pipeline = _pipeline;
-        var cts = _cts;
-        if (channel is null || pipeline is null || cts is null)
+        if (value is null || IsDisposed)
         {
             return;
         }
 
-        var reader = channel.Reader;
+        _ = EnsureEventProcessorStarted();
+        var current = Volatile.Read(ref _collectionChanged);
+        while (true)
+        {
+            var combined = (NotifyCollectionChangedEventHandler?)Delegate.Combine(current, value);
+            var original = Interlocked.CompareExchange(ref _collectionChanged, combined, current);
+            if (ReferenceEquals(original, current))
+            {
+                return;
+            }
+
+            current = original;
+        }
+    }
+
+    /// <summary>Removes a collection-changed handler without losing concurrent changes.</summary>
+    /// <param name="value">The handler to remove.</param>
+    private void RemoveCollectionChangedHandler(NotifyCollectionChangedEventHandler? value)
+    {
+        var current = Volatile.Read(ref _collectionChanged);
+        while (current is not null)
+        {
+            var remaining = (NotifyCollectionChangedEventHandler?)Delegate.Remove(current, value);
+            var original = Interlocked.CompareExchange(ref _collectionChanged, remaining, current);
+            if (ReferenceEquals(original, current))
+            {
+                return;
+            }
+
+            current = original;
+        }
+    }
+
+    /// <summary>Creates and caches the stream observable.</summary>
+    /// <returns>The stream observable.</returns>
+    private StreamSource CreateStream()
+    {
+        var created = new StreamSource(this);
+        return Interlocked.CompareExchange(ref _stream, created, null) ?? created;
+    }
+
+    /// <summary>Subscribes an observer to the notification pipeline.</summary>
+    /// <param name="observer">The observer to subscribe.</param>
+    /// <returns>A handle that unsubscribes the observer.</returns>
+    private IDisposable Subscribe(IObserver<CacheNotify<TItem>> observer)
+    {
+        ThrowHelper.ThrowIfNull(observer);
+
+        if (IsDisposed || !EnsureEventProcessorStarted())
+        {
+            observer.OnCompleted();
+            return Scope.Empty;
+        }
+
+        var subscription = new StreamSubscription(this, observer);
+        _ = Interlocked.Increment(ref _hasSubscribers);
         try
         {
-            while (await reader.WaitToReadAsync(cts.Token).ConfigureAwait(false))
-            {
-                while (reader.TryRead(out var evt))
-                {
-                    pipeline.OnNext(evt);
+            subscription.Attach(Volatile.Read(ref _pipeline)!.Subscribe(subscription));
+        }
+        catch
+        {
+            subscription.Dispose();
+            throw;
+        }
 
-                    if (_collectionChanged is not null)
-                    {
-                        InvokeLegacyINCC(evt);
-                    }
+        return subscription;
+    }
+
+    /// <summary>Queues a notification for the background reader.</summary>
+    /// <param name="notification">The notification to queue.</param>
+    private void Enqueue(CacheNotify<TItem> notification)
+    {
+        var channel = Volatile.Read(ref _eventChannel);
+        _ = channel?.Writer.TryWrite(notification);
+    }
+
+    /// <summary>Reads queued notifications until the channel completes, then completes the pipeline.</summary>
+    /// <param name="channel">The channel to drain.</param>
+    /// <param name="pipeline">The signal feeding the observers.</param>
+    /// <returns>A task that completes when the collection is disposed and the queue is drained.</returns>
+    private async Task ProcessEventsAsync(Channel<CacheNotify<TItem>> channel, Signal<CacheNotify<TItem>> pipeline)
+    {
+        var reader = channel.Reader;
+        while (await reader.WaitToReadAsync(CancellationToken.None).ConfigureAwait(false))
+        {
+            while (reader.TryRead(out var notification))
+            {
+                DeliverToObservers(pipeline, notification);
+                var handler = Volatile.Read(ref _collectionChanged);
+                if (handler is not null)
+                {
+                    InvokeLegacyINCC(handler);
                 }
             }
         }
-        catch (OperationCanceledException)
-        {
-        }
+
+        pipeline.OnCompleted();
+        pipeline.Dispose();
     }
 
     /// <summary>
     /// Raises the CollectionChanged event to notify subscribers of changes to the collection, using legacy
     /// INotifyCollectionChanged semantics.
     /// </summary>
-    /// <param name="evt">The cache notification event containing information about the collection change to be propagated.</param>
-    /// <remarks>This method adapts cache change events to the INotifyCollectionChanged pattern, using the
-    /// Reset action for batch or ambiguous operations to ensure correct UI updates, especially in sharded or
-    /// partitioned collections. The event is dispatched on the captured synchronization context if available, which is
-    /// typically required for UI thread updates.</remarks>
-    private void InvokeLegacyINCC(CacheNotify<TItem> evt)
+    /// <param name="handler">The handlers to invoke.</param>
+    /// <remarks>Every change is reported as a Reset because a sharded collection has no stable item index. The event is
+    /// dispatched on the captured synchronization context if available, and a handler that throws does not stop later events.</remarks>
+    private void InvokeLegacyINCC(NotifyCollectionChangedEventHandler handler)
     {
-        var handler = _collectionChanged;
-        if (handler is null)
+        if (_syncContext is null)
         {
-            evt.Batch?.Dispose();
+            InvokeHandlerSafely(handler);
             return;
         }
 
-        NotifyCollectionChangedEventArgs args;
-
-        if (evt.Batch is not null)
-        {
-            // Batch operations use Reset to avoid index issues with sharded collections
-            args = new(NotifyCollectionChangedAction.Reset);
-            evt.Batch.Dispose();
-        }
-        else
-        {
-            var action = evt.Action switch
+        _syncContext.Post(
+            static state =>
             {
-                CacheAction.Added => NotifyCollectionChangedAction.Add,
-                CacheAction.Removed => NotifyCollectionChangedAction.Remove,
-                CacheAction.Cleared => NotifyCollectionChangedAction.Reset,
-                _ => NotifyCollectionChangedAction.Reset
-            };
+                var target = (LegacyDispatch)state!;
+                target.Owner.InvokeHandlerSafely(target.Handler);
+            },
+            new LegacyDispatch(this, handler));
+    }
 
-            // For Add/Remove with single items, we can't provide index in sharded collection
-            // Use Reset for safety to ensure UI updates correctly
-            args = action is NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Remove ? new(NotifyCollectionChangedAction.Reset) : new(action);
-        }
-
-        // Dispatch to the captured synchronization context (UI thread)
-        if (_syncContext is not null)
+    /// <summary>Invokes a collection-changed handler and swallows its exceptions.</summary>
+    /// <param name="handler">The handler to invoke.</param>
+    private void InvokeHandlerSafely(NotifyCollectionChangedEventHandler handler)
+    {
+        try
         {
-            _syncContext.Post(_ => handler.Invoke(this, args), null);
+            handler(this, ResetEventArgs);
         }
-        else
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            // Fallback: invoke directly if no sync context was captured
-            handler.Invoke(this, args);
+            // A faulty handler must not stop later notifications.
         }
     }
 
-    /// <summary>Handles property change notifications.</summary>
-    /// <param name="args">The args value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnPropertyChanged(PropertyChangedEventArgs args) =>
-        PropertyChanged?.Invoke(this, args);
-
-    /// <summary>Ensures state for the EnsureEventProcessorStarted operation.</summary>
-    private void EnsureEventProcessorStarted()
+    /// <summary>Starts the event processor on first use.</summary>
+    /// <returns><see langword="true"/> when the processor is running; <see langword="false"/> when the collection is disposed.</returns>
+    private bool EnsureEventProcessorStarted()
     {
         if (Volatile.Read(ref _eventProcessorStarted) != 0)
         {
-            return;
+            return true;
         }
 
+        return StartEventProcessor();
+    }
+
+    /// <summary>Creates the channel and pipeline and starts the reader under the startup gate.</summary>
+    /// <returns><see langword="true"/> when the processor is running; <see langword="false"/> when the collection is disposed.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool StartEventProcessor()
+    {
         var gate = GetOrCreateEventGate();
         lock (gate)
         {
             if (_eventProcessorStarted != 0)
             {
-                return;
+                return true;
             }
 
-            _eventChannel = Channel.CreateUnbounded<CacheNotify<TItem>>(
+            if (IsDisposed)
+            {
+                return false;
+            }
+
+            var channel = Channel.CreateUnbounded<CacheNotify<TItem>>(
                 new UnboundedChannelOptions { SingleReader = true, SingleWriter = false, AllowSynchronousContinuations = false });
-            _pipeline = new();
-            _cts = new();
+            Signal<CacheNotify<TItem>> pipeline = new();
+            Volatile.Write(ref _pipeline, pipeline);
+            Volatile.Write(ref _eventChannel, channel);
             Volatile.Write(ref _eventProcessorStarted, 1);
-            _ = Task.Factory.StartNew(ProcessEventsAsync, _cts.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            _ = ProcessEventsAsync(channel, pipeline);
+            return true;
         }
     }
 
-    /// <summary>Creates a pooled batch copy and transfers ownership to <see cref="Emit(CacheAction, TItem?, PooledBatch{TItem}?)"/>.</summary>
-    /// <param name="action">The cache action to emit.</param>
-    /// <param name="items">The source items to copy into a pooled batch.</param>
-    /// <param name="count">The number of elements to copy.</param>
-    private void EmitCopiedBatch(CacheAction action, TItem[] items, int count)
-    {
-        var batch = (PooledBatch<TItem>?)CreateBatch(items, count);
-        try
-        {
-            Emit(action, default, batch);
-            batch = null;
-        }
-        finally
-        {
-            batch?.Dispose();
-        }
-    }
-
-    /// <summary>Wraps an already-owned array in a batch and transfers ownership to <see cref="Emit(CacheAction, TItem?, PooledBatch{TItem}?)"/>.</summary>
-    /// <param name="action">The cache action to emit.</param>
-    /// <param name="items">The owned items array.</param>
-    /// <param name="count">The number of valid elements in <paramref name="items"/>.</param>
-    private void EmitOwnedBatch(CacheAction action, TItem[] items, int count)
-    {
-        PooledBatch<TItem>? batch = new(items, count, ReturnToPool: false);
-        try
-        {
-            Emit(action, default, batch);
-            batch = null;
-        }
-        finally
-        {
-            batch?.Dispose();
-        }
-    }
-
-    /// <summary>Copies items from a list into a batch and emits the specified batch notification.</summary>
+    /// <summary>Copies items from a list and publishes them as a batch with the given action.</summary>
     /// <param name="action">The cache action to emit.</param>
     /// <param name="items">The source list containing items to emit.</param>
     /// <param name="count">The number of elements from the start of <paramref name="items"/> to emit.</param>
     private void EmitListBatch(CacheAction action, IList<TItem> items, int count)
     {
-        var copy = new TItem[count];
-        for (var i = 0; i < count; i++)
+        _ = Interlocked.Increment(ref _version);
+        if (HasChangeObservers())
         {
-            copy[i] = items[i];
+            var copy = new TItem[count];
+            for (var i = 0; i < count; i++)
+            {
+                copy[i] = items[i];
+            }
+
+            PublishOwnedBatch(action, copy);
         }
 
-        EmitOwnedBatch(action, copy, count);
+        RaisePropertyChanged();
     }
+
+    /// <summary>The observable returned by <see cref="Stream"/>.</summary>
+    /// <param name="owner">The collection that publishes the notifications.</param>
+    private sealed class StreamSource(QuaternaryBase<TItem, TValue> owner) : IObservable<CacheNotify<TItem>>
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IDisposable Subscribe(IObserver<CacheNotify<TItem>> observer) => owner.Subscribe(observer);
+    }
+
+    /// <summary>Wraps one observer so its faults and its disposal are accounted for exactly once.</summary>
+    private sealed class StreamSubscription : IObserver<CacheNotify<TItem>>, IDisposable
+    {
+        /// <summary>The collection whose observer count this subscription holds.</summary>
+        private readonly QuaternaryBase<TItem, TValue> _owner;
+
+        /// <summary>The observer receiving notifications.</summary>
+        private readonly IObserver<CacheNotify<TItem>> _downstream;
+
+        /// <summary>The subscription to the shared pipeline.</summary>
+        private IDisposable? _inner;
+
+        /// <summary>Set to one once this subscription is disposed.</summary>
+        private int _disposed;
+
+        /// <summary>Initializes a new instance of the <see cref="StreamSubscription"/> class.</summary>
+        /// <param name="owner">The collection whose observer count this subscription holds.</param>
+        /// <param name="downstream">The observer receiving notifications.</param>
+        internal StreamSubscription(QuaternaryBase<TItem, TValue> owner, IObserver<CacheNotify<TItem>> downstream)
+        {
+            _owner = owner;
+            _downstream = downstream;
+        }
+
+        /// <inheritdoc/>
+        public void OnNext(CacheNotify<TItem> value)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                _downstream.OnNext(value);
+            }
+            catch (Exception ex)
+            {
+                Fault(ex);
+            }
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void OnError(Exception error) => Fault(error);
+
+        /// <inheritdoc/>
+        public void OnCompleted()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            try
+            {
+                _downstream.OnCompleted();
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // A faulty observer must not affect the others.
+            }
+            finally
+            {
+                Dispose();
+            }
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                return;
+            }
+
+            Volatile.Read(ref _inner)?.Dispose();
+            _ = Interlocked.Decrement(ref _owner._hasSubscribers);
+        }
+
+        /// <summary>Stores the pipeline subscription, disposing it at once if this subscription already ended.</summary>
+        /// <param name="inner">The pipeline subscription.</param>
+        internal void Attach(IDisposable inner)
+        {
+            Volatile.Write(ref _inner, inner);
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                inner.Dispose();
+            }
+        }
+
+        /// <summary>Ends this subscription and reports the exception to its observer.</summary>
+        /// <param name="error">The exception to report.</param>
+        private void Fault(Exception error)
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                return;
+            }
+
+            Dispose();
+            try
+            {
+                _downstream.OnError(error);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The observer already failed; nothing more can be done.
+            }
+        }
+    }
+
+    /// <summary>Carries a legacy handler invocation to the captured synchronization context.</summary>
+    /// <param name="Owner">The collection raising the event.</param>
+    /// <param name="Handler">The handlers to invoke.</param>
+    private sealed record LegacyDispatch(QuaternaryBase<TItem, TValue> Owner, NotifyCollectionChangedEventHandler Handler);
 }

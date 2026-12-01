@@ -4,9 +4,6 @@
 
 #if NET8_0_OR_GREATER || NETFRAMEWORK
 
-using System.Reflection;
-using System.Threading.Channels;
-
 namespace ReactiveList.Tests;
 
 /// <summary>Covers quaternary list, dictionary, and base notification paths that are not reached by the public API tests.</summary>
@@ -41,9 +38,6 @@ public class QuaternaryCollectionCoverageTests
 
     /// <summary>The value used by replacement tests.</summary>
     private const int ReplacementValue = 42;
-
-    /// <summary>The interval used when polling the event processor.</summary>
-    private const int ProcessorPollMilliseconds = 50;
 
     /// <summary>A value deliberately absent from test collections.</summary>
     private const int MissingCollectionValue = 99;
@@ -572,77 +566,37 @@ public class QuaternaryCollectionCoverageTests
         await Assert.That(actions).IsEquivalentTo(expectedActions, CollectionOrdering.Matching);
     }
 
-    /// <summary>Verifies private event processor edge cases that have no stable public timing path.</summary>
+    /// <summary>Verifies that emitting without observers, after disposal, and while the processor starts concurrently never throws.</summary>
     /// <returns>A task representing the asynchronous unit test.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when <c>processEvents.Invoke(nullStateHarness, null)</c> is <see langword="null"/>.</exception>
     [Test]
-    public async Task QuaternaryBase_PrivateEventProcessorEdges_ShouldExecute()
+    public async Task QuaternaryBase_EventProcessorEdges_ShouldExecute()
     {
-        var baseType = typeof(QuaternaryBase<int, int>);
-        var processEvents = FindInstanceMethod(baseType, "ProcessEventsAsync");
-        var ensureStarted = FindInstanceMethod(baseType, "EnsureEventProcessorStarted");
-
-        using (var nullStateHarness = new QuaternaryBaseHarness())
+        using (var unobservedHarness = new QuaternaryBaseHarness())
         {
-            await (Task)(processEvents.Invoke(nullStateHarness, null)
-                ?? throw new InvalidOperationException("The event processor did not return a task."));
+            unobservedHarness.EmitDirect([1, CollectionValueTwo]);
+            await Assert.That(unobservedHarness.Version).IsGreaterThan(0L);
         }
 
-        using (var completedReaderHarness = new QuaternaryBaseHarness())
-        {
-            var completedChannel = Channel.CreateUnbounded<CacheNotify<int>>();
-            completedChannel.Writer.Complete();
-            SetPrivateField(completedReaderHarness, "_eventChannel", completedChannel);
-            SetPrivateField(completedReaderHarness, "_pipeline", new Signal<CacheNotify<int>>());
-            SetPrivateField(completedReaderHarness, "_cts", new CancellationTokenSource());
+        var disposedHarness = new QuaternaryBaseHarness();
+        var actions = new List<NotifyCollectionChangedAction>();
+        disposedHarness.Dispose();
+        disposedHarness.CollectionChanged += (_, args) => actions.Add(args.Action);
+        disposedHarness.EmitDirect([1, CollectionValueTwo]);
 
-            await (Task)(processEvents.Invoke(completedReaderHarness, null)
-                ?? throw new InvalidOperationException("The event processor did not return a task."));
-        }
-
-        using (var failedWriteHarness = new QuaternaryBaseHarness())
-        {
-            var completedChannel = Channel.CreateUnbounded<CacheNotify<int>>();
-            completedChannel.Writer.Complete();
-            SetPrivateField(failedWriteHarness, "_eventProcessorStarted", 1);
-            SetPrivateField(failedWriteHarness, "_hasSubscribers", 1);
-            SetPrivateField(failedWriteHarness, "_eventChannel", completedChannel);
-            SetPrivateField(failedWriteHarness, "_pipeline", new Signal<CacheNotify<int>>());
-            SetPrivateField(failedWriteHarness, "_cts", new CancellationTokenSource());
-
-            failedWriteHarness.EmitDirect([1, CollectionValueTwo]);
-        }
-
-        using (var nullHandlerHarness = new QuaternaryBaseHarness())
-        {
-            _ = InvokePrivate(
-                nullHandlerHarness,
-                "InvokeLegacyINCC",
-                new CacheNotify<int>(CacheAction.BatchAdded, default, CreateBatch(1, CollectionValueTwo)));
-        }
-
-        using (var legacyHarness = new QuaternaryBaseHarness())
-        {
-            var actions = new List<NotifyCollectionChangedAction>();
-            legacyHarness.CollectionChanged += (_, args) => actions.Add(args.Action);
-
-            _ = InvokePrivate(legacyHarness, "InvokeLegacyINCC", new CacheNotify<int>(CacheAction.Cleared, default));
-
-            await Assert.That(actions).Contains(NotifyCollectionChangedAction.Reset);
-        }
+        await Assert.That(actions).IsEmpty();
 
         using var startedRaceHarness = new QuaternaryBaseHarness();
-        var gate = startedRaceHarness.GetOrCreateEventGate();
-
-        Task ensureTask;
-        lock (gate)
+        var handled = 0;
+        var subscribers = new Task[CollectionValueFive];
+        for (var i = 0; i < subscribers.Length; i++)
         {
-            ensureTask = Task.Run(() => ensureStarted.Invoke(startedRaceHarness, null));
-            _ = SpinWait.SpinUntil(() => ensureTask.IsCompleted, TimeSpan.FromMilliseconds(ProcessorPollMilliseconds));
-            SetPrivateField(startedRaceHarness, "_eventProcessorStarted", 1);
+            subscribers[i] = Task.Run(() => startedRaceHarness.CollectionChanged += (_, _) => Interlocked.Increment(ref handled));
         }
 
-        await ensureTask;
+        await Task.WhenAll(subscribers);
+        startedRaceHarness.EmitSingle(CacheAction.Added, CollectionValueThree);
+
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref handled) == subscribers.Length);
     }
 
     /// <summary>Captures editor results before the synchronous edit scope closes.</summary>
@@ -854,71 +808,6 @@ public class QuaternaryCollectionCoverageTests
         {
             yield return item;
         }
-    }
-
-    /// <summary>Provides CreateBatch.</summary>
-    /// <param name="values">The values value.</param>
-    /// <returns>The result.</returns>
-    private static PooledBatch<int> CreateBatch(params int[] values)
-    {
-        var array = ArrayPool<int>.Shared.Rent(Math.Max(1, values.Length));
-        Array.Copy(values, array, values.Length);
-        return new(array, values.Length);
-    }
-
-    /// <summary>Provides InvokePrivate.</summary>
-    /// <param name="target">The target value.</param>
-    /// <param name="methodName">The methodName value.</param>
-    /// <param name="args">The args value.</param>
-    /// <returns>The result.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when <c>target.GetType().BaseType</c> is <see langword="null"/>.</exception>
-    private static object? InvokePrivate(object target, string methodName, params object?[] args)
-    {
-        var baseType = target.GetType().BaseType ?? throw new InvalidOperationException("The test harness has no base type.");
-        var method = FindInstanceMethod(baseType, methodName);
-        return method.Invoke(target, args);
-    }
-
-    /// <summary>Finds an instance method, including an internal implementation detail required by the coverage harness.</summary>
-    /// <param name="type">The type to inspect.</param>
-    /// <param name="methodName">The required method name.</param>
-    /// <returns>The matching instance method.</returns>
-    /// <exception cref="MissingMethodException">Thrown when the requested method cannot be found.</exception>
-    private static MethodInfo FindInstanceMethod(Type type, string methodName)
-    {
-        foreach (var method in type.GetRuntimeMethods())
-        {
-            if (!method.IsStatic && method.Name == methodName)
-            {
-                return method;
-            }
-        }
-
-        throw new MissingMethodException(type.FullName, methodName);
-    }
-
-    /// <summary>Provides SetPrivateField.</summary>
-    /// <param name="target">The target value.</param>
-    /// <param name="fieldName">The fieldName value.</param>
-    /// <param name="value">The value.</param>
-    /// <exception cref="MissingFieldException">Thrown when the requested field cannot be found.</exception>
-    private static void SetPrivateField(object target, string fieldName, object? value)
-    {
-        for (var type = target.GetType(); type is not null; type = type.BaseType)
-        {
-            foreach (var field in type.GetRuntimeFields())
-            {
-                if (field.IsStatic || field.Name != fieldName)
-                {
-                    continue;
-                }
-
-                field.SetValue(target, value);
-                return;
-            }
-        }
-
-        throw new MissingFieldException(target.GetType().FullName, fieldName);
     }
 
     /// <summary>Stores editor observations until they can be asserted asynchronously.</summary>

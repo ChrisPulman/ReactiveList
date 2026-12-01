@@ -268,7 +268,7 @@ public class QuaternaryDictionaryTests
         using var reset = new ManualResetEventSlim(false);
         using var subscription = dict.Stream.Subscribe(evt =>
         {
-            if (evt.Action != CacheAction.BatchOperation)
+            if (evt.Action != CacheAction.BatchRemoved)
             {
                 return;
             }
