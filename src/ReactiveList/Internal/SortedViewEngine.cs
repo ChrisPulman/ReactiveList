@@ -31,7 +31,16 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
         Sorted = [];
         Items = new(Sorted);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Sorted);
-        MirrorReset();
+        try
+        {
+            MirrorReset();
+        }
+        catch
+        {
+            // The constructor throws, so nobody else can dispose the source subscription.
+            _pump.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>

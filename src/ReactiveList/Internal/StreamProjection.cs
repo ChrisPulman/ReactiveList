@@ -189,7 +189,16 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         Action? onCompleted = null)
     {
         Subscribe(null, throttle, scheduler, onError, onCompleted);
-        Refresh();
+        try
+        {
+            Refresh();
+        }
+        catch
+        {
+            // The owner's constructor throws, so nobody else can dispose the subscription.
+            Dispose();
+            throw;
+        }
     }
 
     /// <summary>Queues new rules and rebuilds the projection from the source.</summary>

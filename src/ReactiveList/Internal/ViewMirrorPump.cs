@@ -61,7 +61,17 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             // Subscribe before copying so every change after the copy is delivered with a version above the copy's.
             Buffer = new(source, takeSnapshot: false);
             _disposables.Add(versioned.VersionedStream.Subscribe(OnVersionedNotification));
-            Buffer.Reset();
+            try
+            {
+                Buffer.Reset();
+            }
+            catch
+            {
+                // A constructor that throws leaves nobody to dispose the subscription.
+                _disposables.Dispose();
+                throw;
+            }
+
             return;
         }
 

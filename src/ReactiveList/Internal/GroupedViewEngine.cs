@@ -38,7 +38,16 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
         _pump = new(source);
         Groups = new(_groupCollection);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
-        MirrorReset();
+        try
+        {
+            MirrorReset();
+        }
+        catch
+        {
+            // The constructor throws, so nobody else can dispose the source subscription.
+            _pump.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>

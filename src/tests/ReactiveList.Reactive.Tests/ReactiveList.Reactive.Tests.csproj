@@ -138,6 +138,8 @@
     <Compile Include="..\ReactiveList.Tests\ViewDispatcherTests.cs" Link="Shared\ViewDispatcherTests.cs" />
     <Compile Include="..\ReactiveList.Tests\MutableValue.cs" Link="Shared\MutableValue.cs" />
     <Compile Include="..\ReactiveList.Tests\EqualityCountingItem.cs" Link="Shared\EqualityCountingItem.cs" />
+    <Compile Include="..\ReactiveList.Tests\VersionedCountingSource.cs" Link="Shared\VersionedCountingSource.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewConstructorFailureTests.cs" Link="Shared\ViewConstructorFailureTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewBatchRemovalTests.cs" Link="Shared\ViewBatchRemovalTests.cs" />
     <Compile Include="..\ReactiveList.Tests\SortedViewReplaceTests.cs" Link="Shared\SortedViewReplaceTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzKind.cs" Link="Shared\ViewFuzzKind.cs" />
