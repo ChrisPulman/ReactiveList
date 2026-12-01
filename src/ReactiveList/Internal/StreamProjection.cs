@@ -41,6 +41,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>The subscription to the stream.</summary>
     private readonly MultipleDisposable _disposables = [];
 
+    /// <summary>Stops the target collection once the projection is disposed.</summary>
+    private readonly DisposalGate _closeGate = new();
+
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
 
@@ -74,9 +77,6 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>The number of full source copies made, for tests.</summary>
     private int _resyncCount;
 
-    /// <summary>The managed thread id of the drain that owns the projection.</summary>
-    private int _drainThread;
-
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
 
@@ -85,6 +85,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>Non-zero once disposed.</summary>
     private int _disposed;
+
+    /// <summary>Non-zero once a read failed because the source was disposed.</summary>
+    private int _sourceGone;
 
     /// <summary>Initializes a new instance of the <see cref="StreamProjection{TSource, T}"/> class.</summary>
     /// <param name="source">The source, or <see langword="null"/> for a bare stream.</param>
@@ -107,7 +110,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         _select = select;
         _rules = rules;
         _changedArgs = new(changedProperty);
-        Target = new(synchronizeReads);
+        Target = new(synchronizeReads) { Gate = _closeGate };
         Items = new(Target);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Target);
     }
@@ -127,8 +130,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>Gets the number of full source copies made so far.</summary>
     internal int ResyncCount => Volatile.Read(ref _resyncCount);
 
-    /// <summary>Gets a value indicating whether the projection was disposed.</summary>
-    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    /// <summary>Gets a value indicating whether the projection was disposed or stopped because its source was disposed.</summary>
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _sourceGone) != 0;
 
     /// <summary>Stops observing and releases retained notifications.</summary>
     public void Dispose()
@@ -138,17 +141,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return;
         }
 
+        // Closing the gate stops the target collection from changing or raising anything more, including a drain that is
+        // blocked in user code right now. It does not wait, so disposing from a handler or the scheduler thread is safe.
+        _closeGate.Close();
         _dispatcher?.Dispose();
         _disposables.Dispose();
-        DrainWait.ForDrain(ref _draining, ref _drainThread);
-        lock (_gate)
-        {
-            while (_pending.Count > 0)
-            {
-                _pending.Dequeue().Notification.Batch?.Dispose();
-            }
-        }
-
+        DropPending();
         _propertyChanges.Dispose();
     }
 
@@ -189,7 +187,16 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         Action? onCompleted = null)
     {
         Subscribe(null, throttle, scheduler, onError, onCompleted);
-        Refresh();
+        try
+        {
+            Refresh();
+        }
+        catch
+        {
+            // The owner's constructor throws, so nobody else can dispose the subscription.
+            Dispose();
+            throw;
+        }
     }
 
     /// <summary>Queues new rules and rebuilds the projection from the source.</summary>
@@ -223,12 +230,10 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
             try
             {
-                // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the source.
-                // The flag is held while the change is announced so no announcement can follow a completed Dispose.
-                _drainThread = Environment.CurrentManagedThreadId;
-                if (!IsDisposed && DrainCore() && !IsDisposed && _propertyChanges.HasObservers)
+                // Dispose closes the gate of the target collection, so a drain that is still running cannot change it or raise from it.
+                if (!IsDisposed && DrainOrStop() && !IsDisposed)
                 {
-                    _propertyChanges.OnNext(_changedArgs);
+                    NotifyChanged();
                 }
             }
             finally
@@ -375,6 +380,68 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         }
     }
 
+    /// <summary>Publishes the change notification, tolerating a disposal that races with the publication.</summary>
+    private void NotifyChanged()
+    {
+        // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
+        if (!_closeGate.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            if (_propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(_changedArgs);
+            }
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            // The view was disposed while this drain was publishing, so nobody is listening any more.
+        }
+        finally
+        {
+            _closeGate.Exit();
+        }
+    }
+
+    /// <summary>Applies every queued change, and stops quietly when a read of the source fails because the source was disposed.</summary>
+    /// <returns><see langword="true"/> when the projection may have changed.</returns>
+    private bool DrainOrStop()
+    {
+        try
+        {
+            return DrainCore();
+        }
+        catch (ObjectDisposedException) when (_source?.IsDisposed == true)
+        {
+            // The view keeps its last items. Nothing more can be read, so release the subscription and drop what is queued.
+            Volatile.Write(ref _sourceGone, 1);
+            Volatile.Read(ref _dispatcher)?.Dispose();
+            _disposables.Dispose();
+            DropPending();
+            return false;
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
+        {
+            // Disposal closed the target collection part way through this drain, so the rest of it is abandoned.
+            return false;
+        }
+    }
+
+    /// <summary>Returns the pooled batches of every retained notification.</summary>
+    private void DropPending()
+    {
+        lock (_gate)
+        {
+            while (_pending.Count > 0)
+            {
+                _pending.Dequeue().Notification.Batch?.Dispose();
+            }
+        }
+    }
+
     /// <summary>Applies every queued change.</summary>
     /// <returns><see langword="true"/> when the projection may have changed.</returns>
     private bool DrainCore()
@@ -470,6 +537,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         var result = snapshot();
         if (anomaly && _source is IVersionedSnapshotSource<TSource>)
         {
+            // A rebuild after a change that could not be applied is published as one atomic replacement, so no listener sees a half-rebuilt view.
             Target.ReplaceAll(result.Items);
         }
         else
@@ -664,8 +732,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return _source is not null;
         }
 
-        if (!adding && batch.Count > BatchObservableCollection<T>.ResetThreshold && TryRemoveBatchByCounting(batch, out var countedAnomaly))
+        if (!adding && batch.Count > Target.ResetLimit)
         {
+            var countedAnomaly = RemoveBatchByCounting(batch);
             _sourceCount -= batch.Count;
             return countedAnomaly;
         }
@@ -711,27 +780,26 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>
     /// Removes a large batch in one pass over the projection instead of one search per item, and replaces the projection
-    /// with one reset when many items leave.
+    /// with one reset. Every item of the batch is removed wherever it is, whether or not the rules still accept it, the
+    /// way a single removal does.
     /// </summary>
     /// <param name="batch">The removed items.</param>
-    /// <param name="anomaly">Whether a removed item that belonged in the projection was not there.</param>
-    /// <returns><see langword="false"/> when too few of the items belong in the projection for a single pass to pay off.</returns>
-    private bool TryRemoveBatchByCounting(PooledBatch<TSource> batch, out bool anomaly)
+    /// <returns>Whether a removed item that belonged in the projection was not there.</returns>
+    private bool RemoveBatchByCounting(PooledBatch<TSource> batch)
     {
-        var counts = CountMatching(batch, out var wanted);
-        if (wanted <= BatchObservableCollection<T>.ResetThreshold)
+        var counts = new Dictionary<ItemKey<T>, int>(batch.Count, ItemComparison.SameItemComparer<T>());
+        for (var i = 0; i < batch.Count; i++)
         {
-            anomaly = false;
-            return false;
+            DictionaryCompat.Increment(counts, new(_select(batch.Items[i])));
         }
 
+        // Walk from the end so the last occurrences leave, the same ones a removal of a single item takes.
         var survivors = new List<T>(Target.Count);
-        var remaining = wanted;
-        for (var i = 0; i < Target.Count; i++)
+        var remaining = batch.Count;
+        for (var i = Target.Count - 1; i >= 0; i--)
         {
             var item = Target[i];
-            var key = new ItemKey<T>(item);
-            if (remaining > 0 && DictionaryCompat.TryConsume(counts, key))
+            if (remaining > 0 && DictionaryCompat.TryConsume(counts, new(item)))
             {
                 remaining--;
                 continue;
@@ -740,37 +808,29 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             survivors.Add(item);
         }
 
-        if (remaining < wanted)
+        if (remaining < batch.Count)
         {
+            survivors.Reverse();
             Target.ReplaceAll(survivors);
         }
 
-        anomaly = remaining > 0 && _source is not null;
-        return true;
+        return remaining > 0 && _source is not null && AnyLeftoverMatches(counts);
     }
 
-    /// <summary>Counts how many times each projected item of a batch is wanted, ignoring items the rules reject.</summary>
-    /// <param name="batch">The batch.</param>
-    /// <param name="wanted">Receives the total number of counted items.</param>
-    /// <returns>The occurrence count of each item.</returns>
-    private Dictionary<ItemKey<T>, int> CountMatching(PooledBatch<TSource> batch, out int wanted)
+    /// <summary>Checks whether an item that was not found in the projection still belongs in it.</summary>
+    /// <param name="leftovers">The batch occurrence counts after the found items were consumed.</param>
+    /// <returns><see langword="true"/> when an item that should have been present was not.</returns>
+    private bool AnyLeftoverMatches(Dictionary<ItemKey<T>, int> leftovers)
     {
-        var counts = new Dictionary<ItemKey<T>, int>(batch.Count, ItemComparison.SameItemComparer<T>());
-        wanted = 0;
-        for (var i = 0; i < batch.Count; i++)
+        foreach (var pair in leftovers)
         {
-            var item = _select(batch.Items[i]);
-            if (!_rules.Matches(item))
+            if (pair.Value > 0 && _rules.Matches(pair.Key.Value))
             {
-                continue;
+                return true;
             }
-
-            var key = new ItemKey<T>(item);
-            DictionaryCompat.Increment(counts, key);
-            wanted++;
         }
 
-        return counts;
+        return false;
     }
 
     /// <summary>Applies a whole-collection operation, which carries no usable detail when the source is known.</summary>

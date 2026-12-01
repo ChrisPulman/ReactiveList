@@ -148,6 +148,19 @@
     <Compile Include="..\ReactiveList.Tests\ViewDisposeTests.cs" Link="Shared\ViewDisposeTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewBatchResetLimitTests.cs" Link="Shared\ViewBatchResetLimitTests.cs" />
     <Compile Include="..\ReactiveList.Tests\RecordingMirrorSink.cs" Link="Shared\RecordingMirrorSink.cs" />
+    <Compile Include="..\ReactiveList.Tests\ControllableSequencer.cs" Link="Shared\ControllableSequencer.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewDispatcherTests.cs" Link="Shared\ViewDispatcherTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\MutableValue.cs" Link="Shared\MutableValue.cs" />
+    <Compile Include="..\ReactiveList.Tests\EqualityCountingItem.cs" Link="Shared\EqualityCountingItem.cs" />
+    <Compile Include="..\ReactiveList.Tests\VersionedCountingSource.cs" Link="Shared\VersionedCountingSource.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewStartTests.cs" Link="Shared\ViewStartTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewResetLimitRegimeTests.cs" Link="Shared\ViewResetLimitRegimeTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewSourceDisposalTests.cs" Link="Shared\ViewSourceDisposalTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SecondaryIndexUpsertTests.cs" Link="Shared\SecondaryIndexUpsertTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\FilteredViewRangeTests.cs" Link="Shared\FilteredViewRangeTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewConstructorFailureTests.cs" Link="Shared\ViewConstructorFailureTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewBatchRemovalTests.cs" Link="Shared\ViewBatchRemovalTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SortedViewReplaceTests.cs" Link="Shared\SortedViewReplaceTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzKind.cs" Link="Shared\ViewFuzzKind.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzOp.cs" Link="Shared\ViewFuzzOp.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzSupport.cs" Link="Shared\ViewFuzzSupport.cs" />

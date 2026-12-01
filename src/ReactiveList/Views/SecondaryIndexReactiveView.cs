@@ -39,7 +39,7 @@ where TKey : notnull
         _projection = new(
             source,
             static entry => entry.Value,
-            ViewSourceRules.Create(source, static entry => entry.Value, matches, previousIsReliable: false),
+            ViewSourceRules.Create(source, static entry => entry.Value, matches),
             CountPropertyName);
         Items = _projection.Items;
     }

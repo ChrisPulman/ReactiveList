@@ -13,6 +13,9 @@ namespace ReactiveList.Views;
 internal sealed class ViewChangeBuffer<T>
     where T : notnull
 {
+    /// <summary>The batch size above which a positionless removal finds its items with one pass over the mirror.</summary>
+    private const int OnePassMinimum = 8;
+
     /// <summary>Synchronizes notification producers with the consuming view.</summary>
     private readonly Lock _gate = new();
 
@@ -455,6 +458,19 @@ internal sealed class ViewChangeBuffer<T>
             return false;
         }
 
+        return (start < 0 && batch.Count > OnePassMinimum && TryRemoveInOnePass(batch, sink))
+            || RemoveOneByOne(batch, start, sink);
+    }
+
+    /// <summary>Removes each carried item from the mirror with its own search, or at the named position.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="batch">The removed items.</param>
+    /// <param name="start">The mirror index of every removal, or a negative value to search for each item.</param>
+    /// <param name="sink">The sink that receives the structural changes.</param>
+    /// <returns>Whether the mirror held every item.</returns>
+    private bool RemoveOneByOne<TSink>(PooledBatch<T> batch, int start, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
         var ambiguous = false;
         sink.BatchStarted(batch.Count);
         try
@@ -481,6 +497,45 @@ internal sealed class ViewChangeBuffer<T>
 
         MarkUnverified(0, 0);
         _verifyFull |= ambiguous;
+        return true;
+    }
+
+    /// <summary>
+    /// Removes the earliest occurrence of every carried item with a single pass over the mirror instead of one search per item.
+    /// Nothing changes when an item is not found by identity, so the caller can fall back to the searching path.
+    /// </summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="batch">The removed items.</param>
+    /// <param name="sink">The sink that receives the structural changes.</param>
+    /// <returns><see langword="true"/> when every item was found and removed.</returns>
+    private bool TryRemoveInOnePass<TSink>(PooledBatch<T> batch, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        var removedAt = new int[batch.Count];
+
+        // Legacy sources may have removed a later equal item, which only a full comparison with the source can tell.
+        var found = MirrorRemoval.Find(Items, batch, !_versioned, removedAt, out var repeated);
+        if (found < batch.Count)
+        {
+            return false;
+        }
+
+        var removed = MirrorRemoval.Compact(Items, removedAt, found);
+        sink.BatchStarted(batch.Count);
+        try
+        {
+            for (var k = 0; k < found; k++)
+            {
+                sink.ItemRemoved(removedAt[k] - k, removed[k]);
+            }
+        }
+        finally
+        {
+            sink.BatchEnded();
+        }
+
+        MarkUnverified(0, 0);
+        _verifyFull |= repeated;
         return true;
     }
 

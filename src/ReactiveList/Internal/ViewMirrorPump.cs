@@ -37,9 +37,6 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
 
-    /// <summary>The managed thread id of the drain that owns the projection.</summary>
-    private int _drainThread;
-
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
 
@@ -48,6 +45,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
 
     /// <summary>Non-zero once disposed.</summary>
     private int _disposed;
+
+    /// <summary>Non-zero once a read failed because the source was disposed.</summary>
+    private int _sourceGone;
 
     /// <summary>Initializes a new instance of the <see cref="ViewMirrorPump{T}"/> class.</summary>
     /// <param name="source">The source to mirror.</param>
@@ -61,7 +61,17 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             // Subscribe before copying so every change after the copy is delivered with a version above the copy's.
             Buffer = new(source, takeSnapshot: false);
             _disposables.Add(versioned.VersionedStream.Subscribe(OnVersionedNotification));
-            Buffer.Reset();
+            try
+            {
+                Buffer.Reset();
+            }
+            catch
+            {
+                // A constructor that throws leaves nobody to dispose the subscription.
+                _disposables.Dispose();
+                throw;
+            }
+
             return;
         }
 
@@ -74,8 +84,14 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>Gets the retained notifications and ordered source mirror.</summary>
     internal ViewChangeBuffer<T> Buffer { get; }
 
+    /// <summary>Gets the gate that stops the sink collections once the pump is disposed.</summary>
+    internal DisposalGate Gate { get; } = new();
+
     /// <summary>Gets a value indicating whether the pump was disposed.</summary>
     internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    /// <summary>Gets a value indicating whether the pump was disposed or stopped because its source was disposed.</summary>
+    private bool IsStopped => Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _sourceGone) != 0;
 
     /// <summary>Stops observing and releases retained notifications.</summary>
     public void Dispose()
@@ -85,9 +101,11 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             return;
         }
 
-        _dispatcher?.Dispose();
+        // Closing the gate stops the sink collections from changing or raising anything more, including a drain that is
+        // blocked in user code right now. It does not wait, so disposing from a handler or the scheduler thread is safe.
+        Gate.Close();
+        Volatile.Read(ref _dispatcher)?.Dispose();
         _disposables.Dispose();
-        DrainWait.ForDrain(ref _draining, ref _drainThread);
         Buffer.Dispose();
         _propertyChanges.Dispose();
     }
@@ -98,7 +116,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="applyQueued">Applies work queued by the owner, or <see langword="null"/>.</param>
     /// <param name="hasQueued">Reports whether the owner has queued work, or <see langword="null"/>.</param>
-    /// <param name="coverSubscriptionGap">Whether to reconcile a source that could not be subscribed before its initial copy.</param>
+    /// <param name="coverSubscriptionGap">Whether to rebuild from the source after subscribing a source that was copied before it could be subscribed, so a change in between is not lost.</param>
     internal void Start(
         IViewMirrorSink<T> sink,
         TimeSpan throttle,
@@ -112,13 +130,16 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         _sink = sink;
         _applyQueued = applyQueued;
         _hasQueued = hasQueued;
-        _dispatcher = new(scheduler, throttle, Drain);
+
+        // The exchange is a full fence, so a request that saw no dispatcher is seen by the work check below.
+        var dispatcher = new ViewDispatcher(scheduler, throttle, Drain);
+        _ = Interlocked.Exchange(ref _dispatcher, dispatcher);
         if (_source is IVersionedSnapshotSource<T>)
         {
-            // Already subscribed by the constructor; changes that arrived since then are waiting.
-            if (Buffer.HasPending)
+            // Already subscribed by the constructor; changes and requests that arrived since then are waiting.
+            if (HasWork())
             {
-                _dispatcher.Notify();
+                dispatcher.Notify();
             }
 
             return;
@@ -139,13 +160,17 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     }
 
     /// <summary>Asks for a drain on the view scheduler.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void RequestDrain() => _dispatcher?.Notify();
+    internal void RequestDrain()
+    {
+        // Pairs with the fence in Start: either this sees the dispatcher or Start sees the work that was queued first.
+        Interlocked.MemoryBarrier();
+        Volatile.Read(ref _dispatcher)?.Notify();
+    }
 
     /// <summary>Applies queued work on the calling thread.</summary>
     internal void Drain()
     {
-        while (!IsDisposed)
+        while (!IsStopped)
         {
             if (Interlocked.Exchange(ref _draining, 1) != 0)
             {
@@ -154,10 +179,8 @@ internal sealed class ViewMirrorPump<T> : IDisposable
 
             try
             {
-                // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the sink.
-                // The flag is held while the change is announced so no announcement can follow a completed Dispose.
-                _drainThread = Environment.CurrentManagedThreadId;
-                if (!IsDisposed && DrainCore() && !IsDisposed)
+                // Dispose closes the gate of the sink collections, so a drain that is still running cannot change them or raise from them.
+                if (!IsStopped && DrainOrStop() && !IsStopped)
                 {
                     NotifyCountChanged();
                 }
@@ -177,6 +200,12 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>Publishes a count change, tolerating a disposal that races with the publication.</summary>
     private void NotifyCountChanged()
     {
+        // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
+        if (!Gate.TryEnter())
+        {
+            return;
+        }
+
         try
         {
             if (_propertyChanges.HasObservers)
@@ -188,6 +217,10 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         {
             // The view was disposed while this drain was publishing, so nobody is listening any more.
         }
+        finally
+        {
+            Gate.Exit();
+        }
     }
 
     /// <summary>Retains a source notification and asks for a drain.</summary>
@@ -196,7 +229,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     {
         if (Buffer.Capture(notification, _source.Version))
         {
-            _dispatcher?.Notify();
+            Volatile.Read(ref _dispatcher)?.Notify();
         }
     }
 
@@ -206,7 +239,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     {
         if (Buffer.Capture(versioned.Notification, versioned.Version))
         {
-            _dispatcher?.Notify();
+            Volatile.Read(ref _dispatcher)?.Notify();
         }
     }
 
@@ -214,6 +247,30 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <returns><see langword="true"/> when another drain pass is needed.</returns>
     private bool HasWork() =>
         Volatile.Read(ref _resetRequested) != 0 || _hasQueued?.Invoke() == true || Buffer.HasPending;
+
+    /// <summary>Applies every queued change, and stops quietly when a read of the source fails because the source was disposed.</summary>
+    /// <returns><see langword="true"/> when the sink may have changed.</returns>
+    private bool DrainOrStop()
+    {
+        try
+        {
+            return DrainCore();
+        }
+        catch (ObjectDisposedException) when (_source.IsDisposed)
+        {
+            // The view keeps its last items. Nothing more can be read, so release the subscription and drop what is queued.
+            Volatile.Write(ref _sourceGone, 1);
+            Volatile.Read(ref _dispatcher)?.Dispose();
+            _disposables.Dispose();
+            Buffer.Dispose();
+            return false;
+        }
+        catch (ObjectDisposedException) when (IsDisposed)
+        {
+            // Disposal closed the sink collections part way through this drain, so the rest of it is abandoned.
+            return false;
+        }
+    }
 
     /// <summary>Applies every queued change.</summary>
     /// <returns><see langword="true"/> when the sink may have changed.</returns>
@@ -232,7 +289,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             changed = true;
         }
 
-        while (!IsDisposed && Buffer.ApplyNext(sink))
+        while (!IsStopped && Buffer.ApplyNext(sink))
         {
             changed = true;
         }

@@ -12,7 +12,7 @@ namespace ReactiveList.Internal;
 /// <typeparam name="T">The element type.</typeparam>
 internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
 {
-    /// <summary>The number of changed positions above which the contents are replaced with one reset notification.</summary>
+    /// <summary>The number of changed positions above which the live query engine replaces its contents with one reset notification. Views use <see cref="ResetLimit"/>.</summary>
     internal const int ResetThreshold = 32;
 
     /// <summary>The cached count change notification.</summary>
@@ -45,7 +45,10 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <param name="synchronizeReads">Whether the facade can read from other threads.</param>
     internal BatchObservableCollection(bool synchronizeReads) => _readGate = synchronizeReads ? new() : null;
 
-    /// <summary>Gets or sets the batch size above which a batch raises one reset instead of one notification per change.</summary>
+    /// <summary>Gets or sets the gate the owner closes on disposal, after which no change is applied and no notification is raised, or <see langword="null"/> when changes are never stopped.</summary>
+    internal DisposalGate? Gate { get; set; }
+
+    /// <summary>Gets or sets the number of changes above which one operation raises a single reset instead of one notification per change.</summary>
     internal int ResetLimit { get; set; } = int.MaxValue;
 
     /// <summary>Copies the items as they exist at one point in time.</summary>
@@ -84,6 +87,10 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void BeginBatch(int size) => _quiet = size > ResetLimit;
 
+    /// <summary>Starts applying changes silently until <see cref="EndBatch"/>, for a collection created while a larger batch is being applied.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void BeginQuiet() => _quiet = true;
+
     /// <summary>Finishes a batch and raises the single reset when the batch was applied silently.</summary>
     internal void EndBatch()
     {
@@ -99,9 +106,21 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         }
 
         _changedWhileQuiet = false;
-        OnPropertyChanged(CountChangedArgs);
-        OnPropertyChanged(IndexerChangedArgs);
-        OnCollectionChanged(ResetArgs);
+        if (Gate is { } gate && !gate.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            OnPropertyChanged(CountChangedArgs);
+            OnPropertyChanged(IndexerChangedArgs);
+            OnCollectionChanged(ResetArgs);
+        }
+        finally
+        {
+            ExitGate();
+        }
     }
 
     /// <summary>Edits the collection until it holds the target sequence, replacing it outright when many positions differ.</summary>
@@ -119,7 +138,7 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         }
 
         differences += Math.Abs(target.Count - Count);
-        if (differences > ResetThreshold)
+        if (differences > ResetLimit)
         {
             ReplaceAll(target);
             return;
@@ -148,25 +167,100 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <param name="items">The replacement items.</param>
     internal void ReplaceAll(List<T> items)
     {
-        CheckReentrancy();
-        if (_readGate is not null)
+        EnterGate();
+        try
         {
-            lock (_readGate)
-            {
-                _readSnapshot = null;
-                ReplaceStorage(items);
-            }
+            ReplaceAllCore(items);
         }
-        else
+        finally
         {
-            ReplaceStorage(items);
+            ExitGate();
         }
-
-        ReportStorageChange(ResetArgs, countChanged: true);
     }
 
     /// <inheritdoc/>
     protected override void InsertItem(int index, T item)
+    {
+        EnterGate();
+        try
+        {
+            InsertCore(index, item);
+        }
+        finally
+        {
+            ExitGate();
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void RemoveItem(int index)
+    {
+        EnterGate();
+        try
+        {
+            RemoveCore(index);
+        }
+        finally
+        {
+            ExitGate();
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void SetItem(int index, T item)
+    {
+        EnterGate();
+        try
+        {
+            SetCore(index, item);
+        }
+        finally
+        {
+            ExitGate();
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void MoveItem(int oldIndex, int newIndex)
+    {
+        EnterGate();
+        try
+        {
+            MoveCore(oldIndex, newIndex);
+        }
+        finally
+        {
+            ExitGate();
+        }
+    }
+
+    /// <inheritdoc/>
+    protected override void ClearItems()
+    {
+        EnterGate();
+        try
+        {
+            ClearCore();
+        }
+        finally
+        {
+            ExitGate();
+        }
+    }
+
+    /// <summary>Starts a change, throwing <see cref="ObjectDisposedException"/> when the owner closed the gate so the drain applying it stops.</summary>
+    /// <exception cref="ObjectDisposedException">The gate is closed.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void EnterGate() => ObjectDisposedExceptionHelper.ThrowIf(Gate is { } gate && !gate.TryEnter(), this);
+
+    /// <summary>Ends a change started by <see cref="EnterGate"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ExitGate() => Gate?.Exit();
+
+    /// <summary>Inserts an item.</summary>
+    /// <param name="index">The index.</param>
+    /// <param name="item">The item.</param>
+    private void InsertCore(int index, T item)
     {
         if (_readGate is not null)
         {
@@ -198,8 +292,9 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         _changedWhileQuiet = true;
     }
 
-    /// <inheritdoc/>
-    protected override void RemoveItem(int index)
+    /// <summary>Removes an item.</summary>
+    /// <param name="index">The index.</param>
+    private void RemoveCore(int index)
     {
         if (_readGate is not null)
         {
@@ -232,8 +327,10 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         _changedWhileQuiet = true;
     }
 
-    /// <inheritdoc/>
-    protected override void SetItem(int index, T item)
+    /// <summary>Replaces an item.</summary>
+    /// <param name="index">The index.</param>
+    /// <param name="item">The item.</param>
+    private void SetCore(int index, T item)
     {
         if (_readGate is not null)
         {
@@ -266,8 +363,10 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         _changedWhileQuiet = true;
     }
 
-    /// <inheritdoc/>
-    protected override void MoveItem(int oldIndex, int newIndex)
+    /// <summary>Moves an item.</summary>
+    /// <param name="oldIndex">The old index.</param>
+    /// <param name="newIndex">The new index.</param>
+    private void MoveCore(int oldIndex, int newIndex)
     {
         if (_readGate is not null)
         {
@@ -303,8 +402,8 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         _changedWhileQuiet = true;
     }
 
-    /// <inheritdoc/>
-    protected override void ClearItems()
+    /// <summary>Removes every item.</summary>
+    private void ClearCore()
     {
         if (_readGate is not null)
         {
@@ -333,6 +432,27 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
 
         Items.Clear();
         _changedWhileQuiet = true;
+    }
+
+    /// <summary>Replaces every element with the supplied items and raises one reset notification.</summary>
+    /// <param name="items">The replacement items.</param>
+    private void ReplaceAllCore(List<T> items)
+    {
+        CheckReentrancy();
+        if (_readGate is not null)
+        {
+            lock (_readGate)
+            {
+                _readSnapshot = null;
+                ReplaceStorage(items);
+            }
+        }
+        else
+        {
+            ReplaceStorage(items);
+        }
+
+        ReportStorageChange(ResetArgs, countChanged: true);
     }
 
     /// <summary>Replaces the underlying items without raising events.</summary>

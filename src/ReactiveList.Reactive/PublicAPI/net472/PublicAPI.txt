@@ -1173,6 +1173,7 @@ namespace ReactiveList.Reactive.Views
     public sealed class GroupedReactiveView<T, TKey> : ReactiveList.Reactive.Views.IReactiveView<ReactiveList.Reactive.Views.GroupedReactiveView<T, TKey>, ReactiveList.Reactive.Core.ReactiveGroup<TKey, T>>, System.Collections.Generic.IReadOnlyDictionary<TKey, System.Collections.Generic.IReadOnlyList<T>>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where T : notnull where TKey : notnull
     {
         public GroupedReactiveView(ReactiveList.Reactive.Collections.IReactiveList<T> source, System.Func<T, TKey> keySelector, System.Reactive.Concurrency.IScheduler scheduler, System.TimeSpan throttle) { }
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Core.ReactiveGroup<TKey, T>> Groups { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Core.ReactiveGroup<TKey, T>> Items { get; }

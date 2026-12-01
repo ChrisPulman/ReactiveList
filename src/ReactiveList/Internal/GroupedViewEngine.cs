@@ -25,7 +25,10 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     private readonly Dictionary<TKey, GroupSlot<TKey, T>> _slots = [];
 
     /// <summary>The observable collection backing the public group view.</summary>
-    private readonly ObservableCollection<ReactiveGroup<TKey, T>> _groupCollection = [];
+    private readonly BatchObservableCollection<ReactiveGroup<TKey, T>> _groupCollection;
+
+    /// <summary>Whether the batch being applied is larger than <see cref="ResetLimit"/> and is applied silently.</summary>
+    private bool _quietBatch;
 
     /// <summary>Initializes a new instance of the <see cref="GroupedViewEngine{T, TKey}"/> class.</summary>
     /// <param name="source">The source to group.</param>
@@ -36,9 +39,19 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
 
         _keySelector = keySelector;
         _pump = new(source);
+        _groupCollection = new() { Gate = _pump.Gate };
         Groups = new(_groupCollection);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
-        MirrorReset();
+        try
+        {
+            MirrorReset();
+        }
+        catch
+        {
+            // The constructor throws, so nobody else can dispose the source subscription.
+            _pump.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
@@ -49,6 +62,9 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
 
     /// <summary>Gets the read-only group collection.</summary>
     internal ReadOnlyObservableCollection<ReactiveGroup<TKey, T>> Groups { get; }
+
+    /// <summary>Gets or sets the batch size above which one applied batch raises a single reset on each changed collection instead of one notification per change.</summary>
+    internal int ResetLimit { get; set; } = int.MaxValue;
 
     /// <summary>Gets the number of groups.</summary>
     internal int Count => _slots.Count;
@@ -64,12 +80,34 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void BatchStarted(int size)
     {
+        if (size <= ResetLimit)
+        {
+            return;
+        }
+
+        _quietBatch = true;
+        _groupCollection.BeginQuiet();
+        foreach (var slot in _slots.Values)
+        {
+            slot.Items.BeginQuiet();
+        }
     }
 
     /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void BatchEnded()
     {
+        if (!_quietBatch)
+        {
+            return;
+        }
+
+        _quietBatch = false;
+        foreach (var slot in _slots.Values)
+        {
+            slot.Items.EndBatch();
+        }
+
+        _groupCollection.EndBatch();
     }
 
     /// <inheritdoc/>
@@ -155,7 +193,7 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Start(TimeSpan throttle, ISequencer scheduler) => _pump.Start(this, throttle, scheduler);
+    internal void Start(TimeSpan throttle, ISequencer scheduler) => _pump.Start(this, throttle, scheduler, coverSubscriptionGap: true);
 
     /// <summary>Rebuilds the groups from the live source on the calling thread.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -257,7 +295,12 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
         var key = _keySelector(item);
         if (!_slots.TryGetValue(key, out var slot))
         {
-            ObservableCollection<T> members = [];
+            BatchObservableCollection<T> members = new() { Gate = _pump.Gate };
+            if (_quietBatch)
+            {
+                members.BeginQuiet();
+            }
+
             slot = new(key, members, new(key, members));
             _slots[key] = slot;
             _groupCollection.Add(slot.Group);

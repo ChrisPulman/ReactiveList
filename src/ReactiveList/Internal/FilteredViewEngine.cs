@@ -25,6 +25,15 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <summary>The filter waiting to be applied by the next drain.</summary>
     private Func<T, bool>? _pendingFilter;
 
+    /// <summary>Whether a batch of structural changes is being applied.</summary>
+    private bool _inBatch;
+
+    /// <summary>The mirror index of the last removal in the batch, or -1 when there is none.</summary>
+    private int _cursorIndex = -1;
+
+    /// <summary>The number of included items before <see cref="_cursorIndex"/>.</summary>
+    private int _cursorPosition;
+
     /// <summary>Initializes a new instance of the <see cref="FilteredViewEngine{T}"/> class.</summary>
     /// <param name="source">The source to project.</param>
     /// <param name="filter">The initial filter.</param>
@@ -34,10 +43,19 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
 
         _filter = filter;
         _pump = new(source);
-        Filtered = [];
+        Filtered = new() { Gate = _pump.Gate };
         Items = new(Filtered);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Filtered);
-        MirrorReset();
+        try
+        {
+            MirrorReset();
+        }
+        catch
+        {
+            // The constructor throws, so nobody else can dispose the source subscription.
+            _pump.Dispose();
+            throw;
+        }
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
@@ -61,16 +79,29 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void BatchStarted(int size) => Filtered.BeginBatch(size);
+    public void BatchStarted(int size)
+    {
+        _inBatch = true;
+        _cursorIndex = -1;
+        Filtered.BeginBatch(size);
+    }
 
     /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void BatchEnded() => Filtered.EndBatch();
+    public void BatchEnded()
+    {
+        _inBatch = false;
+        _cursorIndex = -1;
+        Filtered.EndBatch();
+    }
 
     /// <inheritdoc/>
     public void ItemsInserted(int index, int count)
     {
+        _cursorIndex = -1;
         _flags.InsertRange(index, new bool[count]);
+
+        // Every flag in the inserted range is still clear, so each included item lands right after the previous one.
+        var position = IncludedBefore(index);
         for (var i = index; i < index + count; i++)
         {
             var item = Buffer.Items[i];
@@ -79,9 +110,9 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
                 continue;
             }
 
-            var position = IncludedBefore(i);
             _flags[i] = true;
             Filtered.Insert(position, item);
+            position++;
         }
     }
 
@@ -90,7 +121,7 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     {
         if (_flags[index])
         {
-            Filtered.RemoveAt(IncludedBefore(index));
+            Filtered.RemoveAt(PositionForRemoval(index));
         }
 
         _flags.RemoveAt(index);
@@ -181,7 +212,7 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <param name="scheduler">The scheduler that applies changes.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Start(TimeSpan throttle, ISequencer scheduler) =>
-        _pump.Start(this, throttle, scheduler, ApplyQueuedChanges, HasQueuedChanges);
+        _pump.Start(this, throttle, scheduler, ApplyQueuedChanges, HasQueuedChanges, coverSubscriptionGap: true);
 
     /// <summary>Rebuilds the projection from the live source on the calling thread.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -205,6 +236,32 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <returns><see langword="true"/> when a filter is waiting.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private bool HasQueuedChanges() => Volatile.Read(ref _pendingFilter) is not null;
+
+    /// <summary>Gets the projection position of an item being removed, resuming from the previous removal of the same batch.</summary>
+    /// <param name="index">The mirror index of the removed item.</param>
+    /// <returns>The projection position of the first included item at or after the index.</returns>
+    private int PositionForRemoval(int index)
+    {
+        if (!_inBatch)
+        {
+            return IncludedBefore(index);
+        }
+
+        // Removing at an index leaves the flags before it untouched, so the count before the last removal still holds.
+        var resume = _cursorIndex >= 0 && index >= _cursorIndex;
+        var position = resume ? _cursorPosition : IncludedBefore(index);
+        for (var i = resume ? _cursorIndex : index; i < index; i++)
+        {
+            if (_flags[i])
+            {
+                position++;
+            }
+        }
+
+        _cursorIndex = index;
+        _cursorPosition = position;
+        return position;
+    }
 
     /// <summary>Counts the projected items that precede a mirror index.</summary>
     /// <param name="index">The mirror index.</param>
@@ -277,7 +334,7 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
             }
         }
 
-        if (flips > BatchObservableCollection<T>.ResetThreshold)
+        if (flips > Filtered.ResetLimit)
         {
             _flags.Clear();
             _flags.AddRange(newFlags);

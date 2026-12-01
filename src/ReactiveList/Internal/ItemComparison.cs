@@ -75,6 +75,21 @@ internal static class ItemComparison
     /// <returns>The matching index, or -1.</returns>
     internal static int FindLastIndex<T>(IList<T> items, T item)
     {
+        if (typeof(T).IsValueType && item is not IEquatable<T>)
+        {
+            // The default comparer boxes its argument on every call for a struct such as KeyValuePair, so box the target once.
+            object boxed = item!;
+            for (var i = items.Count - 1; i >= 0; i--)
+            {
+                if (items[i]!.Equals(boxed))
+                {
+                    return i;
+                }
+            }
+
+            return -1;
+        }
+
         var equalIndex = -1;
         for (var i = items.Count - 1; i >= 0; i--)
         {
