@@ -54,7 +54,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     private readonly SynchronizationContext? _syncContext;
 
     /// <summary>The channel used to queue collection notifications.</summary>
-    private Channel<CacheNotify<TItem>>? _eventChannel;
+    private Channel<QueuedNotification>? _eventChannel;
 
     /// <summary>The lazily initialized gate protecting event processor startup.</summary>
     private Lock? _eventGate;
@@ -85,6 +85,9 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
 
     /// <summary>The collection version incremented by each emitted change.</summary>
     private long _version;
+
+    /// <summary>The version of the notification the reader is delivering right now.</summary>
+    private long _deliveringVersion;
 
     /// <summary>Initializes a new instance of the <see cref="QuaternaryBase{TItem, TValue}"/> class.</summary>
     /// <remarks>This constructor captures the current synchronization context, which is typically associated
@@ -138,6 +141,14 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <remarks>This property can be used for efficient change detection without acquiring locks.
     /// The version is incremented atomically using <see cref="Interlocked.Increment(ref long)"/>.</remarks>
     public long Version => Interlocked.Read(ref _version);
+
+    /// <summary>Gets the version of the notification the background reader is delivering to observers right now.</summary>
+    /// <remarks>Only meaningful when read synchronously from inside an observer callback of <see cref="Stream"/>.</remarks>
+    internal long NotificationVersion
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _deliveringVersion);
+    }
 
     /// <summary>Gets a value indicating whether any secondary index is registered.</summary>
     internal bool HasIndices
@@ -235,12 +246,21 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
 
     /// <summary>Copies every item into a new array while holding all shard read locks.</summary>
     /// <returns>An array holding a consistent snapshot of the collection.</returns>
-    internal virtual TItem[] CopyToArray()
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal TItem[] CopyToArray() => CopyVersioned(out _);
+
+    /// <summary>Copies every item into a new array and reports the version that copy corresponds to.</summary>
+    /// <param name="version">The collection version at the moment of the copy.</param>
+    /// <returns>An array holding a consistent snapshot of the collection.</returns>
+    /// <remarks>Every mutation advances the version while it holds its shard write lock, so a copy taken under all read locks
+    /// contains exactly the changes whose notification version is at most <paramref name="version"/>.</remarks>
+    internal TItem[] CopyVersioned(out long version)
     {
         QuaternaryShardHelpers.EnterAllReadLocks(_locks);
         try
         {
             ThrowIfDisposed();
+            version = Interlocked.Read(ref _version);
             var total = SumShardCounts();
             if (total == 0)
             {
@@ -248,21 +268,27 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             }
 
             var result = new TItem[total];
-            var offset = 0;
-            for (var i = 0; i < FixedShardCount; i++)
-            {
-                foreach (var item in BaseQuads[i])
-                {
-                    result[offset] = item;
-                    offset++;
-                }
-            }
-
+            CopyShardsLocked(result);
             return result;
         }
         finally
         {
             QuaternaryShardHelpers.ExitAllReadLocks(_locks);
+        }
+    }
+
+    /// <summary>Copies every shard into <paramref name="destination"/>; call while all shard read locks are held.</summary>
+    /// <param name="destination">An array with room for every item.</param>
+    internal virtual void CopyShardsLocked(TItem[] destination)
+    {
+        var offset = 0;
+        for (var i = 0; i < FixedShardCount; i++)
+        {
+            foreach (var item in BaseQuads[i])
+            {
+                destination[offset] = item;
+                offset++;
+            }
         }
     }
 
@@ -273,13 +299,13 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void PublishLocked(CacheAction action, TItem? item, TItem? previous = default)
     {
-        _ = Interlocked.Increment(ref _version);
+        var version = Interlocked.Increment(ref _version);
         if (!HasChangeObservers())
         {
             return;
         }
 
-        Enqueue(new(action, item, null, -1, -1, previous));
+        Enqueue(new(action, item, null, -1, -1, previous), version);
     }
 
     /// <summary>Queues a batch notification that copies <paramref name="items"/>; call while the shard locks are held.</summary>
@@ -288,21 +314,22 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void PublishBatchLocked(CacheAction action, ReadOnlySpan<TItem> items)
     {
-        _ = Interlocked.Increment(ref _version);
+        var version = Interlocked.Increment(ref _version);
         if (!HasChangeObservers())
         {
             return;
         }
 
-        PublishOwnedBatch(action, items.ToArray());
+        PublishOwnedBatch(action, items.ToArray(), version);
     }
 
     /// <summary>Queues a batch notification that takes ownership of <paramref name="items"/>; call while the shard lock is held.</summary>
     /// <param name="action">The cache action type.</param>
     /// <param name="items">The exactly sized array of items to publish.</param>
+    /// <param name="version">The collection version the change produced.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void PublishOwnedBatch(CacheAction action, TItem[] items) =>
-        Enqueue(new(action, default, new(items, items.Length, ReturnToPool: false)));
+    internal void PublishOwnedBatch(CacheAction action, TItem[] items, long version) =>
+        Enqueue(new(action, default, new(items, items.Length, ReturnToPool: false)), version);
 
     /// <summary>Advances the version without queuing anything.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -314,10 +341,10 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <param name="count">The number of valid items in <paramref name="items"/>.</param>
     internal void PublishOwnedBatchLocked(CacheAction action, TItem[] items, int count)
     {
-        _ = Interlocked.Increment(ref _version);
+        var version = Interlocked.Increment(ref _version);
         if (HasChangeObservers())
         {
-            PublishOwnedBatch(action, count == items.Length ? items : items.AsSpan(0, count).ToArray());
+            PublishOwnedBatch(action, count == items.Length ? items : items.AsSpan(0, count).ToArray(), version);
         }
     }
 
@@ -416,10 +443,10 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void Emit(CacheAction action, TItem? item, PooledBatch<TItem>? batch)
     {
-        _ = Interlocked.Increment(ref _version);
+        var version = Interlocked.Increment(ref _version);
         if (HasChangeObservers())
         {
-            Enqueue(new(action, item, batch));
+            Enqueue(new(action, item, batch), version);
         }
         else
         {
@@ -482,10 +509,10 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     protected void EmitOwnedBatchRemoved(TItem[] items, int count)
     {
-        _ = Interlocked.Increment(ref _version);
+        var version = Interlocked.Increment(ref _version);
         if (HasChangeObservers())
         {
-            PublishOwnedBatch(CacheAction.BatchRemoved, count == items.Length ? items : items.AsSpan(0, count).ToArray());
+            PublishOwnedBatch(CacheAction.BatchRemoved, count == items.Length ? items : items.AsSpan(0, count).ToArray(), version);
         }
 
         RaisePropertyChanged();
@@ -670,24 +697,27 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
 
     /// <summary>Queues a notification for the background reader.</summary>
     /// <param name="notification">The notification to queue.</param>
-    private void Enqueue(CacheNotify<TItem> notification)
+    /// <param name="version">The collection version the change produced.</param>
+    private void Enqueue(CacheNotify<TItem> notification, long version)
     {
         var channel = Volatile.Read(ref _eventChannel);
-        _ = channel?.Writer.TryWrite(notification);
+        _ = channel?.Writer.TryWrite(new(notification, version));
     }
 
     /// <summary>Reads queued notifications until the channel completes, then completes the pipeline.</summary>
     /// <param name="channel">The channel to drain.</param>
     /// <param name="pipeline">The signal feeding the observers.</param>
     /// <returns>A task that completes when the collection is disposed and the queue is drained.</returns>
-    private async Task ProcessEventsAsync(Channel<CacheNotify<TItem>> channel, Signal<CacheNotify<TItem>> pipeline)
+    private async Task ProcessEventsAsync(Channel<QueuedNotification> channel, Signal<CacheNotify<TItem>> pipeline)
     {
         var reader = channel.Reader;
         while (await reader.WaitToReadAsync(CancellationToken.None).ConfigureAwait(false))
         {
-            while (reader.TryRead(out var notification))
+            while (reader.TryRead(out var queued))
             {
-                DeliverToObservers(pipeline, notification);
+                // Observers run synchronously on this reader, so they can read the version of the notification they are handling.
+                Volatile.Write(ref _deliveringVersion, queued.Version);
+                DeliverToObservers(pipeline, queued.Notification);
                 var handler = Volatile.Read(ref _collectionChanged);
                 if (handler is not null)
                 {
@@ -768,7 +798,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
                 return false;
             }
 
-            var channel = Channel.CreateUnbounded<CacheNotify<TItem>>(
+            var channel = Channel.CreateUnbounded<QueuedNotification>(
                 new UnboundedChannelOptions { SingleReader = true, SingleWriter = false, AllowSynchronousContinuations = false });
             Signal<CacheNotify<TItem>> pipeline = new();
             Volatile.Write(ref _pipeline, pipeline);
@@ -785,7 +815,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <param name="count">The number of elements from the start of <paramref name="items"/> to emit.</param>
     private void EmitListBatch(CacheAction action, IList<TItem> items, int count)
     {
-        _ = Interlocked.Increment(ref _version);
+        var version = Interlocked.Increment(ref _version);
         if (HasChangeObservers())
         {
             var copy = new TItem[count];
@@ -794,11 +824,16 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
                 copy[i] = items[i];
             }
 
-            PublishOwnedBatch(action, copy);
+            PublishOwnedBatch(action, copy, version);
         }
 
         RaisePropertyChanged();
     }
+
+    /// <summary>A queued notification together with the collection version its change produced.</summary>
+    /// <param name="Notification">The notification.</param>
+    /// <param name="Version">The version after the change.</param>
+    private readonly record struct QueuedNotification(CacheNotify<TItem> Notification, long Version);
 
     /// <summary>The observable returned by <see cref="Stream"/>.</summary>
     /// <param name="owner">The collection that publishes the notifications.</param>

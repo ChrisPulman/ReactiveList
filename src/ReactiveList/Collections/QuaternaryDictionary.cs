@@ -135,10 +135,11 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             ref var valueRef = ref Quads[idx].GetValueRefOrAddDefault(key, out var exists);
             if (exists)
             {
-                IndexRemoved(valueRef!);
+                var previous = valueRef!;
+                IndexRemoved(previous);
                 valueRef = value;
                 IndexAdded(value);
-                PublishLocked(CacheAction.Updated, new(key, value));
+                PublishLocked(CacheAction.Updated, new(key, value), new(key, previous));
             }
             else
             {
@@ -528,27 +529,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     }
 
     /// <inheritdoc/>
-    internal override KeyValuePair<TKey, TValue>[] CopyToArray()
-    {
-        QuaternaryShardHelpers.EnterAllReadLocks(Locks);
-        try
-        {
-            ThrowIfDisposed();
-            var total = SumShardCounts();
-            if (total == 0)
-            {
-                return [];
-            }
-
-            var result = new KeyValuePair<TKey, TValue>[total];
-            FillLocked(result, 0);
-            return result;
-        }
-        finally
-        {
-            QuaternaryShardHelpers.ExitAllReadLocks(Locks);
-        }
-    }
+    internal override void CopyShardsLocked(KeyValuePair<TKey, TValue>[] destination) => FillLocked(destination, 0);
 
     /// <summary>Calculates the shard index for the specified key.</summary>
     /// <param name="key">The key for which to determine the shard index. Must not be null.</param>
