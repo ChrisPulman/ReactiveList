@@ -70,7 +70,10 @@ public class LiveQueryResetLimitTests
         await Assert.That(Snapshot(actions)).DoesNotContain(NotifyCollectionChangedAction.Reset);
 
         source.AddRange(SmallBatch, LargeBatch);
-        await TestWaitHelpers.WaitUntilAsync(() => view.Count == SmallBatch + LargeBatch);
+
+        // A sharded source delivers on its own thread, and the view holds its new items before it raises the event.
+        await TestWaitHelpers.WaitUntilAsync(() =>
+            view.Count == SmallBatch + LargeBatch && Snapshot(actions).Contains(NotifyCollectionChangedAction.Reset));
         await Assert.That(Snapshot(actions).Count(static a => a == NotifyCollectionChangedAction.Reset)).IsEqualTo(1);
     }
 
