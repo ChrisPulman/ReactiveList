@@ -66,11 +66,7 @@ public class ReactiveViewFuzzTests
                     ViewFuzzSupport.Apply(list, op);
                 }
 
-                list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
-
-                var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
-                await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
+                await AssertAfterDrainAsync(list, view);
             },
             iter: Iterations,
             threads: 1);
@@ -93,11 +89,7 @@ public class ReactiveViewFuzzTests
                     ViewFuzzSupport.Apply(list, op);
                 }
 
-                list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
-
-                var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
-                await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
+                await AssertAfterDrainAsync(list, view);
             },
             iter: ThrottledIterations,
             threads: 1);
@@ -120,11 +112,7 @@ public class ReactiveViewFuzzTests
                     ViewFuzzSupport.Apply(list, op);
                 }
 
-                list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
-
-                var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
-                await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
+                await AssertAfterDrainAsync(list, view);
             },
             iter: Iterations,
             threads: 1);
@@ -182,4 +170,16 @@ public class ReactiveViewFuzzTests
             },
             iter: Iterations,
             threads: 1);
+
+    /// <summary>Compares the view and its source after every mutation through the sentinel.</summary>
+    /// <param name="list">The source.</param>
+    /// <param name="view">The view.</param>
+    /// <returns>A task representing the asynchronous assertion.</returns>
+    private static async Task AssertAfterDrainAsync(QuaternaryList<int> list, ReactiveView<int> view)
+    {
+        var snapshot = await ViewFuzzSupport.CaptureAfterDrainAsync(view, view.Items, ViewFuzzSupport.Sentinel, () => list.Add(ViewFuzzSupport.Sentinel));
+        Array.Sort(snapshot);
+        var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
+        await Assert.That(snapshot).IsEquivalentTo(expected, CollectionOrdering.Matching);
+    }
 }

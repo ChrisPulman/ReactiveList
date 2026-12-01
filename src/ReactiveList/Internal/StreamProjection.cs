@@ -355,7 +355,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild() || settle)
             {
                 _ = Interlocked.Exchange(ref _resyncRequested, 0);
-                Resync(settle && !anomaly);
+                Resync(settle && !anomaly, anomaly);
                 changed = true;
             }
         }
@@ -383,6 +383,13 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
             changed = true;
             _appliedSinceCopy = true;
+
+            // Later changes cannot be published against an invalid projection. Their versions tell us which
+            // ones are already covered by the replacement snapshot.
+            if (anomaly && _source is IVersionedSnapshotSource<TSource>)
+            {
+                return true;
+            }
         }
 
         if (_droppedCovered)
@@ -414,7 +421,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>Rebuilds the projection from the source.</summary>
     /// <param name="confirming">Whether this copy only confirms an earlier one.</param>
-    private void Resync(bool confirming)
+    /// <param name="anomaly">Whether a notification could not be applied exactly.</param>
+    private void Resync(bool confirming, bool anomaly)
     {
         if (_rules.Snapshot is not { } snapshot)
         {
@@ -422,7 +430,15 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         }
 
         var result = snapshot();
-        Target.ReconcileTo(result.Items);
+        if (anomaly && _source is IVersionedSnapshotSource<TSource>)
+        {
+            Target.ReplaceAll(result.Items);
+        }
+        else
+        {
+            Target.ReconcileTo(result.Items);
+        }
+
         _sourceCount = result.SourceCount;
         _covered = result.Version;
         _appliedSinceCopy = false;

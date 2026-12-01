@@ -122,6 +122,43 @@ public class ViewIncrementalApplyTests
         await Assert.That(view.ResyncCount).IsEqualTo(baseline);
     }
 
+    /// <summary>A drain does not publish a later add on top of the stale contents from before an edit.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task QuaternaryList_CoalescedEditAndAdd_PublishesConsistentSnapshot()
+    {
+        using var list = new QuaternaryList<int>();
+        list.AddRange(Initial);
+        var scheduler = new QueuedDrain();
+        using var view = ((IReactiveSource<int>)list).CreateView(static _ => true, scheduler, 0);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(TestWaitHelpers.DefaultTimeoutMilliseconds));
+        var addDelivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = list.VersionedStream.Subscribe(change =>
+        {
+            if (change.Notification.Item == ViewFuzzSupport.Sentinel)
+            {
+                _ = addDelivered.TrySetResult();
+            }
+        });
+
+        int[]? firstSnapshotWithAdd = null;
+        ((INotifyCollectionChanged)view.Items).CollectionChanged += (_, _) =>
+        {
+            if (firstSnapshotWithAdd is null && view.Items.Contains(ViewFuzzSupport.Sentinel))
+            {
+                firstSnapshotWithAdd = ViewFuzzSupport.Sorted(view.Items);
+            }
+        };
+
+        list.Edit(static items => items.Clear());
+        list.Add(ViewFuzzSupport.Sentinel);
+        await addDelivered.Task.WaitAsync(timeout.Token);
+        scheduler.RunAll();
+
+        await Assert.That(firstSnapshotWithAdd).IsEquivalentTo([ViewFuzzSupport.Sentinel], CollectionOrdering.Matching);
+        await Assert.That(view.Items).IsEquivalentTo([ViewFuzzSupport.Sentinel], CollectionOrdering.Matching);
+    }
+
     /// <summary>Adds and removes a run of values one at a time.</summary>
     /// <param name="list">The list to write to.</param>
     /// <param name="start">The first value.</param>
@@ -144,4 +181,62 @@ public class ViewIncrementalApplyTests
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Task SettleAsync(ReactiveView<int> view, IReactiveSource<int> source) =>
         ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Sorted(view.Items).SequenceEqual(ViewFuzzSupport.Sorted(source.ToArray().Where(ViewFuzzSupport.Passes))));
+
+    /// <summary>Holds scheduled drains until the source reader has delivered every change of interest.</summary>
+    private sealed class QueuedDrain : ISequencer
+    {
+#if REACTIVELIST_REACTIVE
+        /// <summary>The callbacks queued by the source reader.</summary>
+        private readonly System.Collections.Concurrent.ConcurrentQueue<Action> _work = new();
+
+        /// <inheritdoc/>
+        public DateTimeOffset Now => Sequencer.Immediate.Now;
+
+        /// <inheritdoc/>
+        public IDisposable Schedule<TState>(TState state, Func<ISequencer, TState, IDisposable> action)
+        {
+            var ticket = new System.Reactive.Disposables.SingleAssignmentDisposable();
+            _work.Enqueue(() => ticket.Disposable = action(this, state));
+            return ticket;
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IDisposable Schedule<TState>(TState state, TimeSpan dueTime, Func<ISequencer, TState, IDisposable> action) => Schedule(state, action);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IDisposable Schedule<TState>(TState state, DateTimeOffset dueTime, Func<ISequencer, TState, IDisposable> action) => Schedule(state, action);
+#else
+        /// <summary>The work items queued by the source reader.</summary>
+        private readonly System.Collections.Concurrent.ConcurrentQueue<IWorkItem> _work = new();
+
+        /// <inheritdoc/>
+        public DateTimeOffset Now => Sequencer.Immediate.Now;
+
+        /// <inheritdoc/>
+        public long Timestamp => Sequencer.Immediate.Timestamp;
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Schedule(IWorkItem item) => _work.Enqueue(item);
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Schedule(IWorkItem item, long dueTimestamp) => Schedule(item);
+#endif
+
+        /// <summary>Executes the queued drains.</summary>
+        internal void RunAll()
+        {
+            while (_work.TryDequeue(out var item))
+            {
+#if REACTIVELIST_REACTIVE
+                item();
+#else
+                item.Execute();
+#endif
+            }
+        }
+    }
 }
