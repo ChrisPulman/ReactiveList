@@ -66,6 +66,9 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <summary>The number of reusable entries in the free list.</summary>
     private int _freeCount;
 
+    /// <summary>The pair count, published as one value for readers that hold no lock.</summary>
+    private int _publishedCount;
+
     /// <summary>Initializes a new instance of the <see cref="QuadDictionary{TKey, TValue}"/> class with default settings.</summary>
     /// <remarks>This constructor creates an empty QuadDictionary using default configuration values. Use this
     /// overload when no custom comparer or options are required.</remarks>
@@ -105,12 +108,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     internal int VolatileCount
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get
-        {
-            // The entry count is read first: a clear in between can only make the result larger, never negative.
-            var used = Volatile.Read(ref _entryIndex);
-            return used - Volatile.Read(ref _freeCount);
-        }
+        get => Volatile.Read(ref _publishedCount);
     }
 
     /// <summary>Gets or sets the value associated with the specified key.</summary>
@@ -284,6 +282,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
                 entry.SetNext(FreeListSentinel - _freeList);
                 _freeList = index;
                 _freeCount++;
+                PublishCount();
 
                 return true;
             }
@@ -310,10 +309,10 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
             _entries.AsSpan(0, _entryIndex).Clear();
         }
 
-        // Reset the free count first so a reader that holds no lock never sees a negative count.
         _freeList = -1;
         _freeCount = 0;
         _entryIndex = 0;
+        PublishCount();
     }
 
     /// <summary>Ensures that the dictionary can hold up to the specified number of entries without resizing.</summary>
@@ -469,12 +468,22 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
             index = _entryIndex++;
         }
 
+        PublishCount();
+
         ref var newEntry = ref _entries[index];
         newEntry.Initialize(hashCode, key, default, bucket - 1);
         bucket = index + 1;
 
         return ref Entry.ValueRef(ref newEntry);
     }
+
+    /// <summary>Publishes the pair count for readers that hold no lock.</summary>
+    /// <remarks>
+    /// A lock-free reader cannot subtract the free count from the entry position itself: a writer can change
+    /// both between the two reads, which can give a negative count.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void PublishCount() => Volatile.Write(ref _publishedCount, _entryIndex - _freeCount);
 
     /// <summary>Doubles the capacity of the internal entries array to accommodate additional elements.</summary>
     /// <remarks>The new capacity is rounded up to the next power of two to optimize memory usage and
