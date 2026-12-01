@@ -489,18 +489,6 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-    /// <summary>Counts how often each item occurs, per shard.</summary>
-    /// <param name="shardIndex">The shard the item belongs to.</param>
-    /// <param name="item">The item to count.</param>
-    /// <param name="counts">The per-shard count dictionaries, created on demand.</param>
-    /// <param name="capacity">The capacity for a dictionary created by this call.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void AddRemoveCount(int shardIndex, T item, Dictionary<T, int>?[] counts, int capacity)
-    {
-        var shardCounts = counts[shardIndex] ??= [with(capacity)];
-        DictionaryCompat.Increment(shardCounts, item);
-    }
-
     /// <summary>Calculates the shard index for the specified item based on its hash code.</summary>
     /// <param name="item">The item for which to compute the shard index. Can be null.</param>
     /// <returns>An integer representing the zero-based index of the shard to which the item is assigned.</returns>
@@ -704,62 +692,64 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             return 0;
         }
 
-        // Sizing each per-shard dictionary up front avoids the intermediate arrays a growing dictionary allocates.
-        Span<int> shardTotals = stackalloc int[QuaternaryCore.FixedShardCount];
-        shardTotals.Clear();
-        for (var i = 0; i < items.Length; i++)
-        {
-            shardTotals[GetShardIndex(items[i])]++;
-        }
-
-        var counts = new Dictionary<T, int>?[QuaternaryCore.FixedShardCount];
-        for (var i = 0; i < items.Length; i++)
-        {
-            var shard = GetShardIndex(items[i]);
-            AddRemoveCount(shard, items[i], counts, shardTotals[shard]);
-        }
-
+        // The counts live in pooled arrays, and only the shards that can hold a requested item are scanned.
+        var counts = PooledItemCounts<T>.Create(items.Length);
         var removed = 0;
         var notify = false;
         Exception? failure = null;
         try
         {
-            QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
+            var shardMask = 0;
+            for (var i = 0; i < items.Length; i++)
+            {
+                counts.Add(items[i]);
+                shardMask |= 1 << GetShardIndex(items[i]);
+            }
+
             try
             {
-                QuaternaryCore.ThrowIfDisposed(_state);
-                var before = QuaternaryCore.SumShardCounts(_state);
+                QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
                 try
                 {
-                    removed = RemoveCountedItemsLocked(counts, items.Length, out failure);
+                    QuaternaryCore.ThrowIfDisposed(_state);
+                    var before = QuaternaryCore.SumShardCounts(_state);
+                    try
+                    {
+                        removed = RemoveCountedItemsLocked(ref counts, shardMask, items.Length, out failure);
+                    }
+                    finally
+                    {
+                        // Hashing a stored item runs user code, so a removal can stop part-way and still have changed the list.
+                        notify = QuaternaryCore.SumShardCounts(_state) != before && _state.DeferralDepth == 0;
+                    }
                 }
                 finally
                 {
-                    // Hashing a stored item runs user code, so a removal can stop part-way and still have changed the list.
-                    notify = QuaternaryCore.SumShardCounts(_state) != before && _state.DeferralDepth == 0;
+                    QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
                 }
             }
             finally
             {
-                QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
+                QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
             }
         }
         finally
         {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+            counts.Dispose();
         }
 
         QuaternaryCore.RethrowIfFailed(failure);
         return removed;
     }
 
-    /// <summary>Removes the counted items from every shard and publishes one notification; the caller holds all write locks.</summary>
-    /// <param name="counts">How many copies of each item to remove, per shard.</param>
+    /// <summary>Removes the counted items from the shards that can hold them and publishes one notification; the caller holds all write locks.</summary>
+    /// <param name="counts">How many copies of each item to remove.</param>
+    /// <param name="shardMask">A bit for every shard that can hold a requested item.</param>
     /// <param name="requested">The total number of copies requested.</param>
     /// <param name="failure">Receives the first exception a key selector threw while the indexes were updated, or <see langword="null"/>.</param>
     /// <returns>The number of items removed.</returns>
     /// <remarks>If user code throws part-way, the items removed so far are still counted, indexed and announced before the exception propagates.</remarks>
-    private int RemoveCountedItemsLocked(Dictionary<T, int>?[] counts, int requested, out Exception? failure)
+    private int RemoveCountedItemsLocked(ref PooledItemCounts<T> counts, int shardMask, int requested, out Exception? failure)
     {
         failure = null;
         var observed = QuaternaryCore.HasChangeObservers(_state);
@@ -770,7 +760,10 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         {
             for (var shard = 0; shard < QuaternaryCore.FixedShardCount; shard++)
             {
-                removed += RemoveCountedFromShard(shard, counts[shard], buffer, removed);
+                if ((shardMask & (1 << shard)) != 0)
+                {
+                    removed += _quads[shard].RemoveMatching(ref counts, buffer is null ? default : buffer.AsSpan(removed));
+                }
             }
         }
         finally
@@ -804,15 +797,6 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
 
         return QuaternaryCore.HasIndexes(_state) ? ArrayPool<T>.Shared.Rent(limit) : null;
     }
-
-    /// <summary>Removes the counted copies from one shard.</summary>
-    /// <param name="shard">The shard to process.</param>
-    /// <param name="shardCounts">The copies to remove from this shard, or <see langword="null"/> when none.</param>
-    /// <param name="buffer">The buffer receiving removed items, or <see langword="null"/>.</param>
-    /// <param name="offset">The buffer position at which this shard starts writing.</param>
-    /// <returns>The number of items removed from the shard.</returns>
-    private int RemoveCountedFromShard(int shard, Dictionary<T, int>? shardCounts, T[]? buffer, int offset) =>
-        shardCounts is null ? 0 : _quads[shard].RemoveMatching(shardCounts, buffer is null ? default : buffer.AsSpan(offset));
 
     /// <summary>Notifies the indexes of every removed item.</summary>
     /// <param name="buffer">The buffer holding the removed items, or <see langword="null"/>.</param>
