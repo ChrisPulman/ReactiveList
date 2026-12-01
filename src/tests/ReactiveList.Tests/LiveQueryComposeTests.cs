@@ -10,6 +10,9 @@ public class LiveQueryComposeTests
     /// <summary>The number of rows the sources hold.</summary>
     private const int RowCount = 12;
 
+    /// <summary>The number of rows the throttled view test removes.</summary>
+    private const int RowRemovals = TestData.TestValueFour;
+
     /// <summary>The number of distinct tags.</summary>
     private const int Tags = TestData.TestValueThree;
 
@@ -186,6 +189,27 @@ public class LiveQueryComposeTests
         list[1] = new(RowCount + 1, Tags - 1, Ranks - 1);
 
         await TestWaitHelpers.WaitUntilAsync(() => view.SequenceEqual(TotalOrder(list.ToArray()).Select(static r => r.Id)));
+    }
+
+    /// <summary>A view created with the default scheduler and throttle catches up with the source and settles on the final state.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DefaultThrottledView_SettlesOnTheFinalState()
+    {
+        using var list = new ReactiveList<LiveQueryRow>(Rows);
+        using var sharded = new QuaternaryList<LiveQueryRow>();
+        sharded.AddRange(Rows);
+        using var fromList = TotalOrder(list.Live).Take(TestData.TestValueFive).ToView();
+        using var fromSharded = TotalOrder(sharded.Live).Take(TestData.TestValueFive).ToView();
+
+        for (var i = 0; i < RowRemovals; i++)
+        {
+            list.RemoveAt(0);
+            _ = sharded.Remove(Rows[i]);
+        }
+
+        var expected = TotalOrder(list.ToArray()).Take(TestData.TestValueFive).Select(static r => r.Id).ToArray();
+        await TestWaitHelpers.WaitUntilAsync(() => Ids(fromList).SequenceEqual(expected) && Ids(fromSharded).SequenceEqual(expected));
     }
 
     /// <summary>Orders rows by rank and then by identity, which is a total order.</summary>

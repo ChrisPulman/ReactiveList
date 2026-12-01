@@ -15,6 +15,9 @@ public class LiveQueryConcurrencyTests
     /// <summary>The number of mutations each writer makes.</summary>
     private const int Rounds = 600;
 
+    /// <summary>The number of writes that must have completed before a dispose, so the writers are provably running.</summary>
+    private const int MinimumWritesBeforeDispose = 50;
+
     /// <summary>The number of identities each writer owns.</summary>
     private const int IdSpace = 10_000;
 
@@ -133,6 +136,8 @@ public class LiveQueryConcurrencyTests
 
         await Task.WhenAll(writers);
 
+        AssertSequenceIsValid(listCount.Values, Writers * Rounds);
+        AssertSequenceIsValid(quaternaryCount.Values, Writers * Rounds);
         await TestWaitHelpers.WaitUntilAsync(() => listCount.Last == list.ToArray().Count(static r => r.Tag != 0));
         await TestWaitHelpers.WaitUntilAsync(() => quaternaryCount.Last == quaternary.ToArray().Count(static r => r.Tag != 0));
         await TestWaitHelpers.WaitUntilAsync(() => quaternaryAny.Last == (quaternary.Count > 0));
@@ -158,17 +163,20 @@ public class LiveQueryConcurrencyTests
         disposables.Add(quaternary.Live.SelectMany(quaternaryCounter.Observe).Subscribe(new LiveQueryRecorder<int>()));
         disposables.Add(list.Live.Count().Subscribe(new LiveQueryRecorder<int>()));
         disposables.Add(quaternary.Live.Count().Subscribe(new LiveQueryRecorder<int>()));
+        var writes = new int[1];
         var writers = StartWriters(
             item =>
             {
                 list.Add(item);
                 quaternary.Add(item);
+                _ = Interlocked.Increment(ref writes[0]);
             },
             item =>
             {
                 _ = list.Remove(item);
                 _ = quaternary.Remove(item);
             });
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref writes[0]) >= MinimumWritesBeforeDispose);
 
         var disposer = Task.Run(() =>
         {
@@ -193,6 +201,7 @@ public class LiveQueryConcurrencyTests
         var count = new LiveQueryRecorder<int>();
         using var subscription = list.Live.Count().Subscribe(count);
         using var view = list.Live.OrderBy(static r => r.Rank).ToView(Sequencer.Immediate, 0);
+        var writes = 0;
         var writer = Task.Run(() =>
         {
             for (var i = 0; i < Rounds; i++)
@@ -200,6 +209,7 @@ public class LiveQueryConcurrencyTests
                 try
                 {
                     list.Add(new(i, 0, 0));
+                    _ = Interlocked.Increment(ref writes);
                 }
                 catch (ObjectDisposedException)
                 {
@@ -207,6 +217,7 @@ public class LiveQueryConcurrencyTests
                 }
             }
         });
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref writes) >= MinimumWritesBeforeDispose);
 
         list.Dispose();
         await writer;
@@ -239,6 +250,26 @@ public class LiveQueryConcurrencyTests
         };
 
         await Assert.That(act).ThrowsNothing();
+    }
+
+    /// <summary>Checks that every count a state stream published is a possible count and that no value repeats the one before it.</summary>
+    /// <param name="values">The published counts, in order.</param>
+    /// <param name="maximum">The most items that can ever match.</param>
+    /// <exception cref="InvalidOperationException">Thrown when a count is out of range or repeats.</exception>
+    private static void AssertSequenceIsValid(int[] values, int maximum)
+    {
+        for (var i = 0; i < values.Length; i++)
+        {
+            if (values[i] < 0 || values[i] > maximum)
+            {
+                throw new InvalidOperationException($"The count {values[i]} at position {i} is outside 0..{maximum}.");
+            }
+
+            if (i > 0 && values[i] == values[i - 1])
+            {
+                throw new InvalidOperationException($"The count {values[i]} repeats at position {i}.");
+            }
+        }
     }
 
     /// <summary>Starts writers that add and remove items they own.</summary>

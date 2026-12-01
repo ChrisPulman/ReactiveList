@@ -58,7 +58,7 @@ public sealed class LiveView<T> : IReadOnlyList<T>, INotifyCollectionChanged, IN
     public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)_core.Storage.CopySnapshot()).GetEnumerator();
 
     /// <summary>Forces a rebuild of the view from the source.</summary>
-    /// <remarks>Views over sharded collections repair themselves, so this has no effect for them.</remarks>
+    /// <remarks>Views over sharded collections rebuild from a fresh copy of the source, which runs the query's delegates over every item again.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Refresh() => _core.Refresh();
 
