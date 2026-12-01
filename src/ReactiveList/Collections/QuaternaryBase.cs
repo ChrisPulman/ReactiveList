@@ -65,6 +65,9 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <summary>The cached observable returned by <see cref="Stream"/>.</summary>
     private StreamSource? _stream;
 
+    /// <summary>The cached adapter returned by <see cref="VersionedSource"/>.</summary>
+    private QuaternaryVersionedSource<TItem, TValue>? _versionedSource;
+
     /// <summary>The currently registered collection-change handlers.</summary>
     private NotifyCollectionChangedEventHandler? _collectionChanged;
 
@@ -149,6 +152,9 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => Volatile.Read(ref _deliveringVersion);
     }
+
+    /// <summary>Gets an adapter that exposes <see cref="CopyVersioned(out long)"/> and <see cref="NotificationVersion"/> through the internal source interface.</summary>
+    internal IVersionedSnapshotSource<TItem> VersionedSource => Volatile.Read(ref _versionedSource) ?? CreateVersionedSource();
 
     /// <summary>Gets a value indicating whether any secondary index is registered.</summary>
     internal bool HasIndices
@@ -657,6 +663,14 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
 
             current = original;
         }
+    }
+
+    /// <summary>Creates and caches the versioned-source adapter.</summary>
+    /// <returns>The adapter.</returns>
+    private QuaternaryVersionedSource<TItem, TValue> CreateVersionedSource()
+    {
+        var created = new QuaternaryVersionedSource<TItem, TValue>(this);
+        return Interlocked.CompareExchange(ref _versionedSource, created, null) ?? created;
     }
 
     /// <summary>Creates and caches the stream observable.</summary>
