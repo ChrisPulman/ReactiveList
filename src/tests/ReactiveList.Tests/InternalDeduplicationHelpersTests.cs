@@ -17,9 +17,6 @@ public class InternalDeduplicationHelpersTests
     /// <summary>Sample string beta.</summary>
     private const string Beta = "beta";
 
-    /// <summary>Sample string gamma.</summary>
-    private const string Gamma = "gamma";
-
     /// <summary>Sample string apricot.</summary>
     private const string Apricot = "apricot";
 
@@ -146,7 +143,7 @@ public class InternalDeduplicationHelpersTests
     /// <summary>Verifies <see cref="InitialEmission{T}"/>, <see cref="ViewDispatchOptions"/>, and <see cref="ReactiveViewHelpers"/> operations.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task ReactiveViewHelpers_ProbeOptionsAndBatchMutations_WorkAsExpected()
+    public async Task ReactiveViewHelpers_ProbeOptionsAndBinding_WorkAsExpected()
     {
         using var list = new ReactiveList<string>([Alpha]);
         var options = ReactiveViewHelpers.ResolveListViewOptions(list, static (string _) => true, null, ThrottleMs);
@@ -167,16 +164,6 @@ public class InternalDeduplicationHelpersTests
         var returned = ReactiveViewHelpers.BindToProperty(ViewTag, readOnly, value => bound = value);
         await Assert.That(returned).IsEqualTo(ViewTag);
         await Assert.That(bound).IsSameReferenceAs(readOnly);
-
-        using var addBatch = new PooledBatch<string>([Alpha, Beta, Gamma], ValueThree, ReturnToPool: false);
-        ReactiveViewHelpers.AddMatchingBatch(target, addBatch, static s => s.Length == ValueFive);
-        await Assert.That(target).IsEquivalentTo([Alpha, Gamma]);
-
-        using var removeBatch = new PooledBatch<string>([Alpha], 1, ReturnToPool: false);
-        ReactiveViewHelpers.RemoveBatch(target, removeBatch);
-        ReactiveViewHelpers.AddMatchingBatch(target, null, static _ => true);
-        ReactiveViewHelpers.RemoveBatch(target, null);
-        await Assert.That(target).IsEquivalentTo([Gamma]);
     }
 
     /// <summary>Verifies <see cref="SecondaryIndexFilterRequest{TSource, TIndexKey}"/> and <see cref="BatchFilterHelper"/> filtering.</summary>

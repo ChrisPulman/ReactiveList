@@ -10,7 +10,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures building views over a populated <see cref="QuaternaryList{T}"/>, whose notifications arrive on a background pump.</summary>
 [MemoryDiagnoser]
-public sealed class QuaternaryViewCreateBenchmarks : IDisposable
+public class QuaternaryViewCreateBenchmarks : IDisposable
 {
     /// <summary>The name of the secondary index.</summary>
     private const string IndexName = "bucket";
@@ -68,7 +68,15 @@ public sealed class QuaternaryViewCreateBenchmarks : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
+    }
+
+    /// <summary>Releases the source.</summary>
+    /// <param name="disposing">Whether managed resources are released.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing || Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }

@@ -8,7 +8,7 @@ using ReactiveUI.Primitives.Concurrency;
 namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures <see cref="GroupedReactiveView{T, TKey}"/>.</summary>
-public sealed class GroupedReactiveViewBenchmarks : ReactiveViewBenchmarkBase
+public class GroupedReactiveViewBenchmarks : ReactiveViewBenchmarkBase
 {
     /// <inheritdoc/>
     protected override IDisposable CreateView(ReactiveList<int> source) =>

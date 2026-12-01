@@ -8,7 +8,7 @@ using ReactiveUI.Primitives.Concurrency;
 namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures <see cref="DynamicReactiveView{T}"/>.</summary>
-public sealed class DynamicReactiveViewBenchmarks : ReactiveViewBenchmarkBase
+public class DynamicReactiveViewBenchmarks : ReactiveViewBenchmarkBase
 {
     /// <inheritdoc/>
     protected override IDisposable CreateView(ReactiveList<int> source) =>

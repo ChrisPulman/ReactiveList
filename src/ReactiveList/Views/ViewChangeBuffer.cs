@@ -31,6 +31,15 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>Whether a batch notification was applied and the mirror has not been compared with the source since.</summary>
     private bool _verifyPending;
 
+    /// <summary>Whether more than one batch is unverified, which needs a full comparison instead of a range check.</summary>
+    private bool _verifyFull;
+
+    /// <summary>The first mirror index of the range inserted by the unverified batch.</summary>
+    private int _verifyStart;
+
+    /// <summary>The length of the range inserted by the unverified batch, or zero for a removal.</summary>
+    private int _verifyLength;
+
     /// <summary>Whether the buffer has been disposed.</summary>
     private bool _disposed;
 
@@ -113,6 +122,7 @@ internal sealed class ViewChangeBuffer<T>
 
         _appliedVersion = version;
         _verifyPending = false;
+        _verifyFull = false;
         Items.Clear();
         Items.AddRange(snapshot);
     }
@@ -134,6 +144,16 @@ internal sealed class ViewChangeBuffer<T>
             return;
         }
 
+        if (!_verifyFull && _source is IReadOnlyList<T> list && ConfirmsBatch(list))
+        {
+            if (version == _source.Version)
+            {
+                _verifyPending = false;
+            }
+
+            return;
+        }
+
         var snapshot = ViewSourceRules.ReadSource(_source);
         if (version != _source.Version)
         {
@@ -141,6 +161,7 @@ internal sealed class ViewChangeBuffer<T>
         }
 
         _verifyPending = false;
+        _verifyFull = false;
         if (MatchesMirror(snapshot))
         {
             return;
@@ -205,6 +226,7 @@ internal sealed class ViewChangeBuffer<T>
             CacheAction.Refreshed => ApplyRefreshed(notification, sink),
             CacheAction.Cleared => ApplyCleared(sink),
             CacheAction.BatchAdded => ApplyBatchAdded(notification, sink),
+            CacheAction.BatchRemoved => ApplyBatchRemoved(notification, sink),
             _ => false
         };
 
@@ -363,9 +385,100 @@ internal sealed class ViewChangeBuffer<T>
         }
 
         Items.InsertRange(index, new ArraySegment<T>(batch.Items, 0, batch.Count));
-        _verifyPending = true;
+        MarkUnverified(index, batch.Count);
         sink.ItemsInserted(index, batch.Count);
         return true;
+    }
+
+    /// <summary>Applies a range removal by removing each carried item from the mirror.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the batch carried its items and the mirror held every one.</returns>
+    private bool ApplyBatchRemoved<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (notification.Batch is not { } batch)
+        {
+            return false;
+        }
+
+        var ambiguous = false;
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var item = batch.Items[i];
+            var index = ItemComparison.FindIndex(Items, item);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            // The notification does not say which of several equal items left, so their order needs a full comparison.
+            ambiguous |= HasAnotherOccurrence(index, item);
+            Items.RemoveAt(index);
+            sink.ItemRemoved(index, item);
+        }
+
+        MarkUnverified(0, 0);
+        _verifyFull |= ambiguous;
+        return true;
+    }
+
+    /// <summary>Checks whether an item occurs again after an index.</summary>
+    /// <param name="index">The index of the occurrence already found.</param>
+    /// <param name="item">The item.</param>
+    /// <returns><see langword="true"/> when another occurrence follows.</returns>
+    private bool HasAnotherOccurrence(int index, T item)
+    {
+        for (var i = index + 1; i < Items.Count; i++)
+        {
+            if (ItemComparison.SameItem(Items[i], item))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Records that a batch was applied from a notification whose result has not been compared with the source.</summary>
+    /// <param name="start">The first mirror index the batch inserted.</param>
+    /// <param name="length">The number of items inserted, or zero for a removal.</param>
+    private void MarkUnverified(int start, int length)
+    {
+        _verifyFull = _verifyPending;
+        _verifyPending = true;
+        _verifyStart = start;
+        _verifyLength = length;
+    }
+
+    /// <summary>Checks the mirror size and the most recently inserted range against the source without copying it.</summary>
+    /// <param name="list">The source viewed as a list.</param>
+    /// <returns><see langword="true"/> when the size and the inserted range agree.</returns>
+    private bool ConfirmsBatch(IReadOnlyList<T> list)
+    {
+        try
+        {
+            if (list.Count != Items.Count)
+            {
+                return false;
+            }
+
+            for (var i = _verifyStart; i < _verifyStart + _verifyLength; i++)
+            {
+                if (!ItemComparison.SameItem(list[i], Items[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // The source shrank while it was being read, so the full comparison decides.
+            return false;
+        }
     }
 
     /// <summary>Finds the mirror index of an item, trusting the notification index when it still holds the item.</summary>
