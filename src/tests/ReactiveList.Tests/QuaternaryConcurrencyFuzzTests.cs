@@ -5,7 +5,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Stresses the quaternary collections from many threads and checks linearizability and quiescent consistency.</summary>
-public class QuaternaryConcurrencyFuzzTests
+public sealed class QuaternaryConcurrencyFuzzTests
 {
     /// <summary>The number of seeds each stress test tries.</summary>
     private const int SeedCount = 4;

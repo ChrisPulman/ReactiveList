@@ -5,7 +5,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Checks <see cref="SecondaryIndex{T, TKey}"/> against a multiset model using generated operation sequences.</summary>
-public class SecondaryIndexFuzzTests
+public sealed class SecondaryIndexFuzzTests
 {
     /// <summary>The key modulus of the direct index tests.</summary>
     private const int KeyModulus = IndexModelRun<int>.KeyModulus;

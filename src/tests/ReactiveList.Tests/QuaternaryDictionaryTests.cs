@@ -13,7 +13,7 @@ namespace ReactiveList.Tests;
 /// <remarks>These tests ensure that QuaternaryDictionary methods and properties behave as expected under various
 /// scenarios, including duplicate key handling, event notifications, and secondary value indexing. The tests are
 /// intended to validate the public API and observable behaviors of QuaternaryDictionary.</remarks>
-public class QuaternaryDictionaryTests
+public sealed class QuaternaryDictionaryTests
 {
     /// <summary>The second key used by dictionary test data.</summary>
     private const int SecondDictionaryKey = 2;

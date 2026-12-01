@@ -5,7 +5,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Verifies disposal, notification delivery, enumeration, and argument handling of the quaternary collections.</summary>
-public class QuaternaryLifecycleTests
+public sealed class QuaternaryLifecycleTests
 {
     /// <summary>The first sample value.</summary>
     private const int First = 1;

@@ -5,7 +5,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Verifies that readers racing writers never fail and that snapshots pair exactly with notification versions.</summary>
-public class QuaternaryReadRaceTests
+public sealed class QuaternaryReadRaceTests
 {
     /// <summary>The number of writer threads.</summary>
     private const int WriterCount = 4;

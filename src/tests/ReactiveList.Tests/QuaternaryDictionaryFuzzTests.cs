@@ -5,7 +5,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Checks <see cref="QuaternaryDictionary{TKey, TValue}"/> against a plain dictionary model using generated operation sequences.</summary>
-public class QuaternaryDictionaryFuzzTests
+public sealed class QuaternaryDictionaryFuzzTests
 {
     /// <summary>Verifies int keys against the model.</summary>
     /// <returns>A task representing the asynchronous test.</returns>

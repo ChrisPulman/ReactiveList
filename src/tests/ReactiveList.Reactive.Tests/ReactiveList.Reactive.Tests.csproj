@@ -55,6 +55,8 @@
     <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryTests.cs" Link="Shared\QuaternaryDictionaryTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryListTests.cs" Link="Shared\QuaternaryListTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryReadRaceTests.cs" Link="Shared\QuaternaryReadRaceTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryReplayTests.cs" Link="Shared\QuaternaryReplayTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDisposalNameTests.cs" Link="Shared\QuaternaryDisposalNameTests.cs" />
     <Compile Include="..\ReactiveList.Tests\CollidingItem.cs" Link="Shared\CollidingItem.cs" />
     <Compile Include="..\ReactiveList.Tests\FuzzOperation.cs" Link="Shared\FuzzOperation.cs" />
     <Compile Include="..\ReactiveList.Tests\FuzzSupport.cs" Link="Shared\FuzzSupport.cs" />

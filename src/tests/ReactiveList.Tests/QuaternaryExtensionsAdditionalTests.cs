@@ -10,7 +10,7 @@ namespace ReactiveList.Tests;
 /// Additional comprehensive tests for QuaternaryExtensions covering dynamic secondary index views
 /// using CreateViewBySecondaryIndex with observable keys.
 /// </summary>
-public class QuaternaryExtensionsAdditionalTests
+public sealed class QuaternaryExtensionsAdditionalTests
 {
     /// <summary>The expected number of items in a pair.</summary>
     private const int ExpectedPairCount = 2;

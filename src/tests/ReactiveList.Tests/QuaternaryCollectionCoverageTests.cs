@@ -7,7 +7,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Covers quaternary list, dictionary, and base notification paths that are not reached by the public API tests.</summary>
-public class QuaternaryCollectionCoverageTests
+public sealed class QuaternaryCollectionCoverageTests
 {
     /// <summary>The second collection value used by test data.</summary>
     private const int CollectionValueTwo = 2;
