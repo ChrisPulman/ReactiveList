@@ -13,6 +13,9 @@ namespace ReactiveList.Collections;
 /// </summary>
 /// <typeparam name="TKey">The type of keys in the dictionary. Must be non-nullable.</typeparam>
 /// <typeparam name="TValue">The type of values stored in the dictionary.</typeparam>
+/// <remarks>Enumeration, <see cref="QuaternaryBase{TItem, TValue}.ToArray"/>, <see cref="Keys"/> and <see cref="Values"/>
+/// work on a point-in-time copy, so a consumer can call back into the dictionary while enumerating. The callbacks given to
+/// <see cref="Edit"/> run while every shard is locked and must not call back into the dictionary.</remarks>
 [System.Diagnostics.DebuggerDisplay("QuaternaryDictionary: {Keys}")]
 [SkipLocalsInit]
 public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TKey, TValue>, TValue>, IQuaternaryDictionary<TKey, TValue>
@@ -21,8 +24,8 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <summary>The default view throttle interval in milliseconds.</summary>
     private const int DefaultThrottleMs = 50;
 
-    /// <summary>Initial capacity used for buffers that collect removed keys.</summary>
-    private const int InitialRemovalBufferSize = 64;
+    /// <summary>Initial capacity used for buffers that collect removed entries.</summary>
+    private const int InitialRemovalBufferSize = 16;
 
     /// <summary>Multiplier applied when a removal buffer grows.</summary>
     private const int CapacityGrowthFactor = 2;
@@ -32,19 +35,11 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
     /// <summary>Gets a collection containing all keys from the underlying quads.</summary>
     public ICollection<TKey> Keys =>
-        QuaternaryShardHelpers.CollectFromShardsReadLocked<QuadDictionary<TKey, TValue>, TKey>(
-            Locks,
-            Quads,
-            Count,
-            static (shard, list) => shard.CopyKeysTo(list));
+        CollectLocked<TKey>(static (shard, list) => shard.CopyKeysTo(list));
 
     /// <summary>Gets a collection containing all values from the underlying quads.</summary>
     public ICollection<TValue> Values =>
-        QuaternaryShardHelpers.CollectFromShardsReadLocked<QuadDictionary<TKey, TValue>, TValue>(
-            Locks,
-            Quads,
-            Count,
-            static (shard, list) => shard.CopyValuesTo(list));
+        CollectLocked<TValue>(static (shard, list) => shard.CopyValuesTo(list));
 
     /// <inheritdoc/>
     protected override IReadOnlyList<IQuad<KeyValuePair<TKey, TValue>>> BaseQuads => Quads;
@@ -102,14 +97,12 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         Locks[idx].EnterWriteLock();
         try
         {
+            ThrowIfDisposed();
             if (Quads[idx].TryAdd(key, value))
             {
-                if (!Indices.IsEmpty)
-                {
-                    NotifyIndicesAdded(value);
-                }
-
+                IndexAdded(value);
                 AddToCount(1);
+                PublishLocked(CacheAction.Added, new(key, value));
                 added = true;
             }
         }
@@ -120,7 +113,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
         if (added)
         {
-            Emit(CacheAction.Added, new(key, value));
+            RaisePropertyChanged();
         }
 
         return added;
@@ -133,39 +126,26 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     public void AddOrUpdate(TKey key, TValue value)
     {
         var idx = GetShard(key);
-        var action = CacheAction.Updated;
         Locks[idx].EnterWriteLock();
         try
         {
-            var dict = Quads[idx];
+            ThrowIfDisposed();
 
-            // Use direct ref access - avoids double lookup
-            ref var valueRef = ref dict.GetValueRefOrAddDefault(key, out var exists);
-            var hasIndices = !Indices.IsEmpty;
-
+            // Direct ref access avoids a second lookup.
+            ref var valueRef = ref Quads[idx].GetValueRefOrAddDefault(key, out var exists);
             if (exists)
             {
-                if (hasIndices)
-                {
-                    NotifyIndicesRemoved(valueRef!);
-                }
-
+                IndexRemoved(valueRef!);
                 valueRef = value;
-                if (hasIndices)
-                {
-                    NotifyIndicesAdded(value);
-                }
+                IndexAdded(value);
+                PublishLocked(CacheAction.Updated, new(key, value));
             }
             else
             {
                 valueRef = value;
-                if (hasIndices)
-                {
-                    NotifyIndicesAdded(value);
-                }
-
+                IndexAdded(value);
                 AddToCount(1);
-                action = CacheAction.Added;
+                PublishLocked(CacheAction.Added, new(key, value));
             }
         }
         finally
@@ -173,7 +153,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             Locks[idx].ExitWriteLock();
         }
 
-        Emit(action, new(key, value));
+        RaisePropertyChanged();
     }
 
     /// <summary>Removes the value with the specified key from the collection.</summary>
@@ -183,20 +163,16 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     public bool Remove(TKey key)
     {
         var idx = GetShard(key);
-        TValue? removedValue = default;
         var removed = false;
         Locks[idx].EnterWriteLock();
         try
         {
+            ThrowIfDisposed();
             if (Quads[idx].Remove(key, out var val))
             {
-                if (!Indices.IsEmpty)
-                {
-                    NotifyIndicesRemoved(val);
-                }
-
+                IndexRemoved(val);
                 AddToCount(-1);
-                removedValue = val;
+                PublishLocked(CacheAction.Removed, new(key, val));
                 removed = true;
             }
         }
@@ -207,7 +183,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
         if (removed)
         {
-            Emit(CacheAction.Removed, new(key, removedValue!));
+            RaisePropertyChanged();
         }
 
         return removed;
@@ -216,7 +192,37 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <summary>Removes the specified key/value pair from the collection.</summary>
     /// <param name="item">The key/value pair to remove.</param>
     /// <returns>true if removed; otherwise, false.</returns>
-    public bool Remove(KeyValuePair<TKey, TValue> item) => Contains(item) && Remove(item.Key);
+    /// <remarks>The pair is removed only when the stored value equals <paramref name="item"/>'s value; the check and removal are atomic.</remarks>
+    public bool Remove(KeyValuePair<TKey, TValue> item)
+    {
+        var idx = GetShard(item.Key);
+        var removed = false;
+        Locks[idx].EnterWriteLock();
+        try
+        {
+            ThrowIfDisposed();
+            if (Quads[idx].TryGetValue(item.Key, out var current)
+                && EqualityComparer<TValue>.Default.Equals(current, item.Value)
+                && Quads[idx].Remove(item.Key, out var val))
+            {
+                IndexRemoved(val);
+                AddToCount(-1);
+                PublishLocked(CacheAction.Removed, new(item.Key, val));
+                removed = true;
+            }
+        }
+        finally
+        {
+            Locks[idx].ExitWriteLock();
+        }
+
+        if (removed)
+        {
+            RaisePropertyChanged();
+        }
+
+        return removed;
+    }
 
     /// <summary>Attempts to retrieve the value associated with the specified key.</summary>
     /// <param name="key">The key whose value to retrieve.</param>
@@ -233,6 +239,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         Locks[idx].EnterReadLock();
         try
         {
+            ThrowIfDisposed();
             var found = Quads[idx].TryGetValue(key, out var result);
             value = result!;
             return found;
@@ -245,17 +252,23 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
     /// <summary>Adds a collection of key/value pairs to the cache in a single batch operation.</summary>
     /// <param name="pairs">The collection of key/value pairs to add.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="pairs"/> is <see langword="null"/>.</exception>
+    /// <remarks>An existing key has its value replaced. When a key repeats, the last occurrence wins.</remarks>
     public void AddRange(IEnumerable<KeyValuePair<TKey, TValue>> pairs)
     {
+        ThrowHelper.ThrowIfNull(pairs);
+
         if (pairs is KeyValuePair<TKey, TValue>[] array)
         {
             AddRangeCore(array);
             return;
         }
 
-        if (pairs is IList<KeyValuePair<TKey, TValue>> list)
+        if (pairs is ICollection<KeyValuePair<TKey, TValue>> sized)
         {
-            AddRangeCore(list);
+            var copy = new KeyValuePair<TKey, TValue>[sized.Count];
+            sized.CopyTo(copy, 0);
+            AddRangeCore(copy);
             return;
         }
 
@@ -266,28 +279,34 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <typeparam name="TIndexKey">The type of the index key.</typeparam>
     /// <param name="name">The unique name of the index to add.</param>
     /// <param name="keySelector">A function that extracts the index key from a value.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="name"/> or <paramref name="keySelector"/> is <see langword="null"/>.</exception>
+    /// <remarks>The index is built and registered while every shard is write-locked, so no entry is missed. An existing
+    /// index with the same name is replaced.</remarks>
     public void AddValueIndex<TIndexKey>(string name, Func<TValue, TIndexKey> keySelector)
         where TIndexKey : notnull
     {
-        var index = new SecondaryIndex<TValue, TIndexKey>(keySelector);
+        ThrowHelper.ThrowIfNull(name);
+        ThrowHelper.ThrowIfNull(keySelector);
 
-        for (var i = 0; i < ShardCount; i++)
+        var index = new SecondaryIndex<TValue, TIndexKey>(keySelector);
+        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
+        try
         {
-            Locks[i].EnterReadLock();
-            try
+            ThrowIfDisposed();
+            for (var i = 0; i < FixedShardCount; i++)
             {
-                foreach (var val in Quads[i].Values)
+                foreach (var entry in Quads[i])
                 {
-                    index.OnAdded(val);
+                    index.OnAdded(entry.Value);
                 }
             }
-            finally
-            {
-                Locks[i].ExitReadLock();
-            }
-        }
 
-        Indices[name] = index;
+            RegisterIndex(name, index);
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
+        }
     }
 
     /// <summary>Retrieves all values that match the specified key in the given secondary value index.</summary>
@@ -295,9 +314,15 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <param name="indexName">The name of the secondary index to query.</param>
     /// <param name="key">The key value to search for within the specified index.</param>
     /// <returns>An enumerable collection of values that match the specified key.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="indexName"/> is <see langword="null"/>.</exception>
     public IEnumerable<TValue> GetValuesBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key)
-        where TIndexKey : notnull =>
-        Indices.TryGetValue(indexName, out var idx) && idx is SecondaryIndex<TValue, TIndexKey> typedIdx ? typedIdx.Lookup(key) : [];
+        where TIndexKey : notnull
+    {
+        ThrowHelper.ThrowIfNull(indexName);
+        ThrowIfDisposed();
+
+        return Indices.TryGetValue(indexName, out var idx) && idx is SecondaryIndex<TValue, TIndexKey> typedIdx ? typedIdx.Lookup(key) : [];
+    }
 
     /// <summary>Creates a reactive view filtered by a secondary index key.</summary>
     /// <typeparam name="TIndexKey">The type of the key used in the secondary index.</typeparam>
@@ -344,7 +369,8 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <returns><see langword="true"/> if the value's indexed property matches the specified key; otherwise, <see langword="false"/>.</returns>
     public bool ValueMatchesSecondaryIndex<TIndexKey>(string indexName, TValue value, TIndexKey key)
         where TIndexKey : notnull =>
-        Indices.TryGetValue(indexName, out var idx) && idx.MatchesKey(value, key);
+        Indices.TryGetValue(indexName, out var idx)
+        && (idx is SecondaryIndex<TValue, TIndexKey> typedIdx ? typedIdx.MatchesTypedKey(value, key) : idx.MatchesKey(value, key));
 
     /// <summary>Determines whether the dictionary contains the specified key and value pair.</summary>
     /// <param name="item">The key/value pair to locate.</param>
@@ -360,54 +386,47 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
     /// <summary>Removes all entries with keys in the specified collection from the dictionary.</summary>
     /// <param name="keys">The collection of keys to remove.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="keys"/> is <see langword="null"/>.</exception>
     public void RemoveKeys(IEnumerable<TKey> keys)
     {
         ThrowHelper.ThrowIfNull(keys);
 
-        // Fast path for arrays
         if (keys is TKey[] array)
         {
             RemoveKeysCore(array);
             return;
         }
 
-        // Fast path for IList<TKey>
-        if (keys is IList<TKey> list)
+        if (keys is ICollection<TKey> sized)
         {
-            RemoveKeysCore(list);
+            var copy = new TKey[sized.Count];
+            sized.CopyTo(copy, 0);
+            RemoveKeysCore(copy);
             return;
         }
 
-        // Slow path: materialize
         RemoveKeysCore([.. keys]);
     }
 
     /// <summary>Removes all entries that match the specified predicate from the dictionary.</summary>
     /// <param name="predicate">A function that returns true for entries that should be removed.</param>
     /// <returns>The number of entries removed from the dictionary.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="predicate"/> is <see langword="null"/>.</exception>
+    /// <remarks>The predicate runs on a point-in-time copy of each shard outside the locks, so it may read the dictionary.
+    /// An entry whose value changed after the copy was taken is kept.</remarks>
     public int RemoveMany(Func<KeyValuePair<TKey, TValue>, bool> predicate)
     {
         ThrowHelper.ThrowIfNull(predicate);
 
         var totalRemoved = 0;
-        var keysBuffer = ArrayPool<TKey>.Shared.Rent(InitialRemovalBufferSize);
-
-        try
+        for (var shard = 0; shard < FixedShardCount; shard++)
         {
-            for (var i = 0; i < ShardCount; i++)
-            {
-                totalRemoved += RemoveManyFromShard(i, predicate, ref keysBuffer);
-            }
-
-            if (totalRemoved > 0)
-            {
-                AddToCount(-totalRemoved);
-                Emit(CacheAction.BatchOperation, default);
-            }
+            totalRemoved += RemoveManyFromShard(shard, predicate);
         }
-        finally
+
+        if (totalRemoved > 0)
         {
-            ArrayPool<TKey>.Shared.Return(keysBuffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<TKey>());
+            RaisePropertyChanged();
         }
 
         return totalRemoved;
@@ -415,49 +434,70 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
     /// <summary>Performs a batch edit operation on the dictionary, ensuring only a single change notification is emitted.</summary>
     /// <param name="editAction">An action that receives the dictionary interface to perform modifications.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="editAction"/> is <see langword="null"/>.</exception>
+    /// <remarks>The action runs while every shard is write-locked, so it must not call back into the dictionary. If it throws,
+    /// the edits made so far stay applied, the count and indexes are updated, and the notification is still emitted.</remarks>
     public void Edit(Action<IDictionary<TKey, TValue>> editAction)
     {
         ThrowHelper.ThrowIfNull(editAction);
 
-        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
+        var edited = false;
         try
         {
-            var wrapper = new QuaternaryDictEditWrapper(this);
-            editAction(wrapper);
-            SetCount(GetCountUnsafe());
+            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
+            try
+            {
+                ThrowIfDisposed();
+                edited = true;
+                try
+                {
+                    editAction(new QuaternaryDictEditWrapper(this));
+                }
+                finally
+                {
+                    SetCount(SumShardCounts());
+                    PublishMarkerLocked(CacheAction.BatchOperation);
+                }
+            }
+            finally
+            {
+                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
+            }
         }
         finally
         {
-            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
+            if (edited)
+            {
+                RaisePropertyChanged();
+            }
         }
-
-        // Emit single batch notification after all changes
-        Emit(CacheAction.BatchOperation, default);
     }
 
     /// <summary>Copies the elements of the collection to an array.</summary>
     /// <param name="array">The destination array.</param>
     /// <param name="arrayIndex">The starting index in the array.</param>
     /// <exception cref="ArgumentNullException">Thrown when array is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="arrayIndex"/> is negative.</exception>
+    /// <exception cref="ArgumentException">The destination does not have room for every element.</exception>
     public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
     {
         ThrowHelper.ThrowIfNull(array);
+        QuaternaryShardHelpers.ThrowIfNegative(arrayIndex, nameof(arrayIndex));
 
-        for (var i = 0; i < ShardCount; i++)
+        QuaternaryShardHelpers.EnterAllReadLocks(Locks);
+        try
         {
-            Locks[i].EnterReadLock();
-            try
+            ThrowIfDisposed();
+            if (array.Length - arrayIndex < SumShardCounts())
             {
-                foreach (var kvp in Quads[i])
-                {
-                    array[arrayIndex] = kvp;
-                    arrayIndex++;
-                }
+                throw new ArgumentException("The destination array is too small.", nameof(array));
             }
-            finally
-            {
-                Locks[i].ExitReadLock();
-            }
+
+            FillLocked(array, arrayIndex);
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(Locks);
         }
     }
 
@@ -467,24 +507,46 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool ContainsKey(TKey key) => TryGetValue(key, out _);
 
-    /// <summary>Returns an enumerator that iterates through the collection.</summary>
+    /// <summary>Returns an enumerator over a point-in-time copy of the dictionary.</summary>
     /// <returns>An enumerator for the collection.</returns>
+    /// <remarks>No lock is held while the enumerator is in use. Dispose the enumerator to return its buffer to the pool.</remarks>
     public override IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
     {
-        for (var i = 0; i < ShardCount; i++)
+        QuaternaryShardHelpers.EnterAllReadLocks(Locks);
+        try
         {
-            Locks[i].EnterReadLock();
-            try
+            ThrowIfDisposed();
+            var count = SumShardCounts();
+            var buffer = ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Rent(count);
+            FillLocked(buffer, 0);
+            return new PooledSnapshotEnumerator<KeyValuePair<TKey, TValue>>(buffer, count);
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(Locks);
+        }
+    }
+
+    /// <inheritdoc/>
+    internal override KeyValuePair<TKey, TValue>[] CopyToArray()
+    {
+        QuaternaryShardHelpers.EnterAllReadLocks(Locks);
+        try
+        {
+            ThrowIfDisposed();
+            var total = SumShardCounts();
+            if (total == 0)
             {
-                foreach (var kvp in Quads[i])
-                {
-                    yield return kvp;
-                }
+                return [];
             }
-            finally
-            {
-                Locks[i].ExitReadLock();
-            }
+
+            var result = new KeyValuePair<TKey, TValue>[total];
+            FillLocked(result, 0);
+            return result;
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(Locks);
         }
     }
 
@@ -500,52 +562,132 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetEntryShard(KeyValuePair<TKey, TValue> entry) => ShardHash.GetShardIndex4(entry.Key);
 
-    /// <summary>Collects keys selected by a predicate into a reusable pooled buffer.</summary>
-    /// <param name="dictionary">The dictionary to scan.</param>
-    /// <param name="predicate">The predicate selecting entries to remove.</param>
-    /// <param name="keysBuffer">The reusable pooled key buffer.</param>
-    /// <returns>The number of collected keys.</returns>
-    private static int CollectMatchingKeys(
-        QuadDictionary<TKey, TValue> dictionary,
-        Func<KeyValuePair<TKey, TValue>, bool> predicate,
-        ref TKey[] keysBuffer)
+    /// <summary>Collects a projection of every shard while holding all read locks.</summary>
+    /// <typeparam name="TResult">The projected element type.</typeparam>
+    /// <param name="copyShard">Copies projected items from one shard into the destination list.</param>
+    /// <returns>A list holding the projection of every entry.</returns>
+    private List<TResult> CollectLocked<TResult>(Action<QuadDictionary<TKey, TValue>, List<TResult>> copyShard)
     {
-        var keysCount = 0;
-        foreach (var item in dictionary)
+        QuaternaryShardHelpers.EnterAllReadLocks(Locks);
+        try
         {
-            if (!predicate(item))
-            {
-                continue;
-            }
-
-            if (keysCount >= keysBuffer.Length)
-            {
-                QuaternaryShardHelpers.GrowPooledBuffer(ref keysBuffer, keysCount, CapacityGrowthFactor);
-            }
-
-            keysBuffer[keysCount] = item.Key;
-            keysCount++;
+            ThrowIfDisposed();
+            return QuaternaryShardHelpers.CollectFromShardsUnsafe(Quads, SumShardCounts(), copyShard);
         }
-
-        return keysCount;
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(Locks);
+        }
     }
 
-    /// <summary>Removes matching entries from one shard while its write lock is held.</summary>
+    /// <summary>Copies every entry into <paramref name="destination"/>; the caller holds all read locks.</summary>
+    /// <param name="destination">The array to fill.</param>
+    /// <param name="offset">The index of the first slot to write.</param>
+    private void FillLocked(KeyValuePair<TKey, TValue>[] destination, int offset)
+    {
+        for (var i = 0; i < FixedShardCount; i++)
+        {
+            foreach (var entry in Quads[i])
+            {
+                destination[offset] = entry;
+                offset++;
+            }
+        }
+    }
+
+    /// <summary>Removes the entries of one shard that match a predicate evaluated outside the lock.</summary>
     /// <param name="shardIndex">The shard to process.</param>
     /// <param name="predicate">The predicate selecting entries to remove.</param>
-    /// <param name="keysBuffer">The reusable pooled key buffer.</param>
     /// <returns>The number of removed entries.</returns>
-    private int RemoveManyFromShard(
-        int shardIndex,
-        Func<KeyValuePair<TKey, TValue>, bool> predicate,
-        ref TKey[] keysBuffer)
+    private int RemoveManyFromShard(int shardIndex, Func<KeyValuePair<TKey, TValue>, bool> predicate)
+    {
+        var copy = RentShardCopy(shardIndex, out var copied);
+        KeyValuePair<TKey, TValue>[]? matches = null;
+        var matchCount = 0;
+        try
+        {
+            for (var i = 0; i < copied; i++)
+            {
+                if (predicate(copy[i]))
+                {
+                    QuaternaryShardHelpers.AppendPooled(ref matches, ref matchCount, copy[i], InitialRemovalBufferSize, CapacityGrowthFactor);
+                }
+            }
+
+            return matchCount == 0 ? 0 : RemoveMatchedEntries(shardIndex, matches!, matchCount);
+        }
+        finally
+        {
+            ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(copy, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
+            if (matches is not null)
+            {
+                ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(matches, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
+            }
+        }
+    }
+
+    /// <summary>Copies one shard into a rented array under its read lock.</summary>
+    /// <param name="shardIndex">The shard to copy.</param>
+    /// <param name="count">Receives the number of entries copied.</param>
+    /// <returns>A rented array the caller must return.</returns>
+    private KeyValuePair<TKey, TValue>[] RentShardCopy(int shardIndex, out int count)
+    {
+        Locks[shardIndex].EnterReadLock();
+        try
+        {
+            ThrowIfDisposed();
+            var quad = Quads[shardIndex];
+            count = quad.Count;
+            var buffer = ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Rent(count);
+            var position = 0;
+            foreach (var entry in quad)
+            {
+                buffer[position] = entry;
+                position++;
+            }
+
+            return buffer;
+        }
+        finally
+        {
+            Locks[shardIndex].ExitReadLock();
+        }
+    }
+
+    /// <summary>Removes matched entries from a shard when their values are unchanged, publishing under the shard lock.</summary>
+    /// <param name="shardIndex">The shard to update.</param>
+    /// <param name="matches">The entries chosen by the predicate.</param>
+    /// <param name="matchCount">The number of valid entries in <paramref name="matches"/>.</param>
+    /// <returns>The number of removed entries.</returns>
+    private int RemoveMatchedEntries(int shardIndex, KeyValuePair<TKey, TValue>[] matches, int matchCount)
     {
         Locks[shardIndex].EnterWriteLock();
         try
         {
-            var dictionary = Quads[shardIndex];
-            var keysCount = CollectMatchingKeys(dictionary, predicate, ref keysBuffer);
-            return RemoveCollectedKeys(dictionary, keysBuffer, keysCount);
+            ThrowIfDisposed();
+            var quad = Quads[shardIndex];
+            var removedEntries = HasChangeObservers() ? new KeyValuePair<TKey, TValue>[matchCount] : null;
+            var removed = 0;
+            for (var i = 0; i < matchCount; i++)
+            {
+                if (!quad.TryGetValue(matches[i].Key, out var current)
+                    || !EqualityComparer<TValue>.Default.Equals(current, matches[i].Value)
+                    || !quad.Remove(matches[i].Key, out var value))
+                {
+                    continue;
+                }
+
+                IndexRemoved(value);
+                if (removedEntries is not null)
+                {
+                    removedEntries[removed] = matches[i];
+                }
+
+                removed++;
+            }
+
+            PublishRemovedEntries(removedEntries, removed);
+            return removed;
         }
         finally
         {
@@ -553,42 +695,28 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         }
     }
 
-    /// <summary>Removes keys previously collected for one shard.</summary>
-    /// <param name="dictionary">The dictionary to update.</param>
-    /// <param name="keysBuffer">The buffer containing keys.</param>
-    /// <param name="keysCount">The number of valid keys in the buffer.</param>
-    /// <returns>The number of entries removed.</returns>
-    private int RemoveCollectedKeys(QuadDictionary<TKey, TValue> dictionary, TKey[] keysBuffer, int keysCount)
+    /// <summary>Applies the count change of a removal and publishes the removed entries; call while the shard lock is held.</summary>
+    /// <param name="removedEntries">The removed entries, or <see langword="null"/> when nobody was listening.</param>
+    /// <param name="removed">The number of removed entries.</param>
+    private void PublishRemovedEntries(KeyValuePair<TKey, TValue>[]? removedEntries, int removed)
     {
-        var hasIndices = !Indices.IsEmpty;
-        var removed = 0;
-        for (var i = 0; i < keysCount; i++)
+        if (removed == 0)
         {
-            if (!dictionary.Remove(keysBuffer[i], out var value))
-            {
-                continue;
-            }
-
-            if (hasIndices)
-            {
-                NotifyIndicesRemoved(value);
-            }
-
-            removed++;
+            return;
         }
 
-        return removed;
+        AddToCount(-removed);
+        if (removedEntries is null)
+        {
+            AdvanceVersion();
+            return;
+        }
+
+        PublishOwnedBatchLocked(CacheAction.BatchRemoved, removedEntries, removed);
     }
 
-    /// <summary>
-    /// Adds the specified key/value pairs to the collection, distributing them across internal shards for optimized
-    /// storage and concurrency.
-    /// </summary>
-    /// <param name="items">An array of key/value pairs to add to the collection. Each key must be non-null and conform to the requirements
-    /// of the underlying dictionary.</param>
-    /// <remarks>This method batches additions for efficiency and may perform operations in parallel if the
-    /// number of items exceeds a predefined threshold. If a key already exists, its value is overwritten. Index
-    /// notifications are triggered for each added value if indices are present.</remarks>
+    /// <summary>Adds or updates the specified entries across the shards and publishes one notification.</summary>
+    /// <param name="items">The entries to store.</param>
     private void AddRangeCore(KeyValuePair<TKey, TValue>[] items)
     {
         var count = items.Length;
@@ -604,15 +732,17 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
         try
         {
-            Span<int> shardCounts = stackalloc int[ShardCount];
+            Span<int> shardCounts = stackalloc int[FixedShardCount];
             var itemsSpan = items.AsSpan();
             _ = QuaternaryShardHelpers.PartitionSpan(itemsSpan, shardIndexes, shardCounts, GetEntryShard);
 
             QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
             try
             {
+                ThrowIfDisposed();
                 EnsureShardCapacities(shardCounts);
-                AddToCount(AddPreparedItems(itemsSpan, shardIndexes, !Indices.IsEmpty));
+                AddToCount(AddPreparedItems(itemsSpan, shardIndexes));
+                PublishBatchLocked(CacheAction.BatchAdded, itemsSpan);
             }
             finally
             {
@@ -627,56 +757,14 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             }
         }
 
-        EmitBatchAddedDirect(items, count);
-    }
-
-    /// <summary>Adds a collection of key/value pairs to the underlying data structure, distributing them across shards as appropriate.</summary>
-    /// <param name="items">The list of key/value pairs to add. Cannot be null. Each key is assigned to a shard based on its value.</param>
-    private void AddRangeCore(IList<KeyValuePair<TKey, TValue>> items)
-    {
-        var count = items.Count;
-        if (count == 0)
-        {
-            return;
-        }
-
-        var rentedShardIndexes = (int[]?)null;
-        var shardIndexes = count <= StackAllocationThreshold
-            ? stackalloc int[count]
-            : (rentedShardIndexes = ArrayPool<int>.Shared.Rent(count)).AsSpan(0, count);
-
-        try
-        {
-            Span<int> shardCounts = stackalloc int[ShardCount];
-            _ = QuaternaryShardHelpers.PartitionList(items, count, shardIndexes, shardCounts, GetEntryShard);
-
-            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
-            try
-            {
-                EnsureShardCapacities(shardCounts);
-                AddToCount(AddPreparedItems(items, shardIndexes, !Indices.IsEmpty));
-            }
-            finally
-            {
-                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
-            }
-        }
-        finally
-        {
-            if (rentedShardIndexes is not null)
-            {
-                ArrayPool<int>.Shared.Return(rentedShardIndexes);
-            }
-        }
-
-        EmitBatchAddedFromList(items, count);
+        RaisePropertyChanged();
     }
 
     /// <summary>Ensures each shard can accept its prepared additions without resizing.</summary>
     /// <param name="shardCounts">The number of additions prepared for each shard.</param>
     private void EnsureShardCapacities(ReadOnlySpan<int> shardCounts)
     {
-        for (var i = 0; i < ShardCount; i++)
+        for (var i = 0; i < FixedShardCount; i++)
         {
             if (shardCounts[i] == 0)
             {
@@ -688,39 +776,16 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         }
     }
 
-    /// <summary>Adds prepared array items directly to their shards.</summary>
+    /// <summary>Adds prepared items directly to their shards.</summary>
     /// <param name="items">The items to add.</param>
     /// <param name="shardIndexes">The precomputed shard for each item.</param>
-    /// <param name="hasIndices">Whether secondary indices need updates.</param>
     /// <returns>The number of newly added keys.</returns>
-    private int AddPreparedItems(
-        ReadOnlySpan<KeyValuePair<TKey, TValue>> items,
-        ReadOnlySpan<int> shardIndexes,
-        bool hasIndices)
+    private int AddPreparedItems(ReadOnlySpan<KeyValuePair<TKey, TValue>> items, ReadOnlySpan<int> shardIndexes)
     {
         var added = 0;
         for (var i = 0; i < items.Length; i++)
         {
-            added += AddOrUpdatePreparedItem(items[i], shardIndexes[i], hasIndices);
-        }
-
-        return added;
-    }
-
-    /// <summary>Adds prepared list items directly to their shards.</summary>
-    /// <param name="items">The items to add.</param>
-    /// <param name="shardIndexes">The precomputed shard for each item.</param>
-    /// <param name="hasIndices">Whether secondary indices need updates.</param>
-    /// <returns>The number of newly added keys.</returns>
-    private int AddPreparedItems(
-        IList<KeyValuePair<TKey, TValue>> items,
-        ReadOnlySpan<int> shardIndexes,
-        bool hasIndices)
-    {
-        var added = 0;
-        for (var i = 0; i < shardIndexes.Length; i++)
-        {
-            added += AddOrUpdatePreparedItem(items[i], shardIndexes[i], hasIndices);
+            added += AddOrUpdatePreparedItem(items[i], shardIndexes[i]);
         }
 
         return added;
@@ -729,130 +794,65 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <summary>Adds or updates one item after its shard has been selected and locked.</summary>
     /// <param name="item">The key/value pair to store.</param>
     /// <param name="shardIndex">The precomputed shard index.</param>
-    /// <param name="hasIndices">Whether secondary indices need updates.</param>
     /// <returns>One for a new key; otherwise, zero.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int AddOrUpdatePreparedItem(KeyValuePair<TKey, TValue> item, int shardIndex, bool hasIndices)
+    private int AddOrUpdatePreparedItem(KeyValuePair<TKey, TValue> item, int shardIndex)
     {
         ref var value = ref Quads[shardIndex].GetValueRefOrAddDefault(item.Key, out var exists);
-        if (hasIndices && exists)
+        if (exists)
         {
-            NotifyIndicesRemoved(value!);
+            IndexRemoved(value!);
         }
 
         value = item.Value;
-        if (hasIndices)
-        {
-            NotifyIndicesAdded(item.Value);
-        }
-
+        IndexAdded(item.Value);
         return exists ? 0 : 1;
     }
 
-    /// <summary>Removes one key while all shard write locks are held.</summary>
-    /// <param name="key">The key to remove.</param>
-    /// <param name="hasIndices">Whether secondary indices need updates.</param>
-    /// <returns>One when the key existed and was removed; otherwise, zero.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int TryRemoveKeyUnsafe(TKey key, bool hasIndices)
-    {
-        var shardIdx = GetShard(key);
-        if (!Quads[shardIdx].Remove(key, out var val))
-        {
-            return 0;
-        }
-
-        if (hasIndices)
-        {
-            NotifyIndicesRemoved(val);
-        }
-
-        return 1;
-    }
-
-    /// <summary>Applies a batch count delta and emits a batch notification when at least one key was removed.</summary>
-    /// <param name="removed">The number of removed entries.</param>
-    private void FinalizeRemovedBatch(int removed)
-    {
-        if (removed <= 0)
-        {
-            return;
-        }
-
-        AddToCount(-removed);
-        Emit(CacheAction.BatchOperation, default);
-    }
-
-    /// <summary>Removes the specified keys from the underlying data store, updating all relevant shards and indices as necessary.</summary>
-    /// <param name="keys">An array of keys to remove from the data store. Cannot be null. If the array is empty, no action is taken.</param>
+    /// <summary>Removes the specified keys, updating the count, indexes and notifications under all shard locks.</summary>
+    /// <param name="keys">The keys to remove. Keys that do not exist are ignored.</param>
     private void RemoveKeysCore(TKey[] keys)
     {
-        var count = keys.Length;
-        if (count == 0)
+        if (keys.Length == 0)
         {
             return;
         }
 
-        var keysSpan = keys.AsSpan();
         var removed = 0;
-
         QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
         try
         {
-            var hasIndices = !Indices.IsEmpty;
-            for (var i = 0; i < count; i++)
+            ThrowIfDisposed();
+
+            // The buffer is only built when someone is listening; a subscriber arriving mid-removal misses this event.
+            var removedEntries = HasChangeObservers() ? new KeyValuePair<TKey, TValue>[keys.Length] : null;
+            for (var i = 0; i < keys.Length; i++)
             {
-                removed += TryRemoveKeyUnsafe(keysSpan[i], hasIndices);
+                if (!Quads[GetShard(keys[i])].Remove(keys[i], out var val))
+                {
+                    continue;
+                }
+
+                IndexRemoved(val);
+                if (removedEntries is not null)
+                {
+                    removedEntries[removed] = new(keys[i], val);
+                }
+
+                removed++;
             }
+
+            PublishRemovedEntries(removedEntries, removed);
         }
         finally
         {
             QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
         }
 
-        FinalizeRemovedBatch(removed);
-    }
-
-    /// <summary>Removes the specified keys from the underlying data store, updating any associated indices as needed.</summary>
-    /// <param name="keys">A list of keys to remove from the data store. Cannot be null. Keys that do not exist are ignored.</param>
-    private void RemoveKeysCore(IList<TKey> keys)
-    {
-        var count = keys.Count;
-        if (count == 0)
+        if (removed > 0)
         {
-            return;
+            RaisePropertyChanged();
         }
-
-        var removed = 0;
-
-        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
-        try
-        {
-            var hasIndices = !Indices.IsEmpty;
-            for (var i = 0; i < count; i++)
-            {
-                removed += TryRemoveKeyUnsafe(keys[i], hasIndices);
-            }
-        }
-        finally
-        {
-            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
-        }
-
-        FinalizeRemovedBatch(removed);
-    }
-
-    /// <summary>Gets data for the GetCountUnsafe operation.</summary>
-    /// <returns>The current item count without acquiring locks.</returns>
-    private int GetCountUnsafe()
-    {
-        var count = 0;
-        for (var i = 0; i < ShardCount; i++)
-        {
-            count += Quads[i].Count;
-        }
-
-        return count;
     }
 
     /// <summary>Internal wrapper for Edit operations that bypasses locking and notifications.</summary>
@@ -862,20 +862,17 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         private readonly QuaternaryDictionary<TKey, TValue> _parent;
 
         /// <summary>Initializes a new instance of the <see cref="QuaternaryDictEditWrapper"/> class.</summary>
-        /// <param name="parent">The parent value.</param>
+        /// <param name="parent">The dictionary being edited.</param>
         internal QuaternaryDictEditWrapper(QuaternaryDictionary<TKey, TValue> parent) => _parent = parent;
 
-        /// <summary>Gets a collection containing all keys in the dictionary.</summary>
-        /// <remarks>The returned collection reflects the current set of keys in the dictionary at the
-        /// time of the call. The order of the keys in the collection is not guaranteed. Modifications to the dictionary
-        /// after retrieving the collection are not reflected in the returned collection.</remarks>
+        /// <summary>Gets a copy of all keys in the dictionary.</summary>
         public ICollection<TKey> Keys =>
             QuaternaryShardHelpers.CollectFromShardsUnsafe<QuadDictionary<TKey, TValue>, TKey>(
                 _parent.Quads,
                 Count,
                 static (shard, list) => shard.CopyKeysTo(list));
 
-        /// <summary>Gets a collection containing all values in the dictionary.</summary>
+        /// <summary>Gets a copy of all values in the dictionary.</summary>
         public ICollection<TValue> Values =>
             QuaternaryShardHelpers.CollectFromShardsUnsafe<QuadDictionary<TKey, TValue>, TValue>(
                 _parent.Quads,
@@ -883,19 +880,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
                 static (shard, list) => shard.CopyValuesTo(list));
 
         /// <summary>Gets the total number of elements contained in all shards.</summary>
-        public int Count
-        {
-            get
-            {
-                var count = 0;
-                for (var i = 0; i < ShardCount; i++)
-                {
-                    count += _parent.Quads[i].Count;
-                }
-
-                return count;
-            }
-        }
+        public int Count => _parent.SumShardCounts();
 
         /// <summary>Gets a value indicating whether the collection is read-only.</summary>
         public bool IsReadOnly => false;
@@ -903,158 +888,115 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         /// <summary>Gets or sets the value associated with the specified key.</summary>
         /// <param name="key">The key whose value to get or set.</param>
         /// <returns>The value associated with the specified key.</returns>
-        /// <remarks>Setting a value for an existing key may trigger index updates. Getting a value for a
-        /// key that does not exist will throw a KeyNotFoundException.</remarks>
         public TValue this[TKey key]
         {
-            get
-            {
-                var idx = GetShard(key);
-                return _parent.Quads[idx][key];
-            }
+            get => _parent.Quads[GetShard(key)][key];
 
             set
             {
-                var idx = GetShard(key);
-                var dict = _parent.Quads[idx];
+                var dict = _parent.Quads[GetShard(key)];
                 if (dict.TryGetValue(key, out var oldVal))
                 {
-                    _parent.NotifyIndicesRemoved(oldVal);
+                    _parent.IndexRemoved(oldVal);
                 }
 
                 dict[key] = value;
-                _parent.NotifyIndicesAdded(value);
+                _parent.IndexAdded(value);
             }
         }
 
         /// <summary>Adds the specified key and value to the collection.</summary>
-        /// <param name="key">The key associated with the value to add. Cannot be null.</param>
+        /// <param name="key">The key associated with the value to add.</param>
         /// <param name="value">The value to add to the collection.</param>
         public void Add(TKey key, TValue value)
         {
-            var idx = GetShard(key);
-            _parent.Quads[idx].Add(key, value);
-            _parent.NotifyIndicesAdded(value);
+            _parent.Quads[GetShard(key)].Add(key, value);
+            _parent.IndexAdded(value);
         }
 
         /// <summary>Adds the specified key/value pair to the collection.</summary>
-        /// <param name="item">The key/value pair to add to the collection. The key must not already exist in the collection.</param>
+        /// <param name="item">The key/value pair to add to the collection.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Add(KeyValuePair<TKey, TValue> item) => Add(item.Key, item.Value);
 
         /// <summary>Determines whether the dictionary contains an element with the specified key.</summary>
-        /// <param name="key">The key to locate in the dictionary. Cannot be null.</param>
-        /// <returns><see langword="true"/> if the dictionary contains an element with the specified key; otherwise, <see
-        /// langword="false"/>.</returns>
-        public bool ContainsKey(TKey key)
-        {
-            var idx = GetShard(key);
-            return _parent.Quads[idx].ContainsKey(key);
-        }
+        /// <param name="key">The key to locate in the dictionary.</param>
+        /// <returns><see langword="true"/> if the key exists; otherwise, <see langword="false"/>.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool ContainsKey(TKey key) => _parent.Quads[GetShard(key)].ContainsKey(key);
 
         /// <summary>Removes the value with the specified key from the collection.</summary>
         /// <param name="key">The key of the element to remove.</param>
         /// <returns>true if the element is successfully found and removed; otherwise, false.</returns>
         public bool Remove(TKey key)
         {
-            var idx = GetShard(key);
-            if (!_parent.Quads[idx].Remove(key, out var val))
+            if (!_parent.Quads[GetShard(key)].Remove(key, out var val))
             {
                 return false;
             }
 
-            _parent.NotifyIndicesRemoved(val);
+            _parent.IndexRemoved(val);
             return true;
         }
 
-        /// <summary>Removes the first occurrence of the specified key/value pair from the collection.</summary>
-        /// <param name="item">The key/value pair to remove from the collection. The pair is removed only if both the key and value match
-        /// an entry in the collection.</param>
+        /// <summary>Removes the specified key/value pair when both match.</summary>
+        /// <param name="item">The key/value pair to remove from the collection.</param>
         /// <returns>true if the key/value pair was found and removed; otherwise, false.</returns>
         public bool Remove(KeyValuePair<TKey, TValue> item) => Contains(item) && Remove(item.Key);
 
         /// <summary>Attempts to retrieve the value associated with the specified key.</summary>
         /// <param name="key">The key whose value to retrieve.</param>
-        /// <param name="value">When this method returns, contains the value associated with the specified key, if the key is found;
-        /// otherwise, the default value for the type of the value parameter. This parameter is passed uninitialized.</param>
-        /// <returns>true if the object that implements the method contains an element with the specified key; otherwise, false.</returns>
+        /// <param name="value">When this method returns, contains the value associated with the specified key, if found.</param>
+        /// <returns>true if the dictionary contains an element with the specified key; otherwise, false.</returns>
 #if NETFRAMEWORK
         public bool TryGetValue(TKey key, out TValue value)
 #else
         public bool TryGetValue(TKey key, [MaybeNullWhen(false)] out TValue value)
 #endif
         {
-            var idx = GetShard(key);
-            var found = _parent.Quads[idx].TryGetValue(key, out var result);
+            var found = _parent.Quads[GetShard(key)].TryGetValue(key, out var result);
             value = result!;
             return found;
         }
 
-        /// <summary>Removes all items from the collection, resetting it to an empty state.</summary>
-        /// <remarks>This method clears all data from the collection, including any associated indices.
-        /// After calling this method, the collection will contain no items and all indices will be empty. This
-        /// operation is not reversible.</remarks>
+        /// <summary>Removes all items from the collection, including all associated indexes.</summary>
         public void Clear()
         {
-            for (var i = 0; i < ShardCount; i++)
+            for (var i = 0; i < FixedShardCount; i++)
             {
                 _parent.Quads[i].Clear();
             }
 
-            if (_parent.Indices.IsEmpty)
-            {
-                return;
-            }
-
-            foreach (var pair in _parent.Indices)
-            {
-                pair.Value.Clear();
-            }
+            _parent.ClearIndices();
         }
 
         /// <summary>Determines whether the dictionary contains the specified key and value pair.</summary>
-        /// <param name="item">The key and value pair to locate in the dictionary. The key is used to locate the entry, and the value is
-        /// compared to the value associated with the key.</param>
+        /// <param name="item">The key and value pair to locate; the value is compared with the default equality comparer.</param>
         /// <returns>true if the dictionary contains an element with the specified key and value; otherwise, false.</returns>
-        /// <remarks>The value comparison uses the default equality comparer for the value type. If the
-        /// key is not found, the method returns false.</remarks>
         public bool Contains(KeyValuePair<TKey, TValue> item) =>
             TryGetValue(item.Key, out var v) && EqualityComparer<TValue>.Default.Equals(v, item.Value);
 
         /// <summary>Copies the elements of the collection to the specified array, starting at the given array index.</summary>
-        /// <param name="array">The one-dimensional array of key/value pairs that is the destination of the elements copied from the
-        /// collection. The array must have zero-based indexing.</param>
+        /// <param name="array">The destination array.</param>
         /// <param name="arrayIndex">The zero-based index in the destination array at which copying begins.</param>
-        /// <remarks>The destination array must be large enough to contain all the elements of the
-        /// collection, starting at the specified index. The order of the copied elements matches the enumeration order
-        /// of the collection.</remarks>
         public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
         {
-            for (var i = 0; i < ShardCount; i++)
-            {
-                foreach (var kvp in _parent.Quads[i])
-                {
-                    array[arrayIndex] = kvp;
-                    arrayIndex++;
-                }
-            }
+            ThrowHelper.ThrowIfNull(array);
+
+            _parent.FillLocked(array, arrayIndex);
         }
 
-        /// <summary>Returns an enumerator that iterates through the collection of key/value pairs in the dictionary.</summary>
-        /// <returns>An enumerator for the collection of key/value pairs contained in the dictionary.</returns>
+        /// <summary>Returns an enumerator over a copy of the key/value pairs in the dictionary.</summary>
+        /// <returns>An enumerator for the copied key/value pairs.</returns>
         public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator()
         {
-            for (var i = 0; i < ShardCount; i++)
-            {
-                foreach (var kvp in _parent.Quads[i])
-                {
-                    yield return kvp;
-                }
-            }
+            var copy = new KeyValuePair<TKey, TValue>[Count];
+            _parent.FillLocked(copy, 0);
+            return ((IEnumerable<KeyValuePair<TKey, TValue>>)copy).GetEnumerator();
         }
 
         /// <summary>Returns an enumerator that iterates through the collection.</summary>
-        /// <returns>An enumerator that can be used to iterate through the collection.</returns>
+        /// <returns>An <see cref="IEnumerator"/> object that can be used to iterate through the collection.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }

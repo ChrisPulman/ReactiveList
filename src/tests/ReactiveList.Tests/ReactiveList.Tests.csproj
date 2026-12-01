@@ -16,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="CsCheck" />
     <Using Include="System.Buffers" />
     <Using Include="System.Collections" />
     <Using Include="System.Collections.ObjectModel" />

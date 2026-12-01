@@ -11,16 +11,42 @@ namespace ReactiveList.Internal;
 /// <summary>Provides stateless locking, partitioning, projection, and pooled-buffer helpers for quaternary collections.</summary>
 internal static class QuaternaryShardHelpers
 {
+    /// <summary>Throws when a copy destination index is negative.</summary>
+    /// <param name="value">The index to check.</param>
+    /// <param name="paramName">The parameter name reported in the exception.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ThrowIfNegative(int value, string paramName)
+    {
+#if NET8_0_OR_GREATER
+        ArgumentOutOfRangeException.ThrowIfNegative(value, paramName);
+#else
+        if (value < 0)
+        {
+            throw new ArgumentOutOfRangeException(paramName, "The index is less than zero.");
+        }
+#endif
+    }
+
     /// <summary>Acquires write locks on every shard in strict ascending index order.</summary>
     /// <param name="locks">The shard locks to enter.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
     internal static void EnterAllWriteLocks(ReaderWriterLockSlim[] locks)
     {
         ThrowHelper.ThrowIfNull(locks);
 
-        for (var i = 0; i < locks.Length; i++)
+        var acquired = 0;
+        try
         {
-            locks[i].EnterWriteLock();
+            for (; acquired < locks.Length; acquired++)
+            {
+                locks[acquired].EnterWriteLock();
+            }
+        }
+        catch
+        {
+            ExitWriteLocks(locks, acquired);
+            throw;
         }
     }
 
@@ -31,10 +57,39 @@ internal static class QuaternaryShardHelpers
     {
         ThrowHelper.ThrowIfNull(locks);
 
-        for (var i = locks.Length - 1; i >= 0; i--)
+        ExitWriteLocks(locks, locks.Length);
+    }
+
+    /// <summary>Acquires read locks on every shard in strict ascending index order.</summary>
+    /// <param name="locks">The shard locks to enter.</param>
+    /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
+    internal static void EnterAllReadLocks(ReaderWriterLockSlim[] locks)
+    {
+        ThrowHelper.ThrowIfNull(locks);
+
+        var acquired = 0;
+        try
         {
-            locks[i].ExitWriteLock();
+            for (; acquired < locks.Length; acquired++)
+            {
+                locks[acquired].EnterReadLock();
+            }
         }
+        catch
+        {
+            ExitReadLocks(locks, acquired);
+            throw;
+        }
+    }
+
+    /// <summary>Releases read locks on every shard in reverse index order.</summary>
+    /// <param name="locks">The shard locks to exit.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ExitAllReadLocks(ReaderWriterLockSlim[] locks)
+    {
+        ThrowHelper.ThrowIfNull(locks);
+
+        ExitReadLocks(locks, locks.Length);
     }
 
     /// <summary>Appends an item to a lazily rented pooled buffer, growing the buffer when full.</summary>
@@ -195,5 +250,27 @@ internal static class QuaternaryShardHelpers
         }
 
         return new(count, mask);
+    }
+
+    /// <summary>Releases the first <paramref name="held"/> write locks in reverse index order.</summary>
+    /// <param name="locks">The shard locks.</param>
+    /// <param name="held">The number of leading locks that are held.</param>
+    private static void ExitWriteLocks(ReaderWriterLockSlim[] locks, int held)
+    {
+        for (var i = held - 1; i >= 0; i--)
+        {
+            locks[i].ExitWriteLock();
+        }
+    }
+
+    /// <summary>Releases the first <paramref name="held"/> read locks in reverse index order.</summary>
+    /// <param name="locks">The shard locks.</param>
+    /// <param name="held">The number of leading locks that are held.</param>
+    private static void ExitReadLocks(ReaderWriterLockSlim[] locks, int held)
+    {
+        for (var i = held - 1; i >= 0; i--)
+        {
+            locks[i].ExitReadLock();
+        }
     }
 }

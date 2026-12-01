@@ -8,7 +8,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Benchmarks <see cref="QuaternaryList{T}"/> operations against comparable list implementations.</summary>
 [MemoryDiagnoser]
-public sealed class QuaternaryListBenchmarks
+public class QuaternaryListBenchmarks
 {
     /// <summary>Divides a count in half for partial-removal benchmarks.</summary>
     private const int HalfCountDivisor = 2;

@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="CsCheck" />
     <Using Include="System.Buffers" />
     <Using Include="System.Collections" />
     <Using Include="System.Collections.ObjectModel" />
@@ -52,6 +53,23 @@
     <Compile Include="..\ReactiveList.Tests\QuaternaryCollectionCoverageTests.cs" Link="Shared\QuaternaryCollectionCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryTests.cs" Link="Shared\QuaternaryDictionaryTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryListTests.cs" Link="Shared\QuaternaryListTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\CollidingItem.cs" Link="Shared\CollidingItem.cs" />
+    <Compile Include="..\ReactiveList.Tests\FuzzOperation.cs" Link="Shared\FuzzOperation.cs" />
+    <Compile Include="..\ReactiveList.Tests\FuzzSupport.cs" Link="Shared\FuzzSupport.cs" />
+    <Compile Include="..\ReactiveList.Tests\StressRandom.cs" Link="Shared\StressRandom.cs" />
+    <Compile Include="..\ReactiveList.Tests\StressSettings.cs" Link="Shared\StressSettings.cs" />
+    <Compile Include="..\ReactiveList.Tests\ListModelRun.cs" Link="Shared\ListModelRun.cs" />
+    <Compile Include="..\ReactiveList.Tests\DictionaryModelRun.cs" Link="Shared\DictionaryModelRun.cs" />
+    <Compile Include="..\ReactiveList.Tests\ListReplica.cs" Link="Shared\ListReplica.cs" />
+    <Compile Include="..\ReactiveList.Tests\IndexModelRun.cs" Link="Shared\IndexModelRun.cs" />
+    <Compile Include="..\ReactiveList.Tests\ConcurrencyFuzzHelpers.cs" Link="Shared\ConcurrencyFuzzHelpers.cs" />
+    <Compile Include="..\ReactiveList.Tests\ListStressWorkload.cs" Link="Shared\ListStressWorkload.cs" />
+    <Compile Include="..\ReactiveList.Tests\DictionaryStressWorkload.cs" Link="Shared\DictionaryStressWorkload.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryListFuzzTests.cs" Link="Shared\QuaternaryListFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryFuzzTests.cs" Link="Shared\QuaternaryDictionaryFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SecondaryIndexFuzzTests.cs" Link="Shared\SecondaryIndexFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryConcurrencyFuzzTests.cs" Link="Shared\QuaternaryConcurrencyFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryLifecycleTests.cs" Link="Shared\QuaternaryLifecycleTests.cs" />
     <Compile Include="..\ReactiveList.Tests\Reactive2DListTests.cs" Link="Shared\Reactive2DListTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListAddTests.cs" Link="Shared\ReactiveListAddTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListEditTests.cs" Link="Shared\ReactiveListEditTests.cs" />

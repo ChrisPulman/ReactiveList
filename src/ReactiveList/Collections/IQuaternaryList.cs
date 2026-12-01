@@ -59,7 +59,7 @@ public interface IQuaternaryList<T> : ICollection<T>, IReactiveSource<T>
     /// <param name="collection">The collection of elements to remove from the current collection. All matching elements will be removed. Cannot
     /// be null.</param>
     /// <remarks>If an element in the specified collection does not exist in the current collection, it is
-    /// ignored. The method removes all occurrences of each element found in the collection.</remarks>
+    /// ignored. An element that appears n times in the specified collection removes up to n equal copies.</remarks>
     void RemoveRange(IEnumerable<T> collection);
 
     /// <summary>Removes all elements that match the specified predicate from the collection.</summary>

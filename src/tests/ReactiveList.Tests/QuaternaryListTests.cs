@@ -263,26 +263,22 @@ public class QuaternaryListTests
         await Assert.That(list).Contains(ThirdCollectionValue);
     }
 
-    /// <summary>Snapshot should release earlier shard locks when reentrant acquisition fails.</summary>
+    /// <summary>A RemoveMany predicate runs outside the shard locks, so it can read the list.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Snapshot_ReentrantFailure_ShouldReleaseAcquiredShardLocks()
+    public async Task RemoveMany_PredicateReadingTheList_ShouldNotDeadlockOrThrow()
     {
         using var list = new QuaternaryList<int> { 1 };
 
-        await Assert.That(() => list.RemoveMany(item =>
+        var removed = list.RemoveMany(item =>
         {
-            if (item != 1)
-            {
-                return false;
-            }
-
             _ = list.Snapshot();
             return false;
-        })).Throws<LockRecursionException>();
+        });
 
         list.Add(FourthCollectionValue);
 
+        await Assert.That(removed).IsEqualTo(0);
         await Assert.That(list).Contains(FourthCollectionValue);
     }
 

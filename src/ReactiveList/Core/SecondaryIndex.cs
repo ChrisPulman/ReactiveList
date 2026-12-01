@@ -11,6 +11,11 @@ namespace ReactiveList.Core;
 /// <typeparam name="T">The type of items to be indexed.</typeparam>
 /// <typeparam name="TKey">The type of the key used for indexing. Must be non-nullable.</typeparam>
 /// <param name="selector">A function that extracts the secondary key from an item.</param>
+/// <remarks>
+/// The index is a multiset: an item added twice is returned twice by <see cref="Lookup(TKey)"/> and must be removed twice.
+/// The key is computed when an item is added. If an item's key changes afterwards, <see cref="OnRemoved(T)"/> still finds
+/// and removes the stale entry, but lookups reflect the key the item had when it was added.
+/// </remarks>
 [System.Diagnostics.DebuggerDisplay("SecondaryIndex: {_shards}")]
 public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T>
     where TKey : notnull
@@ -27,8 +32,8 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
         new()
     ];
 
-    /// <summary>The hash buckets used to partition indexed values.</summary>
-    private readonly Dictionary<TKey, HashSet<T>>[] _shards =
+    /// <summary>The hash buckets used to partition indexed values; each key maps to its items and their multiplicities.</summary>
+    private readonly Dictionary<TKey, Bucket>[] _shards =
     [
         [],
         [],
@@ -47,18 +52,18 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
         lock (_locks[s])
         {
 #if NET8_0_OR_GREATER
-            ref var set = ref CollectionsMarshal.GetValueRefOrAddDefault(_shards[s], key, out _);
-            set ??= [];
-            _ = set.Add(item);
+            ref var bucket = ref CollectionsMarshal.GetValueRefOrAddDefault(_shards[s], key, out _);
+            bucket ??= new();
+            bucket.Add(new(item));
 #else
             var shard = _shards[s];
-            if (!shard.TryGetValue(key, out var set))
+            if (!shard.TryGetValue(key, out var bucket))
             {
-                set = [];
-                shard[key] = set;
+                bucket = new();
+                shard[key] = bucket;
             }
 
-            _ = set.Add(item);
+            bucket.Add(new(item));
 #endif
         }
     }
@@ -73,18 +78,13 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
 
         lock (_locks[s])
         {
-            var shard = _shards[s];
-            if (!shard.TryGetValue(key, out var set))
+            if (RemoveFromShard(_shards[s], key, new(item)))
             {
                 return;
             }
-
-            _ = set.Remove(item);
-            if (set.Count == 0)
-            {
-                _ = shard.Remove(key);
-            }
         }
+
+        RemoveUnderStaleKey(new(item));
     }
 
     /// <summary>Handles the update of an item.</summary>
@@ -98,13 +98,20 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
 
     /// <summary>Retrieves all values associated with the specified key.</summary>
     /// <param name="key">The key to look up.</param>
-    /// <returns>An enumerable of items matching the key.</returns>
+    /// <returns>An enumerable of items matching the key, repeating an item once per copy.</returns>
     public IEnumerable<T> Lookup(TKey key)
     {
         var s = GetShardIndex(key);
         lock (_locks[s])
         {
-            return _shards[s].TryGetValue(key, out var set) ? [.. set] : [];
+            if (!_shards[s].TryGetValue(key, out var bucket))
+            {
+                return [];
+            }
+
+            var result = new T[bucket.Total];
+            bucket.CopyTo(result);
+            return result;
         }
     }
 
@@ -124,16 +131,14 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     /// <param name="item">The item whose key should be compared.</param>
     /// <param name="key">The key to compare against. Must be of type <typeparamref name="TKey"/>.</param>
     /// <returns><see langword="true"/> if the item's key matches the specified key; otherwise, <see langword="false"/>.</returns>
-    public bool MatchesKey(T item, object key)
-    {
-        if (key is not TKey typedKey)
-        {
-            return false;
-        }
+    public bool MatchesKey(T item, object key) => key is TKey typedKey && MatchesTypedKey(item, typedKey);
 
-        var itemKey = selector(item);
-        return EqualityComparer<TKey>.Default.Equals(itemKey, typedKey);
-    }
+    /// <summary>Determines whether the item's key equals <paramref name="key"/> without boxing the key.</summary>
+    /// <param name="item">The item whose key should be compared.</param>
+    /// <param name="key">The key to compare against.</param>
+    /// <returns><see langword="true"/> if the item's key matches the specified key; otherwise, <see langword="false"/>.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool MatchesTypedKey(T item, TKey key) => EqualityComparer<TKey>.Default.Equals(selector(item), key);
 
     /// <summary>Calculates the shard index for the specified key.</summary>
     /// <param name="item">The key for which to compute the shard index.</param>
@@ -141,4 +146,125 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     /// to 3.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(TKey item) => ShardHash.GetShardIndex4(item);
+
+    /// <summary>Removes one copy of an item from the bucket of a key, dropping the bucket when it empties.</summary>
+    /// <param name="shard">The shard dictionary, which the caller has locked.</param>
+    /// <param name="key">The key whose bucket holds the item.</param>
+    /// <param name="item">The item to remove.</param>
+    /// <returns><see langword="true"/> when a copy was found and removed.</returns>
+    private static bool RemoveFromShard(Dictionary<TKey, Bucket> shard, TKey key, ItemKey item)
+    {
+        if (!shard.TryGetValue(key, out var bucket) || !bucket.TryRemove(item))
+        {
+            return false;
+        }
+
+        if (bucket.Total == 0)
+        {
+            _ = shard.Remove(key);
+        }
+
+        return true;
+    }
+
+    /// <summary>Finds and removes one copy of an item whose key changed after it was added.</summary>
+    /// <param name="item">The item to remove.</param>
+    private void RemoveUnderStaleKey(ItemKey item)
+    {
+        for (var s = 0; s < ShardCount; s++)
+        {
+            lock (_locks[s])
+            {
+                foreach (var pair in _shards[s])
+                {
+                    if (!pair.Value.Contains(item))
+                    {
+                        continue;
+                    }
+
+                    _ = RemoveFromShard(_shards[s], pair.Key, item);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// <summary>Wraps an item so it can key a dictionary even when <typeparamref name="T"/> allows null.</summary>
+    /// <param name="Value">The wrapped item.</param>
+    private readonly record struct ItemKey(T Value)
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Equals(ItemKey other) => EqualityComparer<T>.Default.Equals(Value, other.Value);
+
+        /// <inheritdoc/>
+        public override int GetHashCode() => Value is null ? 0 : EqualityComparer<T>.Default.GetHashCode(Value);
+    }
+
+    /// <summary>Holds the items stored under one key together with how often each occurs.</summary>
+    private sealed class Bucket
+    {
+        /// <summary>The number of copies of each distinct item.</summary>
+        private readonly Dictionary<ItemKey, int> _items = [];
+
+        /// <summary>Gets the number of stored copies, counting duplicates.</summary>
+        internal int Total { get; private set; }
+
+        /// <summary>Adds one copy of an item.</summary>
+        /// <param name="item">The item to add.</param>
+        internal void Add(ItemKey item)
+        {
+#if NET8_0_OR_GREATER
+            ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(_items, item, out _);
+            count++;
+#else
+            _items[item] = _items.TryGetValue(item, out var count) ? count + 1 : 1;
+#endif
+            Total++;
+        }
+
+        /// <summary>Removes one copy of an item.</summary>
+        /// <param name="item">The item to remove.</param>
+        /// <returns><see langword="true"/> when a copy was found and removed.</returns>
+        internal bool TryRemove(ItemKey item)
+        {
+            if (!_items.TryGetValue(item, out var count))
+            {
+                return false;
+            }
+
+            if (count > 1)
+            {
+                _items[item] = count - 1;
+            }
+            else
+            {
+                _ = _items.Remove(item);
+            }
+
+            Total--;
+            return true;
+        }
+
+        /// <summary>Determines whether at least one copy of an item is stored.</summary>
+        /// <param name="item">The item to find.</param>
+        /// <returns><see langword="true"/> when a copy exists.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool Contains(ItemKey item) => _items.ContainsKey(item);
+
+        /// <summary>Copies every stored item, repeating an item once per copy.</summary>
+        /// <param name="destination">An array with room for <see cref="Total"/> items.</param>
+        internal void CopyTo(T[] destination)
+        {
+            var offset = 0;
+            foreach (var pair in _items)
+            {
+                for (var i = 0; i < pair.Value; i++)
+                {
+                    destination[offset] = pair.Key.Value;
+                    offset++;
+                }
+            }
+        }
+    }
 }
