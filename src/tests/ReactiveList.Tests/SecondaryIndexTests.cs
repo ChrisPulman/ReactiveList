@@ -7,7 +7,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Tests for SecondaryIndex.</summary>
-public class SecondaryIndexTests
+public sealed class SecondaryIndexTests
 {
     /// <summary>OnAdded should add item to index.</summary>
     /// <returns>A task representing the asynchronous test.</returns>

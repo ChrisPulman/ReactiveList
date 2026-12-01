@@ -10,7 +10,7 @@ namespace ReactiveList.Tests;
 /// <remarks>These tests cover scenarios such as adding and removing items, index-based access, batch operations,
 /// index management, and validation of unsupported operations. The tests ensure that QuaternaryList behaves as expected
 /// under various conditions and that its public API contracts are enforced.</remarks>
-public class QuaternaryListTests
+public sealed class QuaternaryListTests
 {
     /// <summary>The second collection value used by test data.</summary>
     private const int SecondCollectionValue = 2;

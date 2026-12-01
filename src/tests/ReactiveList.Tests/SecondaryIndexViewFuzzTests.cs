@@ -7,7 +7,7 @@ using CsCheck;
 namespace ReactiveList.Tests;
 
 /// <summary>Model-based fuzz tests for the secondary index views, including the public factory methods.</summary>
-public class SecondaryIndexViewFuzzTests
+public sealed class SecondaryIndexViewFuzzTests
 {
     /// <summary>The number of generated cases per immediate property.</summary>
     private const int Iterations = 120;

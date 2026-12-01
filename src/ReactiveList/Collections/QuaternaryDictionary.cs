@@ -56,7 +56,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         QuadDictionary<TKey, TValue> third = [];
         QuadDictionary<TKey, TValue> fourth = [];
         _quads = [first, second, third, fourth];
-        _state = QuaternaryCore.CreateState<KeyValuePair<TKey, TValue>, TValue>([first, second, third, fourth]);
+        _state = QuaternaryCore.CreateState<KeyValuePair<TKey, TValue>, TValue>([first, second, third, fourth], nameof(QuaternaryDictionary<,>));
         _locks = _state.Locks;
     }
 

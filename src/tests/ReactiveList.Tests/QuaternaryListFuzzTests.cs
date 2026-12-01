@@ -5,7 +5,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Checks <see cref="QuaternaryList{T}"/> against a plain list model using generated operation sequences.</summary>
-public class QuaternaryListFuzzTests
+public sealed class QuaternaryListFuzzTests
 {
     /// <summary>Verifies int items against the model, with many duplicates.</summary>
     /// <returns>A task representing the asynchronous test.</returns>

@@ -7,7 +7,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Contains unit tests for the QuaternaryExtensions class.</summary>
-public class QuaternaryExtensionsTests
+public sealed class QuaternaryExtensionsTests
 {
     /// <summary>The second integer value used by collection tests.</summary>
     private const int SecondCollectionValue = 2;

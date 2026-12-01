@@ -7,7 +7,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Contains unit tests for the QuaternaryDictionary extension methods in QuaternaryExtensions.</summary>
-public class QuaternaryDictionaryExtensionsTests
+public sealed class QuaternaryDictionaryExtensionsTests
 {
     /// <summary>The second key used by dictionary test data.</summary>
     private const int SecondEntryKey = 2;
