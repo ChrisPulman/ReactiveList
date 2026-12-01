@@ -534,7 +534,13 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         try
         {
             ThrowIfDisposed();
-            var result = new KeyValuePair<TKey, TValue>[SumShardCounts()];
+            var total = SumShardCounts();
+            if (total == 0)
+            {
+                return [];
+            }
+
+            var result = new KeyValuePair<TKey, TValue>[total];
             FillLocked(result, 0);
             return result;
         }

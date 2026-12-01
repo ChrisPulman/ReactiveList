@@ -196,7 +196,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     public TItem[] ToArray()
     {
         ThrowIfDisposed();
-        return CopyToArray();
+        return Count == 0 ? [] : CopyToArray();
     }
 
     /// <summary>Returns an enumerator that iterates through the collection.</summary>
@@ -241,7 +241,13 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
         try
         {
             ThrowIfDisposed();
-            var result = new TItem[SumShardCounts()];
+            var total = SumShardCounts();
+            if (total == 0)
+            {
+                return [];
+            }
+
+            var result = new TItem[total];
             var offset = 0;
             for (var i = 0; i < FixedShardCount; i++)
             {

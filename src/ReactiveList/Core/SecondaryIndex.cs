@@ -33,7 +33,7 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     ];
 
     /// <summary>The hash buckets used to partition indexed values; each key maps to its items and their multiplicities.</summary>
-    private readonly Dictionary<TKey, Dictionary<ItemKey, int>>[] _shards =
+    private readonly Dictionary<TKey, Bucket>[] _shards =
     [
         [],
         [],
@@ -53,19 +53,17 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
         {
 #if NET8_0_OR_GREATER
             ref var bucket = ref CollectionsMarshal.GetValueRefOrAddDefault(_shards[s], key, out _);
-            bucket ??= [];
-            ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(bucket, new(item), out _);
-            count++;
+            bucket ??= new();
+            bucket.Add(new(item));
 #else
             var shard = _shards[s];
             if (!shard.TryGetValue(key, out var bucket))
             {
-                bucket = [];
+                bucket = new();
                 shard[key] = bucket;
             }
 
-            var itemKey = new ItemKey(item);
-            bucket[itemKey] = bucket.TryGetValue(itemKey, out var count) ? count + 1 : 1;
+            bucket.Add(new(item));
 #endif
         }
     }
@@ -111,23 +109,8 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
                 return [];
             }
 
-            var total = 0;
-            foreach (var pair in bucket)
-            {
-                total += pair.Value;
-            }
-
-            var result = new T[total];
-            var offset = 0;
-            foreach (var pair in bucket)
-            {
-                for (var i = 0; i < pair.Value; i++)
-                {
-                    result[offset] = pair.Key.Value;
-                    offset++;
-                }
-            }
-
+            var result = new T[bucket.Total];
+            bucket.CopyTo(result);
             return result;
         }
     }
@@ -169,21 +152,14 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     /// <param name="key">The key whose bucket holds the item.</param>
     /// <param name="item">The item to remove.</param>
     /// <returns><see langword="true"/> when a copy was found and removed.</returns>
-    private static bool RemoveFromShard(Dictionary<TKey, Dictionary<ItemKey, int>> shard, TKey key, ItemKey item)
+    private static bool RemoveFromShard(Dictionary<TKey, Bucket> shard, TKey key, ItemKey item)
     {
-        if (!shard.TryGetValue(key, out var bucket) || !bucket.TryGetValue(item, out var count))
+        if (!shard.TryGetValue(key, out var bucket) || !bucket.TryRemove(item))
         {
             return false;
         }
 
-        if (count > 1)
-        {
-            bucket[item] = count - 1;
-            return true;
-        }
-
-        _ = bucket.Remove(item);
-        if (bucket.Count == 0)
+        if (bucket.Total == 0)
         {
             _ = shard.Remove(key);
         }
@@ -201,7 +177,7 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
             {
                 foreach (var pair in _shards[s])
                 {
-                    if (!pair.Value.ContainsKey(item))
+                    if (!pair.Value.Contains(item))
                     {
                         continue;
                     }
@@ -223,5 +199,72 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
 
         /// <inheritdoc/>
         public override int GetHashCode() => Value is null ? 0 : EqualityComparer<T>.Default.GetHashCode(Value);
+    }
+
+    /// <summary>Holds the items stored under one key together with how often each occurs.</summary>
+    private sealed class Bucket
+    {
+        /// <summary>The number of copies of each distinct item.</summary>
+        private readonly Dictionary<ItemKey, int> _items = [];
+
+        /// <summary>Gets the number of stored copies, counting duplicates.</summary>
+        internal int Total { get; private set; }
+
+        /// <summary>Adds one copy of an item.</summary>
+        /// <param name="item">The item to add.</param>
+        internal void Add(ItemKey item)
+        {
+#if NET8_0_OR_GREATER
+            ref var count = ref CollectionsMarshal.GetValueRefOrAddDefault(_items, item, out _);
+            count++;
+#else
+            _items[item] = _items.TryGetValue(item, out var count) ? count + 1 : 1;
+#endif
+            Total++;
+        }
+
+        /// <summary>Removes one copy of an item.</summary>
+        /// <param name="item">The item to remove.</param>
+        /// <returns><see langword="true"/> when a copy was found and removed.</returns>
+        internal bool TryRemove(ItemKey item)
+        {
+            if (!_items.TryGetValue(item, out var count))
+            {
+                return false;
+            }
+
+            if (count > 1)
+            {
+                _items[item] = count - 1;
+            }
+            else
+            {
+                _ = _items.Remove(item);
+            }
+
+            Total--;
+            return true;
+        }
+
+        /// <summary>Determines whether at least one copy of an item is stored.</summary>
+        /// <param name="item">The item to find.</param>
+        /// <returns><see langword="true"/> when a copy exists.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal bool Contains(ItemKey item) => _items.ContainsKey(item);
+
+        /// <summary>Copies every stored item, repeating an item once per copy.</summary>
+        /// <param name="destination">An array with room for <see cref="Total"/> items.</param>
+        internal void CopyTo(T[] destination)
+        {
+            var offset = 0;
+            foreach (var pair in _items)
+            {
+                for (var i = 0; i < pair.Value; i++)
+                {
+                    destination[offset] = pair.Key.Value;
+                    offset++;
+                }
+            }
+        }
     }
 }

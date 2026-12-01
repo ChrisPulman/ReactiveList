@@ -227,8 +227,8 @@ public sealed class QuadList<T> : IQuad<T>
         _items = null!;
     }
 
-    /// <summary>Adds data for the AddAssumeCapacity operation.</summary>
-    /// <param name="item">The item value.</param>
+    /// <summary>Appends an item without checking capacity; the caller has already reserved room.</summary>
+    /// <param name="item">The item to append.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void AddAssumeCapacity(T item)
     {
@@ -292,13 +292,13 @@ public sealed class QuadList<T> : IQuad<T>
         return removed;
     }
 
-    /// <summary>Performs the ThrowIndexOutOfRange operation.</summary>
+    /// <summary>Throws the exception for an index outside the list.</summary>
     /// <exception cref="ArgumentOutOfRangeException">Always thrown for an invalid index.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowIndexOutOfRange() => throw new ArgumentOutOfRangeException("index");
 
-    /// <summary>Adds data for the AddWithResize operation.</summary>
-    /// <param name="item">The item value.</param>
+    /// <summary>Grows the backing array, then appends an item.</summary>
+    /// <param name="item">The item to append.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void AddWithResize(T item)
     {
@@ -308,8 +308,8 @@ public sealed class QuadList<T> : IQuad<T>
         _count = count + 1;
     }
 
-    /// <summary>Performs the Grow operation.</summary>
-    /// <param name="minCapacity">The minCapacity value.</param>
+    /// <summary>Replaces the backing array with a larger pooled array.</summary>
+    /// <param name="minCapacity">The smallest capacity the new array must have.</param>
     private void Grow(int minCapacity)
     {
         var newCapacity = _items.Length == 0 ? MinimumSize : _items.Length * CapacityGrowthFactor;

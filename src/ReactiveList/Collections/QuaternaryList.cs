@@ -367,7 +367,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     public IReadOnlyList<T> Snapshot()
     {
         ThrowIfDisposed();
-        return CopyToArray();
+        return Count == 0 ? [] : CopyToArray();
     }
 
     /// <inheritdoc/>
@@ -377,7 +377,13 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         try
         {
             ThrowIfDisposed();
-            var result = new T[SumShardCounts()];
+            var total = SumShardCounts();
+            if (total == 0)
+            {
+                return [];
+            }
+
+            var result = new T[total];
             var offset = 0;
             for (var i = 0; i < FixedShardCount; i++)
             {
@@ -397,10 +403,11 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <param name="shardIndex">The shard the item belongs to.</param>
     /// <param name="item">The item to count.</param>
     /// <param name="counts">The per-shard count dictionaries, created on demand.</param>
+    /// <param name="capacity">The capacity for a dictionary created by this call.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void AddRemoveCount(int shardIndex, T item, Dictionary<T, int>?[] counts)
+    private static void AddRemoveCount(int shardIndex, T item, Dictionary<T, int>?[] counts, int capacity)
     {
-        var shardCounts = counts[shardIndex] ??= [];
+        var shardCounts = counts[shardIndex] ??= [with(capacity)];
         shardCounts[item] = shardCounts.TryGetValue(item, out var existing) ? existing + 1 : 1;
     }
 
@@ -604,10 +611,19 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
             return 0;
         }
 
+        // Sizing each per-shard dictionary up front avoids the intermediate arrays a growing dictionary allocates.
+        Span<int> shardTotals = stackalloc int[FixedShardCount];
+        shardTotals.Clear();
+        for (var i = 0; i < items.Length; i++)
+        {
+            shardTotals[GetShardIndex(items[i])]++;
+        }
+
         var counts = new Dictionary<T, int>?[FixedShardCount];
         for (var i = 0; i < items.Length; i++)
         {
-            AddRemoveCount(GetShardIndex(items[i]), items[i], counts);
+            var shard = GetShardIndex(items[i]);
+            AddRemoveCount(shard, items[i], counts, shardTotals[shard]);
         }
 
         int removed;
