@@ -664,8 +664,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return _source is not null;
         }
 
-        if (!adding && batch.Count > BatchObservableCollection<T>.ResetThreshold && TryRemoveBatchByCounting(batch, out var countedAnomaly))
+        if (!adding && batch.Count > Target.ResetLimit)
         {
+            var countedAnomaly = RemoveBatchByCounting(batch);
             _sourceCount -= batch.Count;
             return countedAnomaly;
         }
@@ -711,27 +712,25 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>
     /// Removes a large batch in one pass over the projection instead of one search per item, and replaces the projection
-    /// with one reset when many items leave.
+    /// with one reset. Every item of the batch is removed wherever it is, whether or not the rules still accept it, the
+    /// way a single removal does.
     /// </summary>
     /// <param name="batch">The removed items.</param>
-    /// <param name="anomaly">Whether a removed item that belonged in the projection was not there.</param>
-    /// <returns><see langword="false"/> when too few of the items belong in the projection for a single pass to pay off.</returns>
-    private bool TryRemoveBatchByCounting(PooledBatch<TSource> batch, out bool anomaly)
+    /// <returns>Whether a removed item that belonged in the projection was not there.</returns>
+    private bool RemoveBatchByCounting(PooledBatch<TSource> batch)
     {
-        var counts = CountMatching(batch, out var wanted);
-        if (wanted <= BatchObservableCollection<T>.ResetThreshold)
+        var counts = new Dictionary<ItemKey<T>, int>(batch.Count, ItemComparison.SameItemComparer<T>());
+        for (var i = 0; i < batch.Count; i++)
         {
-            anomaly = false;
-            return false;
+            DictionaryCompat.Increment(counts, new(_select(batch.Items[i])));
         }
 
         var survivors = new List<T>(Target.Count);
-        var remaining = wanted;
+        var remaining = batch.Count;
         for (var i = 0; i < Target.Count; i++)
         {
             var item = Target[i];
-            var key = new ItemKey<T>(item);
-            if (remaining > 0 && DictionaryCompat.TryConsume(counts, key))
+            if (remaining > 0 && DictionaryCompat.TryConsume(counts, new(item)))
             {
                 remaining--;
                 continue;
@@ -740,37 +739,28 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             survivors.Add(item);
         }
 
-        if (remaining < wanted)
+        if (remaining < batch.Count)
         {
             Target.ReplaceAll(survivors);
         }
 
-        anomaly = remaining > 0 && _source is not null;
-        return true;
+        return remaining > 0 && _source is not null && AnyLeftoverMatches(counts);
     }
 
-    /// <summary>Counts how many times each projected item of a batch is wanted, ignoring items the rules reject.</summary>
-    /// <param name="batch">The batch.</param>
-    /// <param name="wanted">Receives the total number of counted items.</param>
-    /// <returns>The occurrence count of each item.</returns>
-    private Dictionary<ItemKey<T>, int> CountMatching(PooledBatch<TSource> batch, out int wanted)
+    /// <summary>Checks whether an item that was not found in the projection still belongs in it.</summary>
+    /// <param name="leftovers">The batch occurrence counts after the found items were consumed.</param>
+    /// <returns><see langword="true"/> when an item that should have been present was not.</returns>
+    private bool AnyLeftoverMatches(Dictionary<ItemKey<T>, int> leftovers)
     {
-        var counts = new Dictionary<ItemKey<T>, int>(batch.Count, ItemComparison.SameItemComparer<T>());
-        wanted = 0;
-        for (var i = 0; i < batch.Count; i++)
+        foreach (var pair in leftovers)
         {
-            var item = _select(batch.Items[i]);
-            if (!_rules.Matches(item))
+            if (pair.Value > 0 && _rules.Matches(pair.Key.Value))
             {
-                continue;
+                return true;
             }
-
-            var key = new ItemKey<T>(item);
-            DictionaryCompat.Increment(counts, key);
-            wanted++;
         }
 
-        return counts;
+        return false;
     }
 
     /// <summary>Applies a whole-collection operation, which carries no usable detail when the source is known.</summary>
