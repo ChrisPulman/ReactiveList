@@ -93,6 +93,9 @@ where T : notnull
     /// modifications. Items cannot be added to or removed from this collection directly.</remarks>
     public ReadOnlyObservableCollection<T> Items { get; }
 
+    /// <summary>Gets how many times the view rebuilt itself from its source instead of applying a notification.</summary>
+    internal int ResyncCount => _projection.ResyncCount;
+
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="ReactiveView{T}"/> to enable method chaining.</returns>
