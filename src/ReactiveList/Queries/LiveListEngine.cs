@@ -93,11 +93,11 @@ internal sealed class LiveListEngine<TRaw, T> : IViewMirrorSink<TRaw>, ILiveView
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void BatchStarted(int size) => _sequence.Target.BeginBatch(size);
+    public void BatchStarted(int size) => _sequence.BeginBatch(size);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void BatchEnded() => _sequence.Target.EndBatch();
+    public void BatchEnded() => _sequence.EndBatch();
 
     /// <inheritdoc/>
     public void ItemsInserted(int index, int count)

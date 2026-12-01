@@ -87,6 +87,24 @@ public class LiveQueryPlanningTests
         await Assert.That(source.Subscriptions).IsEqualTo(1);
     }
 
+    /// <summary>An ordered window publishes changes for the completed batch rather than every intermediate slice.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OrderedWindow_AddRange_ReconcilesOnce()
+    {
+        const int FirstAdded = 5;
+        const int LastAdded = 6;
+        using ReactiveList<int> list = [1, 2, 3, 4];
+        using var view = list.Live.OrderByDescending(static value => value).Take(TestData.TestValueTwo).ToView(Sequencer.Immediate, 0);
+        var events = 0;
+        view.CollectionChanged += (_, _) => events++;
+
+        list.AddRange([FirstAdded, LastAdded]);
+
+        await Assert.That(view.ToArray()).IsEquivalentTo([LastAdded, FirstAdded], CollectionOrdering.Matching);
+        await Assert.That(events).IsEqualTo(TestData.TestValueTwo);
+    }
+
     /// <summary>Adds a few items to a list.</summary>
     /// <param name="list">The list.</param>
     private static void Populate(ReactiveList<LiveQueryRow> list)

@@ -39,6 +39,12 @@ internal sealed class LiveSequence<TRaw, T>
     /// <summary>The most items exposed, or -1 for all.</summary>
     private int _take;
 
+    /// <summary>Whether a window is being changed by a batch.</summary>
+    private bool _windowBatch;
+
+    /// <summary>Whether the window must be reconciled when the batch ends.</summary>
+    private bool _windowSyncPending;
+
     /// <summary>Initializes a new instance of the <see cref="LiveSequence{TRaw, T}"/> class.</summary>
     /// <param name="order">The ordering, or <see langword="null"/> for source order.</param>
     /// <param name="skip">The number of leading items left out.</param>
@@ -66,6 +72,32 @@ internal sealed class LiveSequence<TRaw, T>
 
     /// <summary>Gets a value indicating whether the window leaves anything out.</summary>
     private bool IsWindowed => _skip > 0 || _take >= 0;
+
+    /// <summary>Starts applying a source batch.</summary>
+    /// <param name="size">The number of mutations in the batch.</param>
+    internal void BeginBatch(int size)
+    {
+        Target.BeginBatch(size);
+        _windowBatch = size > 1 && IsWindowed;
+    }
+
+    /// <summary>Publishes the final window and closes the batch.</summary>
+    internal void EndBatch()
+    {
+        _windowBatch = false;
+        try
+        {
+            if (_windowSyncPending)
+            {
+                _windowSyncPending = false;
+                Sync();
+            }
+        }
+        finally
+        {
+            Target.EndBatch();
+        }
+    }
 
     /// <summary>Counts the included mirror entries before a mirror index.</summary>
     /// <param name="index">The mirror index.</param>
@@ -388,6 +420,13 @@ internal sealed class LiveSequence<TRaw, T>
     /// <summary>Makes the exposed collection hold the window of the sequence.</summary>
     private void Sync()
     {
+        if (_windowBatch)
+        {
+            // Intermediate slices are not changes to the window of the committed source batch.
+            _windowSyncPending = true;
+            return;
+        }
+
         _slice.Clear();
         var end = _take < 0 ? _items.Count : (int)Math.Min((long)_items.Count, (long)_skip + _take);
         for (var i = _skip; i < end; i++)
