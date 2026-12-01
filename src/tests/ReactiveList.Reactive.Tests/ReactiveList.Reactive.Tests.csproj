@@ -56,6 +56,7 @@
     <Compile Include="..\ReactiveList.Tests\QuaternaryCollectionCoverageTests.cs" Link="Shared\QuaternaryCollectionCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryTests.cs" Link="Shared\QuaternaryDictionaryTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryListTests.cs" Link="Shared\QuaternaryListTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryReadRaceTests.cs" Link="Shared\QuaternaryReadRaceTests.cs" />
     <Compile Include="..\ReactiveList.Tests\CollidingItem.cs" Link="Shared\CollidingItem.cs" />
     <Compile Include="..\ReactiveList.Tests\FuzzOperation.cs" Link="Shared\FuzzOperation.cs" />
     <Compile Include="..\ReactiveList.Tests\FuzzSupport.cs" Link="Shared\FuzzSupport.cs" />
@@ -80,6 +81,10 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListRemoveTests.cs" Link="Shared\ReactiveListRemoveTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListSerializationTests.cs" Link="Shared\ReactiveListSerializationTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListVersionTests.cs" Link="Shared\ReactiveListVersionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListEditOrderTests.cs" Link="Shared\ReactiveListEditOrderTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\Reactive2DListForwardingTests.cs" Link="Shared\Reactive2DListForwardingTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListRetentionTests.cs" Link="Shared\ReactiveListRetentionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListStreamReplayFuzzTests.cs" Link="Shared\ReactiveListStreamReplayFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListAutoRefreshTests.cs" Link="Shared\ReactiveListAutoRefreshTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListFilterDynamicTests.cs" Link="Shared\ReactiveListFilterDynamicTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListOperatorFuzzTests.cs" Link="Shared\ReactiveListOperatorFuzzTests.cs" />
@@ -122,6 +127,9 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveViewNotificationTests.cs" Link="Shared\ReactiveViewNotificationTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFactoryContractTests.cs" Link="Shared\ViewFactoryContractTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewChangeBufferTests.cs" Link="Shared\ViewChangeBufferTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewRetentionTests.cs" Link="Shared\ViewRetentionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewDisposeTests.cs" Link="Shared\ViewDisposeTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewBatchResetLimitTests.cs" Link="Shared\ViewBatchResetLimitTests.cs" />
     <Compile Include="..\ReactiveList.Tests\RecordingMirrorSink.cs" Link="Shared\RecordingMirrorSink.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzKind.cs" Link="Shared\ViewFuzzKind.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzOp.cs" Link="Shared\ViewFuzzOp.cs" />

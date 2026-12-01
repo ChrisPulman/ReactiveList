@@ -60,6 +60,19 @@ where T : notnull
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
+    /// <summary>Gets or sets the size above which one applied batch raises a single reset instead of one notification per item.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The value is negative.</exception>
+    /// <remarks>The default is <see cref="int.MaxValue"/>, so every changed item raises its own notification. A larger batch updates the collection first and then raises one reset.</remarks>
+    public int BatchResetLimit
+    {
+        get => _engine.Filtered.ResetLimit;
+        set
+        {
+            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
+            _engine.Filtered.ResetLimit = value;
+        }
+    }
+
     /// <summary>Gets the number of items in the filtered view.</summary>
     public int Count => _engine.Filtered.Count;
 

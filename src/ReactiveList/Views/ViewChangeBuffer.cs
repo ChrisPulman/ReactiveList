@@ -22,6 +22,9 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>The source mirrored by <see cref="Items"/>.</summary>
     private readonly IReactiveSource<T> _source;
 
+    /// <summary>Whether the source publishes each change with its version, so the mirror never needs a confirming copy.</summary>
+    private readonly bool _versioned;
+
     /// <summary>The source revision already covered by an explicit snapshot.</summary>
     private long _coveredVersion;
 
@@ -45,11 +48,16 @@ internal sealed class ViewChangeBuffer<T>
 
     /// <summary>Initializes a new instance of the <see cref="ViewChangeBuffer{T}"/> class.</summary>
     /// <param name="source">The source to mirror.</param>
-    internal ViewChangeBuffer(IReactiveSource<T> source)
+    /// <param name="takeSnapshot">Whether to copy the source now, or leave that to the caller once it is subscribed.</param>
+    internal ViewChangeBuffer(IReactiveSource<T> source, bool takeSnapshot = true)
     {
         ArgumentExceptionHelper.ThrowIfNull(source);
         _source = source;
-        Reset();
+        _versioned = source is IVersionedSnapshotSource<T>;
+        if (takeSnapshot)
+        {
+            Reset();
+        }
     }
 
     /// <summary>Gets the source items after the consumed notifications.</summary>
@@ -133,7 +141,8 @@ internal sealed class ViewChangeBuffer<T>
     internal void VerifyAtHead<TSink>(TSink sink)
         where TSink : IViewMirrorSink<T>
     {
-        if (!_verifyPending)
+        // Versioned notifications are applied exactly once on top of a consistent copy, so there is nothing to confirm.
+        if (!_verifyPending || _versioned)
         {
             return;
         }
@@ -386,7 +395,16 @@ internal sealed class ViewChangeBuffer<T>
 
         Items.InsertRange(index, new ArraySegment<T>(batch.Items, 0, batch.Count));
         MarkUnverified(index, batch.Count);
-        sink.ItemsInserted(index, batch.Count);
+        sink.BatchStarted(batch.Count);
+        try
+        {
+            sink.ItemsInserted(index, batch.Count);
+        }
+        finally
+        {
+            sink.BatchEnded();
+        }
+
         return true;
     }
 
@@ -404,19 +422,27 @@ internal sealed class ViewChangeBuffer<T>
         }
 
         var ambiguous = false;
-        for (var i = 0; i < batch.Count; i++)
+        sink.BatchStarted(batch.Count);
+        try
         {
-            var item = batch.Items[i];
-            var index = ItemComparison.FindIndex(Items, item);
-            if (index < 0)
+            for (var i = 0; i < batch.Count; i++)
             {
-                return false;
-            }
+                var item = batch.Items[i];
+                var index = ItemComparison.FindIndex(Items, item);
+                if (index < 0)
+                {
+                    return false;
+                }
 
-            // The notification does not say which of several equal items left, so their order needs a full comparison.
-            ambiguous |= HasAnotherOccurrence(index, item);
-            Items.RemoveAt(index);
-            sink.ItemRemoved(index, item);
+                // The notification does not say which of several equal items left, so their order needs a full comparison.
+                ambiguous |= HasAnotherOccurrence(index, item);
+                Items.RemoveAt(index);
+                sink.ItemRemoved(index, item);
+            }
+        }
+        finally
+        {
+            sink.BatchEnded();
         }
 
         MarkUnverified(0, 0);

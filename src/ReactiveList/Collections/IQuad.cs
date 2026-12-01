@@ -12,7 +12,7 @@ namespace ReactiveList.Collections;
 /// <remarks>
 /// IQuad represents an internal shard that stores elements. It is optimized for fast add/remove
 /// operations and is not intended to emit its own change notifications. Change tracking is handled
-/// by the parent QuaternaryBase collection through its Stream pipeline.
+/// by the parent sharded collection through its Stream pipeline.
 /// </remarks>
 public interface IQuad<T> : IEnumerable<T>, IDisposable
 {

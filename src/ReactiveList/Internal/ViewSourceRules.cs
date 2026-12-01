@@ -80,6 +80,13 @@ internal static class ViewSourceRules
     internal static (T[] Items, long Version) ReadVersioned<T>(IReactiveSource<T> source)
         where T : notnull
     {
+        if (source is IVersionedSnapshotSource<T> versioned)
+        {
+            // The copy and its version come from one consistent read, so no retry or later confirmation is needed.
+            var copy = versioned.CopyVersioned(out var copyVersion);
+            return (copy, copyVersion);
+        }
+
         var items = Array.Empty<T>();
         var version = 0L;
         for (var attempt = 0; attempt < CopyAttempts; attempt++)

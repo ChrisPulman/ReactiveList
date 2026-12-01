@@ -35,6 +35,9 @@ internal sealed class ViewDispatcher
     /// <summary>Non-zero once the dispatcher has been disposed.</summary>
     private int _disposed;
 
+    /// <summary>The handle of the drain or coalescing timer that is waiting to run, or <see langword="null"/>.</summary>
+    private IDisposable? _pending;
+
     /// <summary>Initializes a new instance of the <see cref="ViewDispatcher"/> class.</summary>
     /// <param name="scheduler">The scheduler that runs the drain.</param>
     /// <param name="throttle">The coalescing window.</param>
@@ -71,18 +74,29 @@ internal sealed class ViewDispatcher
             return;
         }
 
-        if (_throttle <= TimeSpan.Zero)
-        {
-            _ = ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run);
-            return;
-        }
-
-        _ = ReactiveListScheduler.Schedule(ReactiveListScheduler.Default, _throttle, _onWindowElapsed);
+        Track(_throttle <= TimeSpan.Zero
+            ? ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run)
+            : ReactiveListScheduler.Schedule(ReactiveListScheduler.Default, _throttle, _onWindowElapsed));
     }
 
-    /// <summary>Stops scheduling and drops any drain that has not run yet.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Dispose() => Volatile.Write(ref _disposed, 1);
+    /// <summary>Stops scheduling and cancels any drain or coalescing timer that has not run yet, so a scheduler does not keep the view alive.</summary>
+    internal void Dispose()
+    {
+        Volatile.Write(ref _disposed, 1);
+        Interlocked.Exchange(ref _pending, null)?.Dispose();
+    }
+
+    /// <summary>Remembers the scheduled work so disposal can cancel it.</summary>
+    /// <param name="handle">The handle of the scheduled work.</param>
+    private void Track(IDisposable handle)
+    {
+        var previous = Interlocked.Exchange(ref _pending, handle);
+        previous?.Dispose();
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            Interlocked.Exchange(ref _pending, null)?.Dispose();
+        }
+    }
 
     /// <summary>Hands the elapsed coalescing window to the view scheduler.</summary>
     private void OnWindowElapsed()
@@ -92,7 +106,7 @@ internal sealed class ViewDispatcher
             return;
         }
 
-        _ = ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run);
+        Track(ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run));
     }
 
     /// <summary>Clears the pending flag, then drains.</summary>

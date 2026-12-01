@@ -30,6 +30,9 @@ public class DynamicViewFuzzTests
     /// <summary>The number of distinct divisors a generated filter rejects.</summary>
     private const int DivisorSpan = 5;
 
+    /// <summary>A sentinel that passes every generated filter.</summary>
+    private const int MatchingSentinel = 1009;
+
     /// <summary>The dynamic filtered view follows both source mutations and filter changes when applied immediately.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -127,11 +130,9 @@ public class DynamicViewFuzzTests
             filters.OnNext(item => item % divisor != 0);
         }
 
-        list.Add(ViewFuzzSupport.Sentinel);
-        var finalDivisor = currentDivisor;
-        await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Sorted(view.Items).SequenceEqual(ViewFuzzSupport.Sorted(list.Where(item => item % finalDivisor != 0))));
-
-        await Assert.That(ViewFuzzSupport.Copy(view.Items)).IsEquivalentTo(list.Where(item => item % finalDivisor != 0).ToArray(), CollectionOrdering.Matching);
+        var snapshot = await ViewFuzzSupport.CaptureAfterDrainAsync(view, view.Items, MatchingSentinel, () => list.Add(MatchingSentinel));
+        var expected = list.Where(item => item % currentDivisor != 0).ToArray();
+        await Assert.That(snapshot).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
 
     /// <summary>Applies the mutations and filter changes to a dynamic view and checks its items against the source, ignoring order.</summary>

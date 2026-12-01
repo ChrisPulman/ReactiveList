@@ -64,7 +64,10 @@ internal static class BatchFilterHelper
         PooledBatch<T>? filteredBatch = new(filteredItems, filteredItems.Length, ReturnToPool: false);
         try
         {
-            var filteredNotification = new CacheNotify<T>(CacheAction.BatchOperation, default, filteredBatch);
+            var action = notification.Action is CacheAction.BatchAdded or CacheAction.BatchRemoved
+                ? notification.Action
+                : CacheAction.BatchOperation;
+            var filteredNotification = new CacheNotify<T>(action, default, filteredBatch);
             filteredBatch = null;
             return filteredNotification;
         }

@@ -255,6 +255,37 @@ internal static class ViewFuzzSupport
     internal static Task SettleAsync(Func<bool> isSettled) =>
         TestWaitHelpers.WaitUntilAsync(isSettled, SettleTimeoutMilliseconds, 1);
 
+    /// <summary>Captures the view on its scheduler after the drain that applied the final mutation.</summary>
+    /// <param name="view">The view that notifies after each completed drain.</param>
+    /// <param name="items">The view items.</param>
+    /// <param name="sentinel">The value that marks the final mutation.</param>
+    /// <param name="mutate">Writes the sentinel to the source.</param>
+    /// <returns>A snapshot from the completed drain.</returns>
+    internal static async Task<int[]> CaptureAfterDrainAsync(INotifyPropertyChanged view, IReadOnlyList<int> items, int sentinel, Action mutate)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(SettleTimeoutMilliseconds));
+        var drained = new TaskCompletionSource<int[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PropertyChangedEventHandler capture = (_, _) =>
+        {
+            var snapshot = Copy(items);
+            if (Array.IndexOf(snapshot, sentinel) >= 0)
+            {
+                _ = drained.TrySetResult(snapshot);
+            }
+        };
+
+        view.PropertyChanged += capture;
+        try
+        {
+            mutate();
+            return await drained.Task.WaitAsync(timeout.Token);
+        }
+        finally
+        {
+            view.PropertyChanged -= capture;
+        }
+    }
+
     /// <summary>Applies the mutations that add or replace items.</summary>
     /// <param name="list">The list to mutate.</param>
     /// <param name="op">The mutation.</param>

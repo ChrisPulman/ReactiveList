@@ -17,9 +17,6 @@ namespace ReactiveList.Internal;
 internal sealed class StreamProjection<TSource, T> : IDisposable
     where TSource : notnull
 {
-    /// <summary>The most spins disposal makes waiting for a drain on another thread, which bounds the wait to roughly a tenth of a second.</summary>
-    private const int MaxDrainSpins = 2000;
-
     /// <summary>Synchronizes notification producers with the draining consumer.</summary>
     private readonly Lock _gate = new();
 
@@ -137,7 +134,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
         _dispatcher?.Dispose();
         _disposables.Dispose();
-        WaitForDrain();
+        DrainWait.ForDrain(ref _draining, ref _drainThread);
         lock (_gate)
         {
             while (_pending.Count > 0)
@@ -213,45 +210,25 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 return;
             }
 
-            var changed = false;
             try
             {
                 // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the source.
+                // The flag is held while the change is announced so no announcement can follow a completed Dispose.
                 _drainThread = Environment.CurrentManagedThreadId;
-                changed = !IsDisposed && DrainCore();
+                if (!IsDisposed && DrainCore() && !IsDisposed && _propertyChanges.HasObservers)
+                {
+                    _propertyChanges.OnNext(_changedArgs);
+                }
             }
             finally
             {
                 Volatile.Write(ref _draining, 0);
             }
 
-            if (changed && _propertyChanges.HasObservers)
-            {
-                _propertyChanges.OnNext(_changedArgs);
-            }
-
             if (!HasWork())
             {
                 return;
             }
-        }
-    }
-
-    /// <summary>
-    /// Waits for a drain on another thread to finish, so the owner can dispose the source afterwards without a reader
-    /// still inside it. A drain on the calling thread is not waited for, because it is the one disposing.
-    /// </summary>
-    private void WaitForDrain()
-    {
-        var spinner = default(SpinWait);
-        for (var spins = 0; spins < MaxDrainSpins; spins++)
-        {
-            if (Volatile.Read(ref _draining) == 0 || Volatile.Read(ref _drainThread) == Environment.CurrentManagedThreadId)
-            {
-                return;
-            }
-
-            spinner.SpinOnce();
         }
     }
 
@@ -266,12 +243,30 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
         _dispatcher = new(scheduler, throttle, Drain);
         _sequenceBase = _source?.Version ?? 0;
-        _disposables.Add(stream.Subscribe(OnNotification));
+
+        // A source that publishes each change with its version is subscribed first and copied second, so no copy is
+        // ever confirmed by a second one.
+        _disposables.Add(
+            _source is IVersionedSnapshotSource<TSource> versioned
+                ? versioned.VersionedStream.Subscribe(OnVersionedNotification)
+                : stream.Subscribe(OnNotification));
     }
+
+    /// <summary>Retains a notification that arrived with the version it produced.</summary>
+    /// <param name="versioned">The notification and its version.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnVersionedNotification(VersionedNotification<TSource> versioned) =>
+        Enqueue(versioned.Notification, versioned.Version);
 
     /// <summary>Retains a notification and asks for a drain.</summary>
     /// <param name="notification">The notification.</param>
-    private void OnNotification(CacheNotify<TSource> notification)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnNotification(CacheNotify<TSource> notification) => Enqueue(notification, null);
+
+    /// <summary>Retains a notification and asks for a drain.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="knownVersion">The version the source published with the notification, or <see langword="null"/> to derive it.</param>
+    private void Enqueue(CacheNotify<TSource> notification, long? knownVersion)
     {
         bool accepted;
         lock (_gate)
@@ -282,7 +277,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 // Versioned lists emit under their own lock, so their revision is the notification's. Other sources
                 // deliver in write order from a channel, so the nth notification belongs to revision base + n.
                 _received++;
-                var version = _source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received;
+                var version = knownVersion ?? (_source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received);
                 _pending.Enqueue(new(notification, version));
             }
         }
@@ -360,7 +355,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild() || settle)
             {
                 _ = Interlocked.Exchange(ref _resyncRequested, 0);
-                Resync(settle && !anomaly);
+                Resync(settle && !anomaly, anomaly);
                 changed = true;
             }
         }
@@ -388,6 +383,13 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
             changed = true;
             _appliedSinceCopy = true;
+
+            // Later changes cannot be published against an invalid projection. Their versions tell us which
+            // ones are already covered by the replacement snapshot.
+            if (anomaly && _source is IVersionedSnapshotSource<TSource>)
+            {
+                return true;
+            }
         }
 
         if (_droppedCovered)
@@ -405,7 +407,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// next notification triggers another check, so the projection settles once the source goes quiet.</remarks>
     private bool NeedsVerificationRebuild()
     {
-        if (_source is null || _rules.Snapshot is null)
+        // A versioned source applies every change exactly once on top of a consistent copy, so a size difference only
+        // means later changes have not arrived yet and never needs a copy to settle.
+        if (_source is null or IVersionedSnapshotSource<TSource> || _rules.Snapshot is null)
         {
             return false;
         }
@@ -417,7 +421,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>Rebuilds the projection from the source.</summary>
     /// <param name="confirming">Whether this copy only confirms an earlier one.</param>
-    private void Resync(bool confirming)
+    /// <param name="anomaly">Whether a notification could not be applied exactly.</param>
+    private void Resync(bool confirming, bool anomaly)
     {
         if (_rules.Snapshot is not { } snapshot)
         {
@@ -425,7 +430,15 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         }
 
         var result = snapshot();
-        Target.ReconcileTo(result.Items);
+        if (anomaly && _source is IVersionedSnapshotSource<TSource>)
+        {
+            Target.ReplaceAll(result.Items);
+        }
+        else
+        {
+            Target.ReconcileTo(result.Items);
+        }
+
         _sourceCount = result.SourceCount;
         _covered = result.Version;
         _appliedSinceCopy = false;
@@ -434,7 +447,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         // A write that landed in the source but had not yet been announced when the copy was taken is announced later and
         // applied on top of the copy. One confirming copy after those announcements settles that. Versioned lists emit
         // under their lock, so they never race this way.
-        _settlePending = !confirming && _source is not IReactiveList<TSource>;
+        _settlePending = !confirming && _source is not IReactiveList<TSource> and not IVersionedSnapshotSource<TSource>;
     }
 
     /// <summary>Applies one notification to the projection.</summary>
@@ -613,25 +626,114 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return _source is not null;
         }
 
+        if (!adding && batch.Count > BatchObservableCollection<T>.ResetThreshold && TryRemoveBatchByCounting(batch, out var countedAnomaly))
+        {
+            _sourceCount -= batch.Count;
+            return countedAnomaly;
+        }
+
+        var anomaly = ApplyBatchItems(batch, adding);
+        _sourceCount += adding ? batch.Count : -batch.Count;
+        return anomaly;
+    }
+
+    /// <summary>Adds or removes each item of a batch one at a time inside one batch scope.</summary>
+    /// <param name="batch">The batch.</param>
+    /// <param name="adding">Whether the items were added.</param>
+    /// <returns>Whether a removed item that belonged in the projection was not there.</returns>
+    private bool ApplyBatchItems(PooledBatch<TSource> batch, bool adding)
+    {
         var anomaly = false;
+        Target.BeginBatch(batch.Count);
+        try
+        {
+            for (var i = 0; i < batch.Count; i++)
+            {
+                var item = _select(batch.Items[i]);
+                if (adding)
+                {
+                    if (_rules.Matches(item))
+                    {
+                        Target.Add(item);
+                    }
+                }
+                else if (!RemoveOne(item) && _source is not null && _rules.Matches(item))
+                {
+                    anomaly = true;
+                }
+            }
+        }
+        finally
+        {
+            Target.EndBatch();
+        }
+
+        return anomaly;
+    }
+
+    /// <summary>
+    /// Removes a large batch in one pass over the projection instead of one search per item, and replaces the projection
+    /// with one reset when many items leave.
+    /// </summary>
+    /// <param name="batch">The removed items.</param>
+    /// <param name="anomaly">Whether a removed item that belonged in the projection was not there.</param>
+    /// <returns><see langword="false"/> when too few of the items belong in the projection for a single pass to pay off.</returns>
+    private bool TryRemoveBatchByCounting(PooledBatch<TSource> batch, out bool anomaly)
+    {
+        var counts = CountMatching(batch, out var wanted);
+        if (wanted <= BatchObservableCollection<T>.ResetThreshold)
+        {
+            anomaly = false;
+            return false;
+        }
+
+        var survivors = new List<T>(Target.Count);
+        var remaining = wanted;
+        for (var i = 0; i < Target.Count; i++)
+        {
+            var item = Target[i];
+            var key = new ItemKey<T>(item);
+            if (remaining > 0 && counts.TryGetValue(key, out var left) && left > 0)
+            {
+                counts[key] = left - 1;
+                remaining--;
+                continue;
+            }
+
+            survivors.Add(item);
+        }
+
+        if (remaining < wanted)
+        {
+            Target.ReplaceAll(survivors);
+        }
+
+        anomaly = remaining > 0 && _source is not null;
+        return true;
+    }
+
+    /// <summary>Counts how many times each projected item of a batch is wanted, ignoring items the rules reject.</summary>
+    /// <param name="batch">The batch.</param>
+    /// <param name="wanted">Receives the total number of counted items.</param>
+    /// <returns>The occurrence count of each item.</returns>
+    private Dictionary<ItemKey<T>, int> CountMatching(PooledBatch<TSource> batch, out int wanted)
+    {
+        var counts = new Dictionary<ItemKey<T>, int>(batch.Count, ItemComparison.SameItemComparer<T>());
+        wanted = 0;
         for (var i = 0; i < batch.Count; i++)
         {
             var item = _select(batch.Items[i]);
-            if (adding)
+            if (!_rules.Matches(item))
             {
-                if (_rules.Matches(item))
-                {
-                    Target.Add(item);
-                }
+                continue;
             }
-            else if (!RemoveOne(item) && _source is not null && _rules.Matches(item))
-            {
-                anomaly = true;
-            }
+
+            var key = new ItemKey<T>(item);
+            counts[key] = counts.TryGetValue(key, out var seen) ? seen + 1 : 1;
+            wanted++;
         }
 
-        _sourceCount += adding ? batch.Count : -batch.Count;
-        return anomaly;
+        return counts;
     }
 
     /// <summary>Applies a whole-collection operation, which carries no usable detail when the source is known.</summary>
@@ -680,5 +782,5 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="item">The item to find.</param>
     /// <returns>The index, or -1.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int IndexOf(T item) => ItemComparison.FindIndex(Target, item);
+    private int IndexOf(T item) => ItemComparison.FindLastIndex(Target, item);
 }
