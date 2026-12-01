@@ -12,4 +12,5 @@ namespace ReactiveList.Internal;
 /// <typeparam name="T">The projected element type.</typeparam>
 /// <param name="Items">The matching items.</param>
 /// <param name="SourceCount">The number of items the source held, matching or not.</param>
-internal readonly record struct SourceSnapshot<T>(List<T> Items, int SourceCount);
+/// <param name="Version">The source revision the copy corresponds to.</param>
+internal readonly record struct SourceSnapshot<T>(List<T> Items, int SourceCount, long Version);

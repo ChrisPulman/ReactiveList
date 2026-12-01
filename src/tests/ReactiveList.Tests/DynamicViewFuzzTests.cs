@@ -83,6 +83,6 @@ public class DynamicViewFuzzTests
         var finalDivisor = currentDivisor;
         await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Sorted(view.Items).SequenceEqual(ViewFuzzSupport.Sorted(list.Where(item => item % finalDivisor != 0))));
 
-        await Assert.That(view.Items.ToArray()).IsEquivalentTo(list.Where(item => item % finalDivisor != 0).ToArray(), CollectionOrdering.Matching);
+        await Assert.That(ViewFuzzSupport.Copy(view.Items)).IsEquivalentTo(list.Where(item => item % finalDivisor != 0).ToArray(), CollectionOrdering.Matching);
     }
 }

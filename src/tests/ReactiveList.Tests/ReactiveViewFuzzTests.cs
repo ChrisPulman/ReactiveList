@@ -40,7 +40,7 @@ public class ReactiveViewFuzzTests
                 }
 
                 list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => view.Items.Contains(ViewFuzzSupport.Sentinel));
+                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
 
                 var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
                 await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
@@ -67,7 +67,7 @@ public class ReactiveViewFuzzTests
                 }
 
                 list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => view.Items.Contains(ViewFuzzSupport.Sentinel));
+                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
 
                 var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
                 await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
@@ -94,7 +94,7 @@ public class ReactiveViewFuzzTests
                 }
 
                 list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => view.Items.Contains(ViewFuzzSupport.Sentinel));
+                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
 
                 var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
                 await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
@@ -121,10 +121,10 @@ public class ReactiveViewFuzzTests
                 }
 
                 list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => view.Items.Contains(ViewFuzzSupport.Sentinel));
+                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
 
                 var expected = list.Where(ViewFuzzSupport.Passes).ToArray();
-                await Assert.That(view.Items.ToArray()).IsEquivalentTo(expected, CollectionOrdering.Matching);
+                await Assert.That(ViewFuzzSupport.Copy(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
             },
             iter: Iterations,
             threads: 1);

@@ -67,12 +67,13 @@ public class SortedReactiveViewFuzzTests
         }
 
         list.Add(ViewFuzzSupport.Sentinel);
-        await ViewFuzzSupport.SettleAsync(() => view.Items.Contains(ViewFuzzSupport.Sentinel));
+        await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
 
-        await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(ViewFuzzSupport.Sorted(list), CollectionOrdering.Matching);
-        for (var i = 1; i < view.Count; i++)
+        var items = ViewFuzzSupport.Copy(view.Items);
+        await Assert.That(ViewFuzzSupport.Sorted(items)).IsEquivalentTo(ViewFuzzSupport.Sorted(list), CollectionOrdering.Matching);
+        for (var i = 1; i < items.Length; i++)
         {
-            await Assert.That(CoarseComparer.Compare(view[i - 1], view[i])).IsLessThanOrEqualTo(0);
+            await Assert.That(CoarseComparer.Compare(items[i - 1], items[i])).IsLessThanOrEqualTo(0);
         }
     }
 }

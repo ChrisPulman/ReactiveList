@@ -22,7 +22,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     private readonly Lock _gate = new();
 
     /// <summary>The retained notifications.</summary>
-    private readonly Queue<CacheNotify<TSource>> _pending = [];
+    private readonly Queue<PendingNotification<TSource>> _pending = [];
 
     /// <summary>Converts a notification item to a projected element.</summary>
     private readonly Func<TSource, T> _select;
@@ -50,6 +50,24 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>The number of source items implied by the notifications applied since the last rebuild.</summary>
     private int _sourceCount;
+
+    /// <summary>The source revision when the stream was subscribed, used to number notifications from sources that do not stamp them.</summary>
+    private long _sequenceBase;
+
+    /// <summary>The number of notifications received from the stream.</summary>
+    private long _received;
+
+    /// <summary>Notifications numbered up to this revision are already reflected in the last source copy.</summary>
+    private long _covered;
+
+    /// <summary>Whether a source copy still has to be confirmed once the notifications that raced with it have arrived.</summary>
+    private bool _settlePending;
+
+    /// <summary>Whether a notification was applied since the last source copy.</summary>
+    private bool _appliedSinceCopy;
+
+    /// <summary>The number of full source copies made, for tests.</summary>
+    private int _resyncCount;
 
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
@@ -95,6 +113,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>Gets the mutable projection.</summary>
     internal BatchObservableCollection<T> Target { get; }
 
+    /// <summary>Gets the number of full source copies made so far.</summary>
+    internal int ResyncCount => Volatile.Read(ref _resyncCount);
+
     /// <summary>Gets a value indicating whether the projection was disposed.</summary>
     private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
@@ -112,7 +133,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         {
             while (_pending.Count > 0)
             {
-                _pending.Dequeue().Batch?.Dispose();
+                _pending.Dequeue().Notification.Batch?.Dispose();
             }
         }
 
@@ -211,6 +232,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         ThrowHelper.ThrowIfNull(scheduler);
 
         _dispatcher = new(scheduler, throttle, Drain);
+        _sequenceBase = _source?.Version ?? 0;
         _disposables.Add(stream.Subscribe(OnNotification));
     }
 
@@ -224,7 +246,11 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             accepted = !IsDisposed;
             if (accepted)
             {
-                _pending.Enqueue(notification);
+                // Versioned lists emit under their own lock, so their revision is the notification's. Other sources
+                // deliver in write order from a channel, so the nth notification belongs to revision base + n.
+                _received++;
+                var version = _source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received;
+                _pending.Enqueue(new(notification, version));
             }
         }
 
@@ -257,17 +283,29 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <returns><see langword="true"/> when one was available.</returns>
     private bool TryTake(out CacheNotify<TSource> notification)
     {
-        lock (_gate)
+        while (true)
         {
-            if (_pending.Count > 0)
+            PendingNotification<TSource> next;
+            lock (_gate)
             {
-                notification = _pending.Dequeue();
+                if (_pending.Count == 0)
+                {
+                    notification = null!;
+                    return false;
+                }
+
+                next = _pending.Dequeue();
+            }
+
+            if (next.Version > _covered)
+            {
+                notification = next.Notification;
                 return true;
             }
-        }
 
-        notification = null!;
-        return false;
+            // The last source copy already includes this change.
+            next.Notification.Batch?.Dispose();
+        }
     }
 
     /// <summary>Applies every queued change.</summary>
@@ -283,31 +321,42 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 Volatile.Write(ref _resyncRequested, 1);
             }
 
-            var anomaly = false;
-            while (!IsDisposed && TryTake(out var notification))
-            {
-                try
-                {
-                    anomaly |= Apply(notification);
-                }
-                finally
-                {
-                    notification.Batch?.Dispose();
-                }
-
-                changed = true;
-            }
-
-            if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild())
+            var anomaly = ApplyPending(ref changed);
+            var settle = _settlePending && _appliedSinceCopy;
+            if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild() || settle)
             {
                 _ = Interlocked.Exchange(ref _resyncRequested, 0);
-                Resync();
+                Resync(settle && !anomaly);
                 changed = true;
             }
         }
         while (!IsDisposed && HasWork());
 
         return changed;
+    }
+
+    /// <summary>Applies the retained notifications in arrival order.</summary>
+    /// <param name="changed">Set when a notification was applied.</param>
+    /// <returns><see langword="true"/> when a notification could not be applied exactly.</returns>
+    private bool ApplyPending(ref bool changed)
+    {
+        var anomaly = false;
+        while (!IsDisposed && TryTake(out var notification))
+        {
+            try
+            {
+                anomaly |= Apply(notification);
+            }
+            finally
+            {
+                notification.Batch?.Dispose();
+            }
+
+            changed = true;
+            _appliedSinceCopy = true;
+        }
+
+        return anomaly;
     }
 
     /// <summary>Checks the projection against the source size once the retained notifications are applied.</summary>
@@ -327,7 +376,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     }
 
     /// <summary>Rebuilds the projection from the source.</summary>
-    private void Resync()
+    /// <param name="confirming">Whether this copy only confirms an earlier one.</param>
+    private void Resync(bool confirming)
     {
         if (_rules.Snapshot is not { } snapshot)
         {
@@ -337,6 +387,14 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         var result = snapshot();
         Target.ReconcileTo(result.Items);
         _sourceCount = result.SourceCount;
+        _covered = result.Version;
+        _appliedSinceCopy = false;
+        _resyncCount++;
+
+        // A write that landed in the source but had not yet been announced when the copy was taken is announced later and
+        // applied on top of the copy. One confirming copy after those announcements settles that. Versioned lists emit
+        // under their lock, so they never race this way.
+        _settlePending = !confirming && _source is not IReactiveList<TSource>;
     }
 
     /// <summary>Applies one notification to the projection.</summary>

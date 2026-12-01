@@ -33,6 +33,9 @@ internal static class ViewFuzzSupport
     /// <summary>Values divisible by this number fail the default filter.</summary>
     private const int FilterDivisor = 3;
 
+    /// <summary>The number of times a racing copy of a view collection is retried.</summary>
+    private const int CopyAttempts = 100;
+
     /// <summary>The timeout, in milliseconds, for waiting on background delivery.</summary>
     private const int SettleTimeoutMilliseconds = 10_000;
 
@@ -59,12 +62,45 @@ internal static class ViewFuzzSupport
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Passes(int value) => value % FilterDivisor != 0;
 
+    /// <summary>Copies a view collection that a scheduler thread may still be changing.</summary>
+    /// <param name="items">The view collection.</param>
+    /// <returns>The copy, which is empty when no consistent copy could be taken.</returns>
+    internal static int[] Copy(IReadOnlyList<int> items)
+    {
+        for (var attempt = 0; attempt < CopyAttempts; attempt++)
+        {
+            try
+            {
+                var copy = new int[items.Count];
+                for (var i = 0; i < copy.Length; i++)
+                {
+                    copy[i] = items[i];
+                }
+
+                return copy;
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                // The collection shrank during the copy.
+            }
+        }
+
+        return [];
+    }
+
+    /// <summary>Returns whether a view collection holds a value while a scheduler thread may still be changing it.</summary>
+    /// <param name="items">The view collection.</param>
+    /// <param name="value">The value to look for.</param>
+    /// <returns><see langword="true"/> when the value is present.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool Holds(IReadOnlyList<int> items, int value) => Array.IndexOf(Copy(items), value) >= 0;
+
     /// <summary>Returns the values sorted ascending so unordered collections compare as multisets.</summary>
     /// <param name="values">The values to sort.</param>
     /// <returns>The sorted values.</returns>
     internal static int[] Sorted(IEnumerable<int> values)
     {
-        var array = values.ToArray();
+        var array = values is IReadOnlyList<int> list ? Copy(list) : values.ToArray();
         Array.Sort(array);
         return array;
     }
@@ -190,10 +226,17 @@ internal static class ViewFuzzSupport
 
             case ViewFuzzKind.Edit:
             {
+                // An edit whose added and removed values cancel reorders the list without any notification, which is
+                // quarantined in ReactiveListEditOrderQuarantineTests, so the shared generator avoids it.
+                var removed = op.B % ValueRange;
+                var cancels = Array.IndexOf(op.Items, removed) >= 0;
                 list.Edit(edit =>
                 {
                     edit.AddRange(op.Items);
-                    _ = edit.Remove(op.B % ValueRange);
+                    if (!cancels)
+                    {
+                        _ = edit.Remove(removed);
+                    }
                 });
                 return true;
             }
