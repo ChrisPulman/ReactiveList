@@ -1062,9 +1062,9 @@ namespace ReactiveList.Reactive.Queries
     [System.Diagnostics.DebuggerDisplay("WindowedLiveQuery")]
     public readonly record struct WindowedLiveQuery<T> : System.IEquatable<ReactiveList.Reactive.Queries.WindowedLiveQuery<T>> where T : notnull
     {
+        public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<TResult> Select<TResult>(System.Func<T, TResult> selector) where TResult : notnull { }
         public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Skip(System.IObservable<int> count) { }
         public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Skip(int count) { }
-        public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<TResult> Select<TResult>(System.Func<T, TResult> selector) where TResult : notnull { }
         public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Take(System.IObservable<int> count) { }
         public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Take(int count) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
