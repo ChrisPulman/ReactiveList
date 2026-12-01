@@ -20,4 +20,13 @@
     <ProjectReference Include="..\..\ReactiveList\ReactiveList.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Using Include="System.Collections.ObjectModel" />
+    <Using Include="System.Collections.Specialized" />
+    <Using Include="System.Runtime.CompilerServices" />
+    <Using Include="BenchmarkDotNet.Attributes" />
+    <Using Include="ReactiveList" />
+    <Using Include="ReactiveList.Collections" />
+  </ItemGroup>
+
 </Project>

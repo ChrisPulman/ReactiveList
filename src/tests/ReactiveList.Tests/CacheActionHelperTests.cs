@@ -2,15 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Internal;
-#else
-using ReactiveList.Core;
-using ReactiveList.Internal;
-#endif
-
 namespace ReactiveList.Tests;
 
 /// <summary>Verifies the actions that invalidate secondary-index projections.</summary>

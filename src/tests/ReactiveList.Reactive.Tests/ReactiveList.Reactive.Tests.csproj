@@ -13,7 +13,23 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="System.Buffers" />
+    <Using Include="System.Collections" />
+    <Using Include="System.Collections.ObjectModel" />
+    <Using Include="System.Collections.Specialized" />
+    <Using Include="System.ComponentModel" />
+    <Using Include="System.Diagnostics" />
     <Using Include="System.Reactive.Linq" />
+    <Using Include="System.Runtime.CompilerServices" />
+    <Using Include="ReactiveList.Reactive" />
+    <Using Include="ReactiveList.Reactive.Collections" />
+    <Using Include="ReactiveList.Reactive.Core" />
+    <Using Include="ReactiveList.Reactive.Internal" />
+    <Using Include="ReactiveList.Reactive.Views" />
+    <Using Include="ReactiveUI.Primitives.Disposables" />
+    <Using Include="ReactiveUI.Primitives.Signals" />
+    <Using Include="TUnit.Assertions.Enums" />
+    <Using Include="System.Reactive.Concurrency.Scheduler" Alias="Sequencer" />
   </ItemGroup>
 
   <ItemGroup>
@@ -21,6 +37,7 @@
     <Compile Include="..\ReactiveList.Tests\ExpectedSequences.cs" Link="Shared\ExpectedSequences.cs" />
     <Compile Include="..\ReactiveList.Tests\TestSequences.cs" Link="Shared\TestSequences.cs" />
     <Compile Include="..\ReactiveList.Tests\TestData.cs" Link="Shared\TestData.cs" />
+    <Compile Include="..\ReactiveList.Tests\TestWaitHelpers.cs" Link="Shared\TestWaitHelpers.cs" />
     <Compile Include="..\ReactiveList.Tests\CacheActionTests.cs" Link="Shared\CacheActionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\CacheActionHelperTests.cs" Link="Shared\CacheActionHelperTests.cs" />
     <Compile Include="..\ReactiveList.Tests\CacheNotifyTests.cs" Link="Shared\CacheNotifyTests.cs" />

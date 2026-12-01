@@ -2,9 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.CompilerServices;
-using ReactiveUI.Primitives.Concurrency;
-
 namespace ReactiveListTestApp.Tests;
 
 /// <summary>Holds projection callbacks until a test explicitly processes the dispatch queue.</summary>

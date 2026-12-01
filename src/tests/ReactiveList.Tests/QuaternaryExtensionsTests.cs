@@ -3,15 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 #if NET8_0_OR_GREATER || NETFRAMEWORK
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
-#else
-using ReactiveList;
-using ReactiveList.Collections;
-#endif
-using TUnit.Core;
 
 namespace ReactiveList.Tests;
 
@@ -32,9 +23,6 @@ public class QuaternaryExtensionsTests
 
     /// <summary>The integer value added during reactive-view tests.</summary>
     private const int AddedCollectionValue = 42;
-
-    /// <summary>The delay used to allow throttled view updates to complete.</summary>
-    private const int ViewUpdateDelayMilliseconds = 200;
 
     /// <summary>The first person name used by the test data.</summary>
     private const string AliceName = "Alice";
@@ -116,7 +104,7 @@ public class QuaternaryExtensionsTests
         using var list = new QuaternaryList<int>();
         list.AddRange([1, SecondCollectionValue, ThirdCollectionValue]);
 
-        System.Collections.ObjectModel.ReadOnlyObservableCollection<int>? result = null;
+        ReadOnlyObservableCollection<int>? result = null;
         using var view = list.CreateView(Sequencer.Default, throttleMs: 10)
             .ToProperty(x => result = x);
 
@@ -132,10 +120,10 @@ public class QuaternaryExtensionsTests
         using var list = new QuaternaryList<int>();
         using var view = list.CreateView(Sequencer.Default, throttleMs: 50);
 
-        list.Add(AddedCollectionValue);
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 1,
+            () => list.Add(AddedCollectionValue));
 
         await Assert.That(view.Items).HasSingleItem();
         await Assert.That(view.Items).Contains(AddedCollectionValue);
@@ -154,10 +142,10 @@ public class QuaternaryExtensionsTests
         // Initial state
         await Assert.That(view.Items.Count).IsEqualTo(ThirdCollectionValue);
 
-        _ = list.Remove(SecondCollectionValue);
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == SecondCollectionValue,
+            () => _ = list.Remove(SecondCollectionValue));
 
         await Assert.That(view.Items.Count).IsEqualTo(SecondCollectionValue);
         await Assert.That(view.Items).DoesNotContain(SecondCollectionValue);
@@ -176,10 +164,10 @@ public class QuaternaryExtensionsTests
         // Initial state
         await Assert.That(view.Items.Count).IsEqualTo(FifthCollectionValue);
 
-        list.RemoveRange([SecondCollectionValue, FourthCollectionValue]);
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == ThirdCollectionValue,
+            () => list.RemoveRange([SecondCollectionValue, FourthCollectionValue]));
 
         await Assert.That(view.Items.Count).IsEqualTo(ThirdCollectionValue);
         await Assert.That(view.Items).DoesNotContain(SecondCollectionValue);
@@ -199,10 +187,10 @@ public class QuaternaryExtensionsTests
 
         await Assert.That(view.Items).HasSingleItem();
 
-        list.Add(new("Bob", "NYC"));
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == SecondCollectionValue,
+            () => list.Add(new("Bob", "NYC")));
 
         await Assert.That(view.Items.Count).IsEqualTo(SecondCollectionValue);
     }
@@ -220,10 +208,10 @@ public class QuaternaryExtensionsTests
 
         await Assert.That(view.Items).HasSingleItem();
 
-        list.Add(new("Bob", "LA"));
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForPropertyChangedAsync(
+            view,
+            nameof(view.Items),
+            () => list.Add(new("Bob", "LA")));
 
         // Should still be only 1 item (Alice from NYC)
         await Assert.That(view.Items).HasSingleItem();

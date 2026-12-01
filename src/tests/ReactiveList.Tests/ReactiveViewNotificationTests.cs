@@ -2,27 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
-using System.ComponentModel;
-using System.Threading;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Internal;
-using ReactiveList.Reactive.Views;
-#else
-using ReactiveList.Collections;
-using ReactiveList.Core;
-using ReactiveList.Internal;
-using ReactiveList.Views;
-#endif
-using ReactiveUI.Primitives.Concurrency;
-using ReactiveUI.Primitives.Signals;
-using TUnit.Assertions;
-
 namespace ReactiveList.Tests;
 
 /// <summary>Verifies subscription lifetimes and sender identity on reactive view facades.</summary>

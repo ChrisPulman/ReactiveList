@@ -3,16 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 #if NET8_0_OR_GREATER || NETFRAMEWORK
-using System.Collections.Generic;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
-#else
-using ReactiveList;
-using ReactiveList.Collections;
-#endif
-using TUnit.Core;
 
 namespace ReactiveList.Tests;
 
@@ -27,9 +17,6 @@ public class QuaternaryDictionaryExtensionsTests
 
     /// <summary>The fourth key used by dictionary test data.</summary>
     private const int FourthEntryKey = 4;
-
-    /// <summary>The delay used to allow throttled view updates to complete.</summary>
-    private const int ViewUpdateDelayMilliseconds = 200;
 
     /// <summary>The first person name used by the test data.</summary>
     private const string AliceName = "Alice";
@@ -126,7 +113,7 @@ public class QuaternaryDictionaryExtensionsTests
             new KeyValuePair<int, string>(ThirdEntryKey, ThreeText)
         ]);
 
-        System.Collections.ObjectModel.ReadOnlyObservableCollection<KeyValuePair<int, string>>? result = null;
+        ReadOnlyObservableCollection<KeyValuePair<int, string>>? result = null;
         using var view = dict.CreateView(Sequencer.Default, throttleMs: 10)
             .ToProperty(x => result = x);
 
@@ -142,10 +129,10 @@ public class QuaternaryDictionaryExtensionsTests
         using var dict = new QuaternaryDictionary<int, string>();
         using var view = dict.CreateView(Sequencer.Default, throttleMs: 50);
 
-        dict.Add(1, "one");
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 1,
+            () => dict.Add(1, "one"));
 
         await Assert.That(view.Items).HasSingleItem();
         await Assert.That(view.Items).Contains(static kvp => kvp.Key == 1 && kvp.Value == "one");
@@ -168,10 +155,10 @@ public class QuaternaryDictionaryExtensionsTests
         // Initial state
         await Assert.That(view.Items.Count).IsEqualTo(ThirdEntryKey);
 
-        _ = dict.Remove(SecondEntryKey);
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == SecondEntryKey,
+            () => _ = dict.Remove(SecondEntryKey));
 
         await Assert.That(view.Items.Count).IsEqualTo(SecondEntryKey);
         await Assert.That(view.Items).DoesNotContain(static kvp => kvp.Key == SecondEntryKey);
@@ -190,10 +177,10 @@ public class QuaternaryDictionaryExtensionsTests
 
         await Assert.That(view.Items).HasSingleItem();
 
-        dict.Add(SecondEntryKey, new("Bob", "NYC"));
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == SecondEntryKey,
+            () => dict.Add(SecondEntryKey, new("Bob", "NYC")));
 
         await Assert.That(view.Items.Count).IsEqualTo(SecondEntryKey);
     }
@@ -211,10 +198,10 @@ public class QuaternaryDictionaryExtensionsTests
 
         await Assert.That(view.Items).HasSingleItem();
 
-        dict.Add(SecondEntryKey, new("Bob", "LA"));
-
-        // Wait for throttle + processing
-        await Task.Delay(ViewUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitForPropertyChangedAsync(
+            view,
+            nameof(view.Items),
+            () => dict.Add(SecondEntryKey, new("Bob", "LA")));
 
         // Should still be only 1 item (Alice from NYC)
         await Assert.That(view.Items).HasSingleItem();

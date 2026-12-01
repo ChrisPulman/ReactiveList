@@ -2,24 +2,13 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Collections.ObjectModel;
-using System.ComponentModel;
-using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Text;
-using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
-using ReactiveList;
-using ReactiveList.Collections;
-using ReactiveList.Core;
-using ReactiveList.Views;
 using ReactiveListTestApp.Infrastructure;
 using ReactiveListTestApp.Models;
 using ReactiveListTestApp.Services;
-using ReactiveUI.Primitives.Concurrency;
-using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveListTestApp;
 

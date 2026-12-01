@@ -18,4 +18,19 @@
     <ProjectReference Include="..\..\ReactiveList\ReactiveList.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Using Include="System.Buffers" />
+    <Using Include="System.Collections.ObjectModel" />
+    <Using Include="System.ComponentModel" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Runtime.CompilerServices" />
+    <Using Include="System.Windows" />
+    <Using Include="ReactiveList" />
+    <Using Include="ReactiveList.Collections" />
+    <Using Include="ReactiveList.Core" />
+    <Using Include="ReactiveList.Views" />
+    <Using Include="ReactiveUI.Primitives.Concurrency" />
+    <Using Include="ReactiveUI.Primitives.Signals" />
+  </ItemGroup>
+
 </Project>

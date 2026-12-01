@@ -3,12 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Internal;
-
 namespace ReactiveList.Reactive.Core;
 #else
-using ReactiveList.Internal;
-
 namespace ReactiveList.Core;
 #endif
 /// <summary>Represents a group of items with a key for use in grouped views.</summary>

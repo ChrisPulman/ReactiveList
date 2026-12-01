@@ -2,23 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-global using System.Collections.Generic;
-global using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-global using ReactiveList.Reactive.Internal;
-global using ReactiveUI.Primitives.Signals;
-#else
-global using ReactiveList.Internal;
-global using ReactiveUI.Primitives;
-global using ReactiveUI.Primitives.Concurrency;
-global using ReactiveUI.Primitives.Signals;
-#endif
-global using TUnit.Assertions;
-global using TUnit.Assertions.Enums;
-#if REACTIVELIST_REACTIVE
-global using Sequencer = System.Reactive.Concurrency.Scheduler;
-#endif
-
 namespace ReactiveList.Tests;
 
 /// <summary>Provides shared expected sequences for collection assertions.</summary>

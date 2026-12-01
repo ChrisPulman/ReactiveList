@@ -3,23 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 #if NET8_0_OR_GREATER || NETFRAMEWORK
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Views;
-#else
-using ReactiveList;
-using ReactiveList.Collections;
-using ReactiveList.Core;
-using ReactiveList.Views;
-#endif
-using ReactiveUI.Primitives.Signals;
-using TUnit.Assertions;
-using TUnit.Core;
 
 namespace ReactiveList.Tests;
 
@@ -41,17 +24,8 @@ public class QuaternaryExtensionsAdditionalTests
     /// <summary>The throttle interval used when constructing test views.</summary>
     private const int ViewThrottleMilliseconds = 10;
 
-    /// <summary>The delay used to allow an initial view update to complete.</summary>
+    /// <summary>The throttle interval used when constructing test views during scenario coverage.</summary>
     private const int InitialViewDelayMilliseconds = 50;
-
-    /// <summary>The delay used to allow a filter update to complete.</summary>
-    private const int FilterUpdateDelayMilliseconds = 100;
-
-    /// <summary>The delay used to allow a selection update to complete.</summary>
-    private const int SelectionUpdateDelayMilliseconds = 150;
-
-    /// <summary>The delay used to allow throttled changes to coalesce.</summary>
-    private const int CoalescingDelayMilliseconds = 200;
 
     /// <summary>The amount assigned to the first test order.</summary>
     private const decimal FirstOrderAmount = 100M;
@@ -150,7 +124,7 @@ public class QuaternaryExtensionsAdditionalTests
 
         // Act
         using var view = list.CreateDynamicViewBySecondaryIndex(DepartmentIndexName, departmentFilter, Sequencer.Immediate, 0);
-        await Task.Delay(InitialViewDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == ExpectedPairCount && AllEmployeesBelongTo(view.Items, EngineeringDepartment));
 
         // Initial state - only Engineering
         await Assert.That(view.Items.Count).IsEqualTo(ExpectedPairCount);
@@ -158,14 +132,14 @@ public class QuaternaryExtensionsAdditionalTests
 
         // Change to Sales
         departmentFilter.OnNext([SalesDepartment]);
-        await Task.Delay(FilterUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == ExpectedPairCount && AllEmployeesBelongTo(view.Items, SalesDepartment));
 
         await Assert.That(view.Items.Count).IsEqualTo(ExpectedPairCount);
         await Assert.That(AllEmployeesBelongTo(view.Items, SalesDepartment)).IsTrue();
 
         // Change to multiple departments
         departmentFilter.OnNext([EngineeringDepartment, MarketingDepartment]);
-        await Task.Delay(FilterUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == ExpectedTripleCount);
 
         await Assert.That(view.Items.Count).IsEqualTo(ExpectedTripleCount);
     }
@@ -188,13 +162,13 @@ public class QuaternaryExtensionsAdditionalTests
 
         // Act
         using var view = list.CreateDynamicViewBySecondaryIndex(DepartmentIndexName, departmentFilter, Sequencer.Immediate, 0);
-        await Task.Delay(InitialViewDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
 
         await Assert.That(view.Items.Count).IsEqualTo(1);
 
         // Change to empty array
         departmentFilter.OnNext([]);
-        await Task.Delay(FilterUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 0);
 
         // Assert - no items match empty filter
         await Assert.That(view.Items.Count).IsEqualTo(0);
@@ -245,14 +219,14 @@ public class QuaternaryExtensionsAdditionalTests
         var departmentFilter = new BehaviorSignal<string[]>([EngineeringDepartment]);
 
         using var view = list.CreateDynamicViewBySecondaryIndex(DepartmentIndexName, departmentFilter, Sequencer.Immediate, ViewThrottleMilliseconds);
-        await Task.Delay(InitialViewDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
 
         // Act - rapid changes
         departmentFilter.OnNext([SalesDepartment]);
         departmentFilter.OnNext([MarketingDepartment]);
         departmentFilter.OnNext([EngineeringDepartment]);
         departmentFilter.OnNext([SalesDepartment, MarketingDepartment]);
-        await Task.Delay(CoalescingDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == ExpectedPairCount && !AllEmployeesBelongTo(view.Items, EngineeringDepartment));
 
         // Assert - final state should be Sales and Marketing
         await Assert.That(view.Items.Count).IsEqualTo(ExpectedPairCount);
@@ -290,7 +264,7 @@ public class QuaternaryExtensionsAdditionalTests
             Sequencer.Immediate,
             InitialViewDelayMilliseconds);
 
-        await Task.Delay(FilterUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => filteredView.Items.Count == ExpectedTripleCount && AllEmployeesBelongTo(filteredView.Items, EngineeringDepartment));
 
         // Assert initial state
         await Assert.That(filteredView.Items.Count).IsEqualTo(ExpectedTripleCount);
@@ -298,14 +272,14 @@ public class QuaternaryExtensionsAdditionalTests
 
         // User selects SalesDepartment department
         selectedDepartments.OnNext([SalesDepartment]);
-        await Task.Delay(SelectionUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => filteredView.Items.Count == ExpectedPairCount && AllEmployeesBelongTo(filteredView.Items, SalesDepartment));
 
         await Assert.That(filteredView.Items.Count).IsEqualTo(ExpectedPairCount);
         await Assert.That(AllEmployeesBelongTo(filteredView.Items, SalesDepartment)).IsTrue();
 
         // User selects multiple departments
         selectedDepartments.OnNext([EngineeringDepartment, MarketingDepartment]);
-        await Task.Delay(SelectionUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => filteredView.Items.Count == ExpectedFiveItems);
 
         await Assert.That(filteredView.Items.Count).IsEqualTo(ExpectedFiveItems);
     }
@@ -326,7 +300,7 @@ public class QuaternaryExtensionsAdditionalTests
 
         // Act - instance method returns SecondaryIndexReactiveView where Items are TValue directly
         using var view = dict.CreateViewBySecondaryIndex(StatusIndexName, PendingStatus, Sequencer.Immediate, 0);
-        await Task.Delay(InitialViewDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == ExpectedPairCount);
 
         // Assert
         await Assert.That(view.Items.Count).IsEqualTo(ExpectedPairCount);
@@ -348,7 +322,7 @@ public class QuaternaryExtensionsAdditionalTests
 
         // Act - extension method with array returns ReactiveView<KeyValuePair>
         using var view = QuaternaryExtensions.CreateViewBySecondaryIndex(dict, StatusIndexName, [PendingStatus, ShippedStatus], Sequencer.Immediate, 0);
-        await Task.Delay(InitialViewDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == ExpectedPairCount);
 
         // Assert
         await Assert.That(view.Items.Count).IsEqualTo(ExpectedPairCount);
@@ -372,13 +346,13 @@ public class QuaternaryExtensionsAdditionalTests
 
         // Act - extension method with observable returns DynamicReactiveView<KeyValuePair>
         using var view = QuaternaryExtensions.CreateDynamicViewBySecondaryIndex(dict, StatusIndexName, statusFilter, Sequencer.Immediate, 0);
-        await Task.Delay(InitialViewDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
 
         await Assert.That(view.Items.Count).IsEqualTo(1);
 
         // Change filter
         statusFilter.OnNext([ShippedStatus, DeliveredStatus]);
-        await Task.Delay(FilterUpdateDelayMilliseconds);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == ExpectedPairCount);
 
         // Assert
         await Assert.That(view.Items.Count).IsEqualTo(ExpectedPairCount);

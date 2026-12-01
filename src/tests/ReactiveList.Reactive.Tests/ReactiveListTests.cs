@@ -2,16 +2,8 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
 using System.Reactive.Concurrency;
 using System.Reactive.Subjects;
-using System.Threading;
-using System.Threading.Tasks;
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Views;
 using ReactiveIntList = ReactiveList.Reactive.Collections.ReactiveList<int>;
 
 namespace ReactiveList.Reactive.Tests;

@@ -12,4 +12,14 @@
     <ProjectReference Include="..\..\examples\ReactiveListTestApp\ReactiveListTestApp.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Using Include="System.Collections.Specialized" />
+    <Using Include="System.Runtime.CompilerServices" />
+    <Using Include="ReactiveList.Collections" />
+    <Using Include="ReactiveList.Views" />
+    <Using Include="ReactiveUI.Primitives.Concurrency" />
+    <Using Include="ReactiveUI.Primitives.Signals" />
+    <Using Include="TUnit.Core.Executors" />
+  </ItemGroup>
+
 </Project>

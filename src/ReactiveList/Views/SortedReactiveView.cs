@@ -3,12 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 #if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Internal;
-
 namespace ReactiveList.Reactive.Views;
 #else
-using ReactiveList.Internal;
-
 namespace ReactiveList.Views;
 #endif
 /// <summary>Provides a sorted, read-only view over a <see cref="IReactiveList{T}"/> that automatically updates when the source list changes.</summary>

@@ -2,15 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Collections;
-#else
-using ReactiveList.Collections;
-#endif
-using TUnit.Assertions;
-using TUnit.Core;
-
 namespace ReactiveList.Tests;
 
 /// <summary>ReactiveList Edit Tests.</summary>

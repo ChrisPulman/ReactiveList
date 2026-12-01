@@ -2,27 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Buffers;
-using System.Collections;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
-using System.Runtime.CompilerServices;
-using System.Threading;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Views;
-#else
-using ReactiveList.Collections;
-using ReactiveList.Core;
-using ReactiveList.Views;
-#endif
-using ReactiveList.Tests;
-using TUnit.Assertions;
-using TUnit.Core;
 using TestConstants = ReactiveList.Tests.TestData;
 
 namespace ReactiveList.Tests;
@@ -75,30 +54,30 @@ public class ViewCoverageTests
         };
 
         list.Update(TestConstants.TestValueTwo, TestConstants.TestValueFive);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         list.Update(TestConstants.TestValueThree, TestConstants.TestValueSix);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour, TestConstants.TestValueSix], CollectionOrdering.Matching);
 
         list.Update(TestConstants.TestValueFour, TestConstants.TestValueEight);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo && view.Items[0] == TestConstants.TestValueEight);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight, TestConstants.TestValueSix], CollectionOrdering.Matching);
 
         list.Move(TestConstants.TestValueTwo, 0);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight, TestConstants.TestValueSix], CollectionOrdering.Matching);
 
         view.Refresh();
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight, TestConstants.TestValueSix], CollectionOrdering.Matching);
 
         _ = list.Remove(TestConstants.TestValueSix);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight], CollectionOrdering.Matching);
 
         list.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 0);
         await Assert.That(view.Items).IsEmpty();
         await Assert.That(filteredProperties).Contains(nameof(view.Count));
         await Assert.That(filteredPropertySender).IsSameReferenceAs(view);
@@ -133,35 +112,35 @@ public class ViewCoverageTests
         view.CollectionChanged -= sortedCollectionHandler;
 
         list.Add(TestConstants.TestValueTwo);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueThree);
         await Assert.That(view.Items).IsEquivalentTo([1, TestConstants.TestValueTwo, TestConstants.TestValueThree], CollectionOrdering.Matching);
         await Assert.That(sortedCollectionNotifications).IsEqualTo(1);
         await Assert.That(sortedCollectionSender).IsSameReferenceAs(view);
         view.CollectionChanged -= sortedCollectionHandler;
 
         list.Add(TestConstants.TestValueTwo);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueFour);
         await Assert.That(view.Items).IsEquivalentTo([1, TestConstants.TestValueTwo, TestConstants.TestValueTwo, TestConstants.TestValueThree], CollectionOrdering.Matching);
         await Assert.That(sortedCollectionNotifications).IsEqualTo(1);
 
         list.Update(TestConstants.TestValueThree, 0);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueFour && view.Items[0] == 0);
         await Assert.That(view.Items).IsEquivalentTo([0, 1, TestConstants.TestValueTwo, TestConstants.TestValueTwo], CollectionOrdering.Matching);
 
         list.Move(0, TestConstants.TestValueTwo);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueFour);
         await Assert.That(view.Items).IsEquivalentTo([0, 1, TestConstants.TestValueTwo, TestConstants.TestValueTwo], CollectionOrdering.Matching);
 
         _ = list.Remove(1);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueThree);
         await Assert.That(view.Items).IsEquivalentTo([0, TestConstants.TestValueTwo, TestConstants.TestValueTwo], CollectionOrdering.Matching);
 
         list.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 0);
         await Assert.That(view.Items).IsEmpty();
 
         list.AddRange([0, TestConstants.TestValueTwo, TestConstants.TestValueTwo]);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueThree);
         view.Refresh();
         await Assert.That(view.Items).IsEquivalentTo([0, TestConstants.TestValueTwo, TestConstants.TestValueTwo], CollectionOrdering.Matching);
     }
@@ -199,40 +178,40 @@ public class ViewCoverageTests
 
         var changedScore = north with { Score = TestConstants.TestValueTen };
         list.Update(north, changedScore);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view[TestConstants.NorthRegion].Count == 1 && view[TestConstants.NorthRegion][0] == changedScore);
         await Assert.That(await Assert.That(view[TestConstants.NorthRegion]).HasSingleItem()).IsEqualTo(changedScore);
 
         var movedRegion = changedScore with { Region = TestConstants.SouthRegion };
         list.Update(changedScore, movedRegion);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => !view.ContainsKey(TestConstants.NorthRegion) && view[TestConstants.SouthRegion].Count == TestConstants.TestValueTwo);
         await Assert.That(view.ContainsKey(TestConstants.NorthRegion)).IsFalse();
         await Assert.That(view[TestConstants.SouthRegion]).IsEquivalentTo([south, movedRegion]);
 
         _ = list.Remove(south);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view[TestConstants.SouthRegion].Count == 1);
         await Assert.That(await Assert.That(view[TestConstants.SouthRegion]).HasSingleItem()).IsEqualTo(movedRegion);
 
         _ = list.Remove(movedRegion);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == 0);
         await Assert.That(view).IsEmpty();
 
         list.Add(north);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.ContainsKey(TestConstants.NorthRegion));
         list.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == 0);
         await Assert.That(view).IsEmpty();
 
         var west = new ViewItem(TestConstants.TestValueThree, "west");
         list.Add(west);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.ContainsKey("west"));
         await Assert.That(view.ContainsKey("west")).IsTrue();
 
         list.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == 0);
         await Assert.That(view).IsEmpty();
 
         list.Add(north);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.ContainsKey(TestConstants.NorthRegion));
         view.Refresh();
         await Assert.That(view.ContainsKey(TestConstants.NorthRegion)).IsTrue();
         await Assert.That(groupedCollectionSender).IsSameReferenceAs(view);
@@ -254,7 +233,7 @@ public class ViewCoverageTests
             Sequencer.Immediate,
             TimeSpan.Zero);
 
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueTwo, TestConstants.TestValueThree], CollectionOrdering.Matching);
         await Assert.That(view[0]).IsEqualTo(TestConstants.TestValueTwo);
         await Assert.That(((IEnumerable)view).GetEnumerator().MoveNext()).IsTrue();
@@ -262,42 +241,42 @@ public class ViewCoverageTests
         view.PropertyChanged += (_, args) => dynamicFilteredProperties.Add(args.PropertyName);
 
         filters.OnNext(null!);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueThree);
         await Assert.That(view.Items).IsEquivalentTo([1, TestConstants.TestValueTwo, TestConstants.TestValueThree], CollectionOrdering.Matching);
 
         filters.OnNext(static item => item % TestConstants.TestValueTwo == 0);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueTwo], CollectionOrdering.Matching);
 
         list.Add(TestConstants.TestValueFour);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueTwo, TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         list.Update(TestConstants.TestValueTwo, TestConstants.TestValueFive);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         list.Update(1, TestConstants.TestValueSix);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour, TestConstants.TestValueSix], CollectionOrdering.Matching);
 
         view.Refresh();
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         list.Update(TestConstants.TestValueFour, TestConstants.TestValueEight);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo && view.Items[1] == TestConstants.TestValueEight);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueEight], CollectionOrdering.Matching);
 
         _ = list.Remove(TestConstants.TestValueSix);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight], CollectionOrdering.Matching);
 
         list.Move(TestConstants.TestValueTwo, 0);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight], CollectionOrdering.Matching);
 
         list.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 0);
         await Assert.That(view.Items).IsEmpty();
         await Assert.That(dynamicFilteredProperties).Contains(nameof(view.Count));
     }
@@ -324,34 +303,34 @@ public class ViewCoverageTests
         source.Emit(new(CacheAction.Added, TestConstants.TestValueFour));
         source.AddItem(TestConstants.TestValueFive);
         source.Emit(new(CacheAction.Added, TestConstants.TestValueFive));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueTwo, TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         source.RemoveItem(TestConstants.TestValueTwo);
         source.Emit(new(CacheAction.Removed, TestConstants.TestValueTwo));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         source.AddItems([TestConstants.TestValueSix, TestConstants.TestValueSeven]);
         source.Emit(new(CacheAction.BatchAdded, default, CreateBatch(TestConstants.TestValueSix, TestConstants.TestValueSeven)));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour, TestConstants.TestValueSix], CollectionOrdering.Matching);
 
         source.RemoveItems([TestConstants.TestValueFour, TestConstants.TestValueSix]);
         source.Emit(new(CacheAction.BatchRemoved, default, CreateBatch(TestConstants.TestValueFour, TestConstants.TestValueSix)));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 0);
         await Assert.That(view.Items).IsEmpty();
 
         source.ClearItems();
         source.Emit(new(CacheAction.Cleared, default));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 0);
         await Assert.That(view.Items).IsEmpty();
 
         filters.OnNext(static _ => true);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 0);
         source.AddItem(TestConstants.TestValueNine);
         source.Emit(new(CacheAction.Added, TestConstants.TestValueNine));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueNine], CollectionOrdering.Matching);
         await Assert.That(dynamicProperties).Contains(nameof(view.Items));
     }
@@ -420,7 +399,7 @@ public class ViewCoverageTests
 
         source.AddItem(TestConstants.TestValueTwo);
         filters.OnNext(null!);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
 
         await Assert.That(view.Items).IsEquivalentTo([1, TestConstants.TestValueTwo], CollectionOrdering.Matching);
     }
@@ -544,23 +523,33 @@ public class ViewCoverageTests
         view.Refresh();
         await Assert.That(await Assert.That(view.Items).HasSingleItem()).IsEqualTo(north);
 
-        dictionary.AddOrUpdate(1, north with { Region = TestConstants.SouthRegion });
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 0,
+            () => dictionary.AddOrUpdate(1, north with { Region = TestConstants.SouthRegion }));
         await Assert.That(view.Items).IsEmpty();
 
         var newNorth = new ViewItem(TestConstants.TestValueThree, TestConstants.NorthRegion);
-        dictionary.AddOrUpdate(TestConstants.TestValueThree, newNorth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 1,
+            () => dictionary.AddOrUpdate(TestConstants.TestValueThree, newNorth));
         await Assert.That(await Assert.That(view.Items).HasSingleItem()).IsEqualTo(newNorth);
 
-        _ = dictionary.Remove(TestConstants.TestValueThree);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 0,
+            () => _ = dictionary.Remove(TestConstants.TestValueThree));
         await Assert.That(view.Items).IsEmpty();
 
-        dictionary.AddOrUpdate(TestConstants.TestValueFour, new(TestConstants.TestValueFour, TestConstants.NorthRegion));
-        await WaitForPipeline();
-        dictionary.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 1,
+            () => dictionary.AddOrUpdate(TestConstants.TestValueFour, new(TestConstants.TestValueFour, TestConstants.NorthRegion)));
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 0,
+            dictionary.Clear);
         await Assert.That(view.Items).IsEmpty();
         await Assert.That(secondaryProperties).Contains(nameof(view.Count));
     }
@@ -715,6 +704,27 @@ public class ViewCoverageTests
             dictionarySouth);
     }
 
+    /// <summary>Verifies the initial collection surface exposed by a dynamic secondary-index dictionary view.</summary>
+    /// <param name="dictionaryView">The view under test.</param>
+    /// <param name="north">The initial matching item.</param>
+    /// <returns>A <see cref="Task"/> representing the asynchronous verification.</returns>
+    private static async Task VerifyDynamicSecondaryDictionarySurface(
+        DynamicSecondaryIndexDictionaryReactiveView<int, ViewItem> dictionaryView,
+        ViewItem north)
+    {
+        await Assert.That(await Assert.That(dictionaryView.Items).HasSingleItem()).IsEqualTo(new(1, north));
+        await Assert.That(dictionaryView.Count).IsEqualTo(1);
+        await Assert.That(dictionaryView[0].Key).IsEqualTo(1);
+        await Assert.That(dictionaryView.ToProperty(out var dictionaryOutCollection)).IsSameReferenceAs(dictionaryView);
+        await Assert.That(dictionaryOutCollection).IsSameReferenceAs(dictionaryView.Items);
+        object? capturedCollection = null;
+        await Assert.That(dictionaryView.ToProperty(collection => capturedCollection = collection)).IsSameReferenceAs(dictionaryView);
+        await Assert.That(capturedCollection).IsSameReferenceAs(dictionaryView.Items);
+        dictionaryView.Refresh();
+        await Assert.That(dictionaryView.GetEnumerator().MoveNext()).IsTrue();
+        await Assert.That(((IEnumerable)dictionaryView).GetEnumerator().MoveNext()).IsTrue();
+    }
+
     /// <summary>Verifies public dictionary operations flow through a dynamic secondary-index view.</summary>
     /// <param name="dictionary">The source dictionary.</param>
     /// <param name="dictionaryView">The view under test.</param>
@@ -729,50 +739,49 @@ public class ViewCoverageTests
         ViewItem north,
         List<string?> dictionaryViewProperties)
     {
-        await Assert.That(await Assert.That(dictionaryView.Items).HasSingleItem()).IsEqualTo(new(1, north));
-        await Assert.That(dictionaryView.Count).IsEqualTo(1);
-        await Assert.That(dictionaryView[0].Key).IsEqualTo(1);
-        await Assert.That(dictionaryView.ToProperty(out var dictionaryOutCollection)).IsSameReferenceAs(dictionaryView);
-        await Assert.That(dictionaryOutCollection).IsSameReferenceAs(dictionaryView.Items);
-        object? capturedCollection = null;
-        await Assert.That(dictionaryView.ToProperty(collection => capturedCollection = collection)).IsSameReferenceAs(dictionaryView);
-        await Assert.That(capturedCollection).IsSameReferenceAs(dictionaryView.Items);
-        dictionaryView.Refresh();
-        await Assert.That(dictionaryView.GetEnumerator().MoveNext()).IsTrue();
-        await Assert.That(((IEnumerable)dictionaryView).GetEnumerator().MoveNext()).IsTrue();
-        dictionary.AddOrUpdate(1, north with { Region = TestConstants.SouthRegion });
-        await WaitForPipeline();
+        await VerifyDynamicSecondaryDictionarySurface(dictionaryView, north);
+        await TestWaitHelpers.WaitForViewAsync(dictionaryView, () => dictionaryView.Items.Count == 0, () => dictionary.AddOrUpdate(1, north with { Region = TestConstants.SouthRegion }));
         await Assert.That(dictionaryView.Items).IsEmpty();
 
-        dictionary.AddOrUpdate(TestConstants.TestValueFour, new(TestConstants.TestValueFour, TestConstants.NorthRegion));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => GetKeys(dictionaryView.Items).Contains(TestConstants.TestValueFour),
+            () => dictionary.AddOrUpdate(TestConstants.TestValueFour, new(TestConstants.TestValueFour, TestConstants.NorthRegion)));
         await Assert.That(GetKeys(dictionaryView.Items)).Contains(TestConstants.TestValueFour);
 
-        dictionary.AddOrUpdate(TestConstants.TestValueFour, new(TestConstants.TestValueFour, TestConstants.NorthRegion, Score: 10));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => dictionaryView.Items.Count > 0 && FindByKey(dictionaryView.Items, TestConstants.TestValueFour).Value.Score == TestConstants.TestValueTen,
+            () => dictionary.AddOrUpdate(TestConstants.TestValueFour, new(TestConstants.TestValueFour, TestConstants.NorthRegion, Score: 10)));
         await Assert.That(FindByKey(dictionaryView.Items, TestConstants.TestValueFour).Value.Score).IsEqualTo(TestConstants.TestValueTen);
 
-        dictionaryKeys.OnNext([TestConstants.SouthRegion]);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => dictionaryView.Items.Count == TestConstants.TestValueTwo && GetKeys(dictionaryView.Items).Contains(1),
+            () => dictionaryKeys.OnNext([TestConstants.SouthRegion]));
         await Assert.That(GetKeys(dictionaryView.Items)).IsEquivalentTo([1, TestConstants.TestValueTwo]);
 
-        dictionary.AddOrUpdate(TestConstants.TestValueFive, new(TestConstants.TestValueFive, TestConstants.NorthRegion));
-        await WaitForPipeline();
-        dictionary.AddOrUpdate(TestConstants.TestValueFive, new(TestConstants.TestValueFive, TestConstants.SouthRegion));
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForPropertyChangedAsync(
+            dictionaryView,
+            nameof(dictionaryView.Count),
+            () => dictionary.AddOrUpdate(TestConstants.TestValueFive, new(TestConstants.TestValueFive, TestConstants.NorthRegion)));
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => GetKeys(dictionaryView.Items).Contains(TestConstants.TestValueFive),
+            () => dictionary.AddOrUpdate(TestConstants.TestValueFive, new(TestConstants.TestValueFive, TestConstants.SouthRegion)));
         await Assert.That(GetKeys(dictionaryView.Items)).Contains(TestConstants.TestValueFive);
 
         var thirdSouth = new ViewItem(TestConstants.TestValueThree, TestConstants.SouthRegion);
-        dictionary.AddOrUpdate(TestConstants.TestValueThree, thirdSouth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => GetKeys(dictionaryView.Items).Contains(TestConstants.TestValueThree),
+            () => dictionary.AddOrUpdate(TestConstants.TestValueThree, thirdSouth));
         await Assert.That(GetKeys(dictionaryView.Items)).Contains(TestConstants.TestValueThree);
 
-        _ = dictionary.Remove(1);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(dictionaryView, () => !GetKeys(dictionaryView.Items).Contains(1), () => _ = dictionary.Remove(1));
         await Assert.That(GetKeys(dictionaryView.Items)).DoesNotContain(1);
 
-        dictionary.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(dictionaryView, () => dictionaryView.Items.Count == 0, dictionary.Clear);
         await Assert.That(dictionaryView.Items).IsEmpty();
         await Assert.That(dictionaryViewProperties).Contains(nameof(dictionaryView.Count));
     }
@@ -804,21 +813,31 @@ public class ViewCoverageTests
         listView.Refresh();
         await Assert.That(listView.GetEnumerator().MoveNext()).IsTrue();
         await Assert.That(((IEnumerable)listView).GetEnumerator().MoveNext()).IsTrue();
-        _ = list.Remove(north);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 0,
+            () => _ = list.Remove(north));
         await Assert.That(listView.Items).IsEmpty();
-        list.Add(north);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 1,
+            () => list.Add(north));
         await Assert.That(await Assert.That(listView.Items).HasSingleItem()).IsEqualTo(north);
-        listKeys.OnNext([TestConstants.SouthRegion]);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 1 && listView.Items[0] == south,
+            () => listKeys.OnNext([TestConstants.SouthRegion]));
         await Assert.That(await Assert.That(listView.Items).HasSingleItem()).IsEqualTo(south);
         var secondSouth = new ViewItem(TestConstants.TestValueThree, TestConstants.SouthRegion);
-        list.Add(secondSouth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == TestConstants.TestValueTwo,
+            () => list.Add(secondSouth));
         await Assert.That(listView.Items).IsEquivalentTo([south, secondSouth]);
-        list.ReplaceAll([north]);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 0,
+            () => list.ReplaceAll([north]));
         await Assert.That(listView.Items).IsEmpty();
         await Assert.That(listViewProperties).Contains(nameof(listView.Count));
     }
@@ -836,30 +855,42 @@ public class ViewCoverageTests
         MutableViewItem dictionarySouth)
     {
         dictionaryNorth.Region = TestConstants.SouthRegion;
-        dictionary.AddOrUpdate(1, dictionaryNorth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => dictionaryView.Items.Count == 0,
+            () => dictionary.AddOrUpdate(1, dictionaryNorth));
         await Assert.That(dictionaryView.Items).IsEmpty();
 
         dictionarySouth.Region = TestConstants.NorthRegion;
-        dictionary.AddOrUpdate(TestConstants.TestValueTwo, dictionarySouth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => dictionaryView.Items.Count == 1,
+            () => dictionary.AddOrUpdate(TestConstants.TestValueTwo, dictionarySouth));
         await Assert.That((await Assert.That(dictionaryView.Items).HasSingleItem()).Value).IsSameReferenceAs(dictionarySouth);
 
         dictionarySouth.Score = TestConstants.TestValueTen;
-        dictionary.AddOrUpdate(TestConstants.TestValueTwo, dictionarySouth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForPropertyChangedAsync(
+            dictionaryView,
+            nameof(dictionaryView.Count),
+            () => dictionary.AddOrUpdate(TestConstants.TestValueTwo, dictionarySouth));
         await Assert.That(dictionaryView.Items[0].Value.Score).IsEqualTo(TestConstants.TestValueTen);
 
-        _ = dictionary.Remove(TestConstants.TestValueTwo);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => dictionaryView.Items.Count == 0,
+            () => _ = dictionary.Remove(TestConstants.TestValueTwo));
         await Assert.That(dictionaryView.Items).IsEmpty();
 
-        dictionary.AddOrUpdate(TestConstants.TestValueTwo, dictionarySouth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => dictionaryView.Items.Count == 1,
+            () => dictionary.AddOrUpdate(TestConstants.TestValueTwo, dictionarySouth));
         await TUnit.Assertions.Assert.That(dictionaryView.Items.Count).IsEqualTo(1);
 
-        dictionary.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            dictionaryView,
+            () => dictionaryView.Items.Count == 0,
+            dictionary.Clear);
         await Assert.That(dictionaryView.Items).IsEmpty();
 
         using var nullableKeyDictionary = new QuaternaryDictionary<string, MutableViewItem> { { "north-1", new MutableViewItem(TestConstants.NorthRegion) }, };
@@ -889,33 +920,38 @@ public class ViewCoverageTests
         MutableViewItem listSouth)
     {
         listNorth.Region = TestConstants.SouthRegion;
-        list.ReplaceAll([listNorth, listSouth]);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 0,
+            () => list.ReplaceAll([listNorth, listSouth]));
         await Assert.That(listView.Items).IsEmpty();
 
         listSouth.Region = TestConstants.NorthRegion;
-        list.ReplaceAll([listNorth, listSouth]);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 1,
+            () => list.ReplaceAll([listNorth, listSouth]));
         await Assert.That(await Assert.That(listView.Items).HasSingleItem()).IsSameReferenceAs(listSouth);
 
-        _ = list.Remove(listSouth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 0,
+            () => _ = list.Remove(listSouth));
         await Assert.That(listView.Items).IsEmpty();
 
-        list.Add(listSouth);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 1,
+            () => list.Add(listSouth));
         await TUnit.Assertions.Assert.That(listView.Items.Count).IsEqualTo(1);
 
-        list.Clear();
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitForViewAsync(
+            listView,
+            () => listView.Items.Count == 0,
+            list.Clear);
         await Assert.That(listView.Items).IsEmpty();
     }
 #endif
-
-    /// <summary>Provides WaitForPipeline.</summary>
-    /// <returns>The result.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Task WaitForPipeline() => Task.Delay(TestConstants.TestValueThirty);
 
     /// <summary>Counts entries exposed through a non-generic collection surface.</summary>
     /// <param name="items">The entries to count.</param>

@@ -2,10 +2,8 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Collections.Specialized;
 using System.Windows.Threading;
 using ReactiveListTestApp.Models;
-using TUnit.Core.Executors;
 
 namespace ReactiveListTestApp.Tests;
 

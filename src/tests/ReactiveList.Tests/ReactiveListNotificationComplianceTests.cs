@@ -2,22 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.Generic;
-using System.Collections.Specialized;
-using System.ComponentModel;
-using System.Threading;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Views;
-#else
-using ReactiveList.Collections;
-using ReactiveList.Views;
-#endif
-using TUnit.Assertions;
-using TUnit.Core;
-
 namespace ReactiveList.Tests;
 
 /// <summary>Tests notification contracts used by UI binding and DynamicData-style pipelines.</summary>
@@ -143,7 +127,7 @@ public class ReactiveListNotificationComplianceTests
 
         await Assert.That(view.Items).IsEmpty();
         keys.OnNext(["north"]);
-        await Task.Delay(TestData.TestValueTwentyFive);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(await Assert.That(view.Items).HasSingleItem()).IsEqualTo(north);
     }
 

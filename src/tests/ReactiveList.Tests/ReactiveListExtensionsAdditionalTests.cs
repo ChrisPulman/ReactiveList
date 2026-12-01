@@ -2,26 +2,9 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
 #if NET8_0_OR_GREATER
 using System.Runtime.InteropServices;
 #endif
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-#else
-using ReactiveList;
-using ReactiveList.Collections;
-using ReactiveList.Core;
-#endif
-using ReactiveList.Tests;
-using TUnit.Assertions;
-using TUnit.Core;
 
 namespace ReactiveList.Tests;
 
@@ -285,7 +268,7 @@ public class ReactiveListExtensionsAdditionalTests
 
         // Act
         using var view = list.CreateView(Sequencer.Immediate, 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueFive);
 
         // Assert
         await Assert.That(view.Count).IsEqualTo(TestData.TestValueFive);
@@ -302,11 +285,11 @@ public class ReactiveListExtensionsAdditionalTests
         list.AddRange([1, TestData.TestValueTwo, TestData.TestValueThree]);
 
         using var view = list.CreateView(Sequencer.Immediate, 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueThree);
 
         // Act
         list.Add(TestData.TestValueFour);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueFour);
 
         // Assert
         await Assert.That(view).IsEquivalentTo([1, TestData.TestValueTwo, TestData.TestValueThree, TestData.TestValueFour]);
@@ -332,20 +315,20 @@ public class ReactiveListExtensionsAdditionalTests
             Sequencer.Immediate,
             0);
 
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestData.TestValueFive);
 
         // Initial - all items
         await Assert.That(view.Items.Count).IsEqualTo(TestData.TestValueFive);
 
         // Search for "a"
         searchQuery.OnNext("a");
-        await Task.Delay(TestData.TestValueOneHundred);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestData.TestValueThree);
 
         await Assert.That(view.Items).IsEquivalentTo([TestData.AppleText, TestData.ApricotText, "avocado"]);
 
         // Search for "ap"
         searchQuery.OnNext("ap");
-        await Task.Delay(TestData.TestValueOneHundred);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestData.TestValueTwo);
 
         await Assert.That(view.Items).IsEquivalentTo([TestData.AppleText, TestData.ApricotText]);
     }
@@ -367,19 +350,19 @@ public class ReactiveListExtensionsAdditionalTests
             Sequencer.Immediate,
             0);
 
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1);
         await Assert.That(view.Items).IsEquivalentTo([TestData.TestValueThree]);
 
         // Act - add item that passes filter
         list.Add(TestData.TestValueFive);
-        await Task.Delay(TestData.TestValueOneHundred);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestData.TestValueTwo);
 
         // Assert
         await Assert.That(view.Items).IsEquivalentTo([TestData.TestValueThree, TestData.TestValueFive]);
 
         // Act - change threshold
         thresholdQuery.OnNext(TestData.TestValueFour);
-        await Task.Delay(TestData.TestValueOneHundred);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == 1 && view.Items[0] == TestData.TestValueFive);
 
         // Assert
         await Assert.That(view.Items).IsEquivalentTo([TestData.TestValueFive]);

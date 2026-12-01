@@ -2,10 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using ReactiveList.Collections;
-using ReactiveList.Views;
-using ReactiveUI.Primitives.Signals;
-
 namespace ReactiveListTestApp.Tests;
 
 /// <summary>Verifies indexed dictionaries reconcile bursts without losing keys or updates.</summary>

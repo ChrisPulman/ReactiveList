@@ -2,25 +2,7 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
 using System.Linq.Expressions;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Views;
-#else
-using ReactiveList;
-using ReactiveList.Collections;
-using ReactiveList.Core;
-using ReactiveList.Views;
-#endif
-using ReactiveUI.Primitives.Concurrency;
-using ReactiveUI.Primitives.Signals;
-using TUnit.Assertions;
 
 namespace ReactiveList.Tests;
 

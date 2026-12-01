@@ -2,21 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Views;
-#else
-using ReactiveList.Collections;
-using ReactiveList.Core;
-using ReactiveList.Views;
-#endif
-using TUnit.Assertions;
-using TUnit.Core;
-
 namespace ReactiveList.Tests;
 
 /// <summary>Tests for ToProperty methods across all reactive view types.</summary>

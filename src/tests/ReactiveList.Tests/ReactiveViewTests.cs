@@ -2,20 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Buffers;
-using System.ComponentModel;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Core;
-using ReactiveList.Reactive.Views;
-#else
-using ReactiveList.Core;
-using ReactiveList.Views;
-#endif
-using TUnit.Assertions;
-using TUnit.Core;
-
 namespace ReactiveList.Tests;
 
 /// <summary>Tests for ReactiveView.</summary>
@@ -23,6 +9,9 @@ public class ReactiveViewTests
 {
     /// <summary>The notification timeout in seconds.</summary>
     private const int NotificationTimeoutSeconds = 5;
+
+    /// <summary>The item added during single-item notification tests.</summary>
+    private const string NewItemText = "newItem";
 
     /// <summary>The maximum time to wait for a buffered view notification.</summary>
     private static readonly TimeSpan NotificationTimeout = TimeSpan.FromSeconds(NotificationTimeoutSeconds);
@@ -129,7 +118,7 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        await Assert.That(view.Items).IsTypeOf<System.Collections.ObjectModel.ReadOnlyObservableCollection<string>>();
+        await Assert.That(view.Items).IsTypeOf<ReadOnlyObservableCollection<string>>();
     }
 
     /// <summary>Added notification should add item to view.</summary>
@@ -146,11 +135,12 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        subject.OnNext(new(CacheAction.Added, "newItem"));
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Contains(NewItemText),
+            () => subject.OnNext(new(CacheAction.Added, NewItemText)));
 
-        await Task.Delay(TestData.TestValueFifty); // Wait for buffer
-
-        await Assert.That(view.Items).Contains("newItem");
+        await Assert.That(view.Items).Contains(NewItemText);
     }
 
     /// <summary>Added notification with filter should only add matching items.</summary>
@@ -167,10 +157,14 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        subject.OnNext(new(CacheAction.Added, "ab"));
-        subject.OnNext(new(CacheAction.Added, "abcd"));
-
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 1,
+            () =>
+            {
+                subject.OnNext(new(CacheAction.Added, "ab"));
+                subject.OnNext(new(CacheAction.Added, "abcd"));
+            });
 
         await Assert.That(view.Items).IsEquivalentTo(["abcd"]);
     }
@@ -189,9 +183,10 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        subject.OnNext(new(CacheAction.Removed, "two"));
-
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == TestData.TestValueTwo,
+            () => subject.OnNext(new(CacheAction.Removed, "two")));
 
         await Assert.That(view.Items).IsEquivalentTo(["one", TestData.ThreeText]);
     }
@@ -210,9 +205,10 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        subject.OnNext(new(CacheAction.Cleared, null));
-
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 0,
+            () => subject.OnNext(new(CacheAction.Cleared, null)));
 
         await Assert.That(view.Items).IsEmpty();
     }
@@ -237,9 +233,10 @@ public class ReactiveViewTests
         array[TestData.TestValueTwo] = "item3";
         var batch = new PooledBatch<string>(array, TestData.TestValueThree);
 
-        subject.OnNext(new(CacheAction.BatchOperation, null, batch));
-
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == TestData.TestValueThree,
+            () => subject.OnNext(new(CacheAction.BatchOperation, null, batch)));
 
         await Assert.That(view.Items).IsEquivalentTo(["item1", "item2", "item3"]);
     }
@@ -264,9 +261,10 @@ public class ReactiveViewTests
         array[TestData.TestValueTwo] = TestData.ApricotText;
         var batch = new PooledBatch<string>(array, TestData.TestValueThree);
 
-        subject.OnNext(new(CacheAction.BatchOperation, null, batch));
-
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == TestData.TestValueTwo,
+            () => subject.OnNext(new(CacheAction.BatchOperation, null, batch)));
 
         await Assert.That(view.Items).IsEquivalentTo([TestData.AppleText, TestData.ApricotText]);
     }
@@ -277,7 +275,7 @@ public class ReactiveViewTests
     public async Task ToProperty_ShouldSetProperty()
     {
         var subject = new Signal<CacheNotify<string>>();
-        System.Collections.ObjectModel.ReadOnlyObservableCollection<string>? capturedItems = null;
+        ReadOnlyObservableCollection<string>? capturedItems = null;
 
         using var view = new ReactiveView<string>(
             subject,
@@ -404,22 +402,24 @@ public class ReactiveViewTests
                 return;
             }
 
-            sender = eventSender;
-            notificationCount++;
+            Volatile.Write(ref sender, eventSender);
+            _ = Interlocked.Increment(ref notificationCount);
         };
 
         view.PropertyChanged += handler;
         subject.OnNext(new(CacheAction.Added, "first"));
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref notificationCount) == 1);
 
-        await TUnit.Assertions.Assert.That(ReferenceEquals(sender, view)).IsTrue();
-        await TUnit.Assertions.Assert.That(notificationCount).IsEqualTo(1);
+        await TUnit.Assertions.Assert.That(ReferenceEquals(Volatile.Read(ref sender), view)).IsTrue();
+        await TUnit.Assertions.Assert.That(Volatile.Read(ref notificationCount)).IsEqualTo(1);
 
         view.PropertyChanged -= handler;
-        subject.OnNext(new(CacheAction.Added, "second"));
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == TestData.TestValueTwo,
+            () => subject.OnNext(new(CacheAction.Added, "second")));
 
-        await TUnit.Assertions.Assert.That(notificationCount).IsEqualTo(1);
+        await TUnit.Assertions.Assert.That(Volatile.Read(ref notificationCount)).IsEqualTo(1);
     }
 
     /// <summary>Added notification with null item should not add anything.</summary>
@@ -436,9 +436,10 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        subject.OnNext(new(CacheAction.Added, null));
-
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForPropertyChangedAsync(
+            view,
+            nameof(view.Items),
+            () => subject.OnNext(new(CacheAction.Added, null)));
 
         await Assert.That(view.Items).IsEmpty();
     }
@@ -457,11 +458,10 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        var act = async () =>
-        {
-            subject.OnNext(new(CacheAction.Removed, null));
-            await Task.Delay(TestData.TestValueFifty);
-        };
+        var act = async () => await TestWaitHelpers.WaitForPropertyChangedAsync(
+            view,
+            nameof(view.Items),
+            () => subject.OnNext(new(CacheAction.Removed, null)));
 
         await Assert.That(act).ThrowsNothing();
     }
@@ -480,11 +480,10 @@ public class ReactiveViewTests
             TimeSpan.FromMilliseconds(TestData.TestValueTen),
             Sequencer.Immediate);
 
-        var act = async () =>
-        {
-            subject.OnNext(new(CacheAction.BatchOperation, null));
-            await Task.Delay(TestData.TestValueFifty);
-        };
+        var act = async () => await TestWaitHelpers.WaitForPropertyChangedAsync(
+            view,
+            nameof(view.Items),
+            () => subject.OnNext(new(CacheAction.BatchOperation, null)));
 
         await Assert.That(act).ThrowsNothing();
     }
@@ -541,9 +540,10 @@ public class ReactiveViewTests
             Sequencer.Immediate);
 
         // Updated action is not handled in ApplyChange, so items should remain
-        subject.OnNext(new(CacheAction.Updated, "updated"));
-
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitForPropertyChangedAsync(
+            view,
+            nameof(view.Items),
+            () => subject.OnNext(new(CacheAction.Updated, "updated")));
 
         await Assert.That(view.Items).IsEquivalentTo(["original"]);
     }

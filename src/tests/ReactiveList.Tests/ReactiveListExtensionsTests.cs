@@ -2,22 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-#else
-using ReactiveList;
-using ReactiveList.Collections;
-using ReactiveList.Core;
-#endif
-using ReactiveList.Tests;
-using TUnit.Assertions;
-using TUnit.Core;
-
 namespace ReactiveList.Tests;
 
 /// <summary>Tests for ReactiveListExtensions.</summary>
@@ -165,8 +149,7 @@ public class ReactiveListExtensionsTests
         // Act
         using var view = list.CreateView(static x => x > TestData.TestValueFive, Sequencer.Immediate, 0);
 
-        // Allow time for initial sync
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueFive);
 
         // Assert
         await Assert.That(view.Count).IsEqualTo(TestData.TestValueFive);
@@ -189,11 +172,11 @@ public class ReactiveListExtensionsTests
         list.AddRange([1, TestData.TestValueTwo, TestData.TestValueThree]);
 
         using var view = list.CreateView(static x => x > 1, Sequencer.Immediate, 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueTwo);
 
         // Act
         list.Add(TestData.TestValueFive);
-        await Task.Delay(TestData.TestValueOneHundred);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueThree);
 
         // Assert
         await Assert.That(view).IsEquivalentTo([TestData.TestValueTwo, TestData.TestValueThree, TestData.TestValueFive]);
@@ -211,13 +194,13 @@ public class ReactiveListExtensionsTests
         using var filterSubject = new BehaviorSignal<Func<int, bool>>(static _ => true);
 
         using var view = list.CreateView(filterSubject, Sequencer.Immediate, 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueFive);
 
         await Assert.That(view.Count).IsEqualTo(TestData.TestValueFive);
 
         // Act - change filter
         filterSubject.OnNext(static x => x > TestData.TestValueThree);
-        await Task.Delay(TestData.TestValueOneHundred);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueTwo);
 
         // Assert
         await Assert.That(view).IsEquivalentTo([TestData.TestValueFour, TestData.TestValueFive]);
@@ -241,7 +224,7 @@ public class ReactiveListExtensionsTests
 
         // Act - sort ascending
         using var view = list.SortBy(Comparer<int>.Default, Sequencer.Immediate, 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueSix);
 
         // Assert
         await Assert.That(view)
@@ -340,7 +323,7 @@ public class ReactiveListExtensionsTests
 
         // Act - sort by length
         using var view = list.SortBy(static s => s.Length, scheduler: Sequencer.Immediate, throttleMs: 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueThree);
 
         // Assert (apple=5, cherry=6, banana=6 - but banana comes before cherry alphabetically when lengths equal)
         await Assert.That(view.Count).IsEqualTo(TestData.TestValueThree);
@@ -365,7 +348,7 @@ public class ReactiveListExtensionsTests
 
         // Act - group by even/odd
         using var view = list.GroupBy(static x => x % TestData.TestValueTwo == 0 ? "even" : "odd", Sequencer.Immediate, 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueTwo);
 
         // Assert
         await Assert.That(view.Count).IsEqualTo(TestData.TestValueTwo);
@@ -385,11 +368,11 @@ public class ReactiveListExtensionsTests
         list.AddRange([1, TestData.TestValueTwo, TestData.TestValueThree]);
 
         using var view = list.GroupBy(static x => x % TestData.TestValueTwo == 0 ? "even" : "odd", Sequencer.Immediate, 0);
-        await Task.Delay(TestData.TestValueFifty);
+        await TestWaitHelpers.WaitUntilAsync(() => view.ContainsKey("even") && view["even"].Count == 1);
 
         // Act
         list.Add(TestData.TestValueFour);
-        await Task.Delay(TestData.TestValueOneHundred);
+        await TestWaitHelpers.WaitUntilAsync(() => view["even"].Count == TestData.TestValueTwo);
 
         // Assert
         await Assert.That(view["even"]).IsEquivalentTo([TestData.TestValueTwo, TestData.TestValueFour]);

@@ -2,29 +2,14 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Buffers;
-using System.Collections;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using System.Collections.Specialized;
-using System.Runtime.CompilerServices;
-using System.Threading.Tasks;
 #if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Core;
 using GroupedIntObservable = ReactiveList.Reactive.Core.IGroupedObservable<int, int>;
 using Observable = ReactiveList.Reactive.Internal.Observable;
 using ReactiveListType = ReactiveList.Reactive.Collections.ReactiveList<int>;
 #else
-using ReactiveList;
-using ReactiveList.Core;
-using ReactiveUI.Primitives.Concurrency;
 using GroupedIntObservable = ReactiveList.Core.IGroupedObservable<int, int>;
 using ReactiveListType = ReactiveList.Collections.ReactiveList<int>;
 #endif
-using TUnit.Assertions;
-using TUnit.Core;
 
 namespace ReactiveList.Tests;
 
@@ -473,7 +458,7 @@ public class CoreCoverageTests
             collectionSenders.Add(sender);
             events.Add(args);
         };
-        System.ComponentModel.PropertyChangedEventHandler propertyHandler = (sender, args) =>
+        PropertyChangedEventHandler propertyHandler = (sender, args) =>
         {
             propertySenders.Add(sender);
             properties.Add(args.PropertyName);
@@ -1044,14 +1029,14 @@ public class CoreCoverageTests
 
     /// <summary>Provides NotifyItem.</summary>
     /// <param name="Value">The Value.</param>
-    private sealed record NotifyItem(int Value) : System.ComponentModel.INotifyPropertyChanged
+    private sealed record NotifyItem(int Value) : INotifyPropertyChanged
     {
         /// <summary>Raised when a property value changes.</summary>
-        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+        public event PropertyChangedEventHandler? PropertyChanged;
 
         /// <summary>Provides Raise.</summary>
         /// <param name="propertyName">The propertyName value.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Raise(string? propertyName = null) => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+        public void Raise(string? propertyName = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 }

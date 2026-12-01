@@ -2,12 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Collections.Generic;
-using System.Collections.ObjectModel;
-using TUnit.Assertions;
-using TUnit.Core;
-
 namespace ReactiveList.Tests;
 
 /// <summary>Tests for EditableListWrapper.</summary>
@@ -448,7 +442,7 @@ public class EditableListWrapperTests
         var wrapper = new EditableListWrapper<string>(list);
 
         var items = new List<object?>();
-        foreach (var item in ((System.Collections.IEnumerable)wrapper))
+        foreach (var item in ((IEnumerable)wrapper))
         {
             items.Add(item);
         }

@@ -2,10 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Collections.Specialized;
-using ReactiveList.Collections;
-using ReactiveList.Views;
-
 namespace ReactiveListTestApp.Tests;
 
 /// <summary>Verifies lossless filtered projections when source changes precede dispatch.</summary>

@@ -2,24 +2,6 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System;
-using System.Buffers;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Linq;
-using System.Runtime.CompilerServices;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
-using ReactiveList.Reactive.Core;
-#else
-using ReactiveList;
-using ReactiveList.Collections;
-using ReactiveList.Core;
-#endif
-using TUnit.Assertions;
-using TUnit.Core;
 #if REACTIVELIST_REACTIVE
 using Signal = ReactiveUI.Primitives.Reactive.Signals.Signal;
 #endif
@@ -49,9 +31,6 @@ public class ExtensionCoverageTests
 
     /// <summary>The coverage value eight.</summary>
     private const int CoverageValueEight = 8;
-
-    /// <summary>The coverage timeout milliseconds.</summary>
-    private const int CoverageTimeoutMilliseconds = 30;
 
     /// <summary>The alpha item.</summary>
     private const string AlphaItem = "alpha";
@@ -336,7 +315,7 @@ public class ExtensionCoverageTests
 
         using var dynamicFilters = new BehaviorSignal<Func<int, bool>>(static item => item == 1);
         using var dynamicFiltered = list.CreateView(dynamicFilters, scheduler: null, throttleMs: 0);
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => dynamicFiltered.Items.Count == 1 && dynamicFiltered.Items[0] == 1);
         await Assert.That(dynamicFiltered.Items).IsEquivalentTo([1], CollectionOrdering.Matching);
 
         using var sorted = list.SortBy(static item => item, descending: true, scheduler: null, throttleMs: 0);
@@ -373,13 +352,23 @@ public class ExtensionCoverageTests
         list.AddIndex(RegionPropertyName, static item => item.Region);
         var singleKey = new List<CacheNotify<IndexedItem>>();
         var multipleKeys = new List<CacheNotify<IndexedItem>>();
+        var singleCount = 0;
+        var multipleCount = 0;
 
         using var singleSubscription = list.Stream
             .FilterBySecondaryIndex(list, RegionPropertyName, NorthRegion)
-            .Subscribe(singleKey.Add);
+            .Subscribe(notification =>
+            {
+                singleKey.Add(notification);
+                _ = Interlocked.Increment(ref singleCount);
+            });
         using var multipleSubscription = list.Stream
             .FilterBySecondaryIndex(list, RegionPropertyName, NorthRegion, "east")
-            .Subscribe(multipleKeys.Add);
+            .Subscribe(notification =>
+            {
+                multipleKeys.Add(notification);
+                _ = Interlocked.Increment(ref multipleCount);
+            });
 
         var north = new IndexedItem(1, NorthRegion);
         var east = new IndexedItem(CoverageValueTwo, "east");
@@ -396,7 +385,7 @@ public class ExtensionCoverageTests
         list.AddRange([northBatch, eastBatch, southBatch]);
         list.RemoveRange([northBatch, eastBatch, southBatch]);
 
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref singleCount) == CoverageValueFour && Volatile.Read(ref multipleCount) == CoverageValueFive);
 
         await Assert.That(GetActions(singleKey)).IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchOperation, CacheAction.BatchOperation], CollectionOrdering.Matching);
         await Assert.That(singleKey[0].Item).IsEqualTo(north);
@@ -426,13 +415,23 @@ public class ExtensionCoverageTests
         dictionary.AddValueIndex(RegionPropertyName, static item => item.Region);
         var singleKey = new List<CacheNotify<KeyValuePair<int, IndexedItem>>>();
         var multipleKeys = new List<CacheNotify<KeyValuePair<int, IndexedItem>>>();
+        var singleCount = 0;
+        var multipleCount = 0;
 
         using var singleSubscription = dictionary.Stream
             .FilterBySecondaryIndex(dictionary, RegionPropertyName, NorthRegion)
-            .Subscribe(singleKey.Add);
+            .Subscribe(notification =>
+            {
+                singleKey.Add(notification);
+                _ = Interlocked.Increment(ref singleCount);
+            });
         using var multipleSubscription = dictionary.Stream
             .FilterBySecondaryIndex(dictionary, RegionPropertyName, NorthRegion, "east")
-            .Subscribe(multipleKeys.Add);
+            .Subscribe(notification =>
+            {
+                multipleKeys.Add(notification);
+                _ = Interlocked.Increment(ref multipleCount);
+            });
 
         var north = new IndexedItem(1, NorthRegion);
         var east = new IndexedItem(CoverageValueTwo, "east");
@@ -448,7 +447,7 @@ public class ExtensionCoverageTests
         var southBatch = new KeyValuePair<int, IndexedItem>(CoverageValueSix, new IndexedItem(CoverageValueSix, SouthRegion));
         dictionary.AddRange([northBatch, eastBatch, southBatch]);
 
-        await WaitForPipeline();
+        await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref singleCount) == CoverageValueThree && Volatile.Read(ref multipleCount) == CoverageValueFour);
 
         await Assert.That(GetActions(singleKey)).IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchOperation], CollectionOrdering.Matching);
         await Assert.That(singleKey[0].Item.Value).IsEqualTo(north);
@@ -464,11 +463,6 @@ public class ExtensionCoverageTests
         DisposeBatches(multipleKeys);
     }
 #endif
-
-    /// <summary>Provides WaitForPipeline.</summary>
-    /// <returns>The result.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Task WaitForPipeline() => Task.Delay(CoverageTimeoutMilliseconds);
 
     /// <summary>Provides CreateBatch.</summary>
     /// <typeparam name="T">The T type.</typeparam>

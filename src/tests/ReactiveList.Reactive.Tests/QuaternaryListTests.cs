@@ -4,9 +4,6 @@
 
 using System.Reactive.Concurrency;
 using System.Reactive.Subjects;
-using System.Threading.Tasks;
-using ReactiveList.Reactive;
-using ReactiveList.Reactive.Collections;
 
 namespace ReactiveList.Reactive.Tests;
 

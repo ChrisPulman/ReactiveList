@@ -3,16 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 #if NET6_0_OR_GREATER || NETFRAMEWORK
-using System;
-using System.Collections.Generic;
-using System.Threading.Tasks;
-#if REACTIVELIST_REACTIVE
-using ReactiveList.Reactive.Core;
-#else
-using ReactiveList.Core;
-#endif
-using TUnit.Assertions;
-using TUnit.Core;
 
 namespace ReactiveList.Tests;
 

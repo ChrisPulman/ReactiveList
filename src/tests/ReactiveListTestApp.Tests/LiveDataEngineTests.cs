@@ -4,7 +4,6 @@
 
 using ReactiveListTestApp.Models;
 using ReactiveListTestApp.Services;
-using TUnit.Core;
 
 namespace ReactiveListTestApp.Tests;
 
