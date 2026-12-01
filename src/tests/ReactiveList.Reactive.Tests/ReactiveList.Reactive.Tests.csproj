@@ -67,6 +67,10 @@
     <Compile Include="..\ReactiveList.Tests\ListModelRun.cs" Link="Shared\ListModelRun.cs" />
     <Compile Include="..\ReactiveList.Tests\DictionaryModelRun.cs" Link="Shared\DictionaryModelRun.cs" />
     <Compile Include="..\ReactiveList.Tests\ListReplica.cs" Link="Shared\ListReplica.cs" />
+    <Compile Include="..\ReactiveList.Tests\VersionedListReplica.cs" Link="Shared\VersionedListReplica.cs" />
+    <Compile Include="..\ReactiveList.Tests\VersionedDictionaryReplica.cs" Link="Shared\VersionedDictionaryReplica.cs" />
+    <Compile Include="..\ReactiveList.Tests\VersionedReplicaFuzzTests.cs" Link="Shared\VersionedReplicaFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListSilentClearTests.cs" Link="Shared\ReactiveListSilentClearTests.cs" />
     <Compile Include="..\ReactiveList.Tests\IndexModelRun.cs" Link="Shared\IndexModelRun.cs" />
     <Compile Include="..\ReactiveList.Tests\ConcurrencyFuzzHelpers.cs" Link="Shared\ConcurrencyFuzzHelpers.cs" />
     <Compile Include="..\ReactiveList.Tests\ListStressWorkload.cs" Link="Shared\ListStressWorkload.cs" />

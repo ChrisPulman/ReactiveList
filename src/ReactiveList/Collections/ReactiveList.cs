@@ -246,7 +246,8 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
     public void ClearWithoutDeallocation() => Clear();
 
     /// <summary>Clears all items from the list; the internal array capacity is kept for reuse.</summary>
-    /// <param name="notifyChange">Whether to notify observers; when <see langword="false"/> only the <see cref="Items"/> mirror is updated.</param>
+    /// <param name="notifyChange">Whether to notify observers; when <see langword="false"/> only the <see cref="Items"/> mirror is updated
+    /// and <see cref="VersionedStream"/> carries one payloadless <see cref="CacheAction.Reset"/>, so a versioned replica stays equal to the list.</param>
     public void ClearWithoutDeallocation(bool notifyChange)
     {
         ListChange<T> change;

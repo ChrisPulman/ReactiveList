@@ -429,10 +429,11 @@ public partial class ReactiveList<T>
             return;
         }
 
-        // A predicate can remove later occurrences of items that also occur earlier in the list.
+        // A predicate can remove later occurrences of items that also occur earlier in the list. A clear that is hidden from the
+        // legacy stream still changes the contents, so a versioned subscriber must hear it as a reset to stay equal to the list.
         var notification = change.Kind switch
         {
-            ListChangeKind.Replaced or ListChangeKind.Edited => new(CacheAction.Reset, default, null),
+            ListChangeKind.Replaced or ListChangeKind.Edited or ListChangeKind.ClearedSilent => new(CacheAction.Reset, default, null),
             ListChangeKind.RemovedRange when change.IsPredicateRemoval => new(CacheAction.Reset, default, null),
             ListChangeKind.Deferred when change.Snapshot is null => new(CacheAction.Reset, default, null),
             _ => CreateStreamNotification(in change)
