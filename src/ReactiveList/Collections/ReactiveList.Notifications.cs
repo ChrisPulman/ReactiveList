@@ -334,11 +334,30 @@ public partial class ReactiveList<T>
             return;
         }
 
+        // Once the list is disposed the remaining stages of an in-flight change are skipped, so nothing starts after Dispose returned.
         TryApplyMirrors(in change, ref failure);
+        if (IsDisposed)
+        {
+            return;
+        }
+
         EmitCurrentItems(in change, ref failure);
+        if (IsDisposed)
+        {
+            return;
+        }
+
         TryRaiseCollectionChanged(in change, ref failure);
+        if (IsDisposed)
+        {
+            return;
+        }
+
         TryEmitStream(in change, ref failure);
-        TryRaisePropertyChanged(change.Kind, ref failure);
+        if (!IsDisposed)
+        {
+            TryRaisePropertyChanged(change.Kind, ref failure);
+        }
     }
 
     /// <summary>Applies a change to the mirror collections, recording an exception from their handlers.</summary>

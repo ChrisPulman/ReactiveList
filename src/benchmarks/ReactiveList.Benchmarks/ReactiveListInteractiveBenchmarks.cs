@@ -107,16 +107,26 @@ public class ReactiveListInteractiveBenchmarks : IDisposable
         return _notifications;
     }
 
-    /// <summary>Benchmarks a batch edit with observers attached.</summary>
+    /// <summary>Benchmarks a batch edit whose changes cancel out, which announces nothing.</summary>
     /// <returns>The notification count.</returns>
     [Benchmark]
-    public int Edit_Observed()
+    public int Edit_NetZero_Observed()
     {
         _list.Edit(static editor =>
         {
             editor.Add(ProbeValue);
             _ = editor.Remove(ProbeValue);
         });
+        return _notifications;
+    }
+
+    /// <summary>Benchmarks two batch edits, one adding and one removing an item, with observers attached.</summary>
+    /// <returns>The notification count.</returns>
+    [Benchmark]
+    public int Edit_NetChange_Observed()
+    {
+        _list.Edit(static editor => editor.Add(ProbeValue));
+        _list.Edit(static editor => _ = editor.Remove(ProbeValue));
         return _notifications;
     }
 

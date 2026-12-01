@@ -674,6 +674,8 @@ public partial class ReactiveList<T> : IReactiveList<T>
         bool owner;
         lock (SynchronizationLock)
         {
+            // Changes that were committed but not yet delivered are discarded: nothing is announced once disposal has begun.
+            _pending?.Clear();
             owner = BeginDrainOrQueue(in change);
         }
 

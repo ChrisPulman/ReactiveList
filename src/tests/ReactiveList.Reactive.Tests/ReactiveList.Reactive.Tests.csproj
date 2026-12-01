@@ -63,6 +63,7 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListFilterDynamicTests.cs" Link="Shared\ReactiveListFilterDynamicTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListOperatorFuzzTests.cs" Link="Shared\ReactiveListOperatorFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListOperatorLifecycleTests.cs" Link="Shared\ReactiveListOperatorLifecycleTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListDeliveryTests.cs" Link="Shared\ReactiveListDeliveryTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListFuzzTests.cs" Link="Shared\ReactiveListFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListConcurrencyFuzzTests.cs" Link="Shared\ReactiveListConcurrencyFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\SecondaryIndexTests.cs" Link="Shared\SecondaryIndexTests.cs" />
