@@ -8,7 +8,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures producer-side cost of quaternary collections with 16 to 128 items and an active stream observer.</summary>
 [MemoryDiagnoser]
-public sealed class QuaternaryObservedBenchmarks : IDisposable
+public class QuaternaryObservedBenchmarks : IDisposable
 {
     /// <summary>The divisor that halves the item count.</summary>
     private const int HalfDivisor = 2;
@@ -67,10 +67,8 @@ public sealed class QuaternaryObservedBenchmarks : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        _listSubscription?.Dispose();
-        _dictionarySubscription?.Dispose();
-        _list.Dispose();
-        _dictionary.Dispose();
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>Adds items one at a time and clears the list.</summary>
@@ -145,6 +143,20 @@ public sealed class QuaternaryObservedBenchmarks : IDisposable
     }
 
     /// <summary>Releases the subscriptions and collections.</summary>
+    /// <param name="disposing">Whether managed resources are being released.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing)
+        {
+            return;
+        }
+
+        _listSubscription?.Dispose();
+        _dictionarySubscription?.Dispose();
+        _list.Dispose();
+        _dictionary.Dispose();
+    }
+
     /// <summary>Counts a list notification.</summary>
     /// <param name="notification">The notification.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -6,7 +6,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures the time and bytes needed to create an empty quaternary collection with zero, one or three indexes.</summary>
 [MemoryDiagnoser]
-public sealed class QuaternaryCreateBenchmarks
+public class QuaternaryCreateBenchmarks
 {
     /// <summary>The first index modulus.</summary>
     private const int FirstModulus = 2;

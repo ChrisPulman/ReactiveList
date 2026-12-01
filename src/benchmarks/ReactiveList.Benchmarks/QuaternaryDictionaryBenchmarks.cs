@@ -8,7 +8,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Provides QuaternaryDictionaryBenchmarks.</summary>
 [MemoryDiagnoser]
-public sealed class QuaternaryDictionaryBenchmarks
+public class QuaternaryDictionaryBenchmarks
 {
     /// <summary>Divides a count in half for partial-removal benchmarks.</summary>
     private const int HalfCountDivisor = 2;

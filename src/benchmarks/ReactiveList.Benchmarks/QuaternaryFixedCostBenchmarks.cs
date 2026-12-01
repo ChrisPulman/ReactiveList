@@ -6,7 +6,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures the per-call cost of quaternary collections with zero or one item and no observers.</summary>
 [MemoryDiagnoser]
-public sealed class QuaternaryFixedCostBenchmarks : IDisposable
+public class QuaternaryFixedCostBenchmarks : IDisposable
 {
     /// <summary>The number of key buckets used by the indexed list.</summary>
     private const int IndexBuckets = 2;
@@ -54,9 +54,8 @@ public sealed class QuaternaryFixedCostBenchmarks : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        _list.Dispose();
-        _dictionary.Dispose();
-        _indexedList.Dispose();
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>Adds then removes one list item.</summary>
@@ -149,4 +148,18 @@ public sealed class QuaternaryFixedCostBenchmarks : IDisposable
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Dictionary_TryGetValue() => _dictionary.TryGetValue(ProbeKey, out _);
+
+    /// <summary>Releases the collections.</summary>
+    /// <param name="disposing">Whether managed resources are being released.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing)
+        {
+            return;
+        }
+
+        _list.Dispose();
+        _dictionary.Dispose();
+        _indexedList.Dispose();
+    }
 }

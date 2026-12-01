@@ -8,7 +8,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures the versioned snapshot and the versioned stream against their plain counterparts.</summary>
 [MemoryDiagnoser]
-public sealed class QuaternaryVersionedBenchmarks : IDisposable
+public class QuaternaryVersionedBenchmarks : IDisposable
 {
     /// <summary>The item added and removed by the stream benchmarks.</summary>
     private const int Probe = 1_000_001;
@@ -59,11 +59,8 @@ public sealed class QuaternaryVersionedBenchmarks : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        _plainSubscription?.Dispose();
-        _versionedSubscription?.Dispose();
-        _list.Dispose();
-        _plainStreamList.Dispose();
-        _versionedStreamList.Dispose();
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
     }
 
     /// <summary>Copies the list to an array.</summary>
@@ -96,6 +93,22 @@ public sealed class QuaternaryVersionedBenchmarks : IDisposable
         _versionedStreamList.Add(Probe);
         _ = _versionedStreamList.Remove(Probe);
         return Volatile.Read(ref _events);
+    }
+
+    /// <summary>Releases the subscriptions and lists.</summary>
+    /// <param name="disposing">Whether managed resources are being released.</param>
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!disposing)
+        {
+            return;
+        }
+
+        _plainSubscription?.Dispose();
+        _versionedSubscription?.Dispose();
+        _list.Dispose();
+        _plainStreamList.Dispose();
+        _versionedStreamList.Dispose();
     }
 
     /// <summary>Counts the notifications an observer receives.</summary>
