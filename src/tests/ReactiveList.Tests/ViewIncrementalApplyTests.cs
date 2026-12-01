@@ -16,6 +16,15 @@ public class ViewIncrementalApplyTests
     /// <summary>The index an entry is moved to, and the length of a removed range.</summary>
     private const int Span = 2;
 
+    /// <summary>The number of concurrent writers.</summary>
+    private const int WriterCount = 4;
+
+    /// <summary>The gap between the first values of two writers.</summary>
+    private const int WriterStride = 10_000;
+
+    /// <summary>The number of writes each writer makes.</summary>
+    private const int WritesPerWriter = 500;
+
     /// <summary>The items a list starts with.</summary>
     private static readonly int[] Initial = [1, 2, 3];
 
@@ -71,10 +80,10 @@ public class ViewIncrementalApplyTests
         list.AddRange(Initial);
         using var view = new ReactiveView<int>(list, ViewFuzzSupport.Passes, TimeSpan.Zero, Sequencer.Immediate);
 
-        // A view over a source without versioned notifications takes one confirming copy after its first notification.
+        // A versioned source needs no confirming copy, so the copy taken at creation is the only one.
+        var baseline = view.ResyncCount;
         list.Add(ViewFuzzSupport.Sentinel);
         await SettleAsync(view, list);
-        var baseline = view.ResyncCount;
 
         list.Add(1);
         await SettleAsync(view, list);
@@ -88,6 +97,44 @@ public class ViewIncrementalApplyTests
         await SettleAsync(view, list);
 
         await Assert.That(view.ResyncCount).IsEqualTo(baseline);
+    }
+
+    /// <summary>A view over a quaternary list converges under concurrent writers without taking a confirming copy.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task QuaternaryList_ConcurrentWriters_ConvergeWithoutConfirmingCopy()
+    {
+        using var list = new QuaternaryList<int>();
+        list.AddRange(Initial);
+        using var view = new ReactiveView<int>(list, ViewFuzzSupport.Passes, TimeSpan.Zero, Sequencer.Immediate);
+        var baseline = view.ResyncCount;
+
+        var writers = new Task[WriterCount];
+        for (var w = 0; w < WriterCount; w++)
+        {
+            var start = (w + 1) * WriterStride;
+            writers[w] = Task.Run(() => WriteRange(list, start));
+        }
+
+        await Task.WhenAll(writers);
+        await SettleAsync(view, list);
+
+        await Assert.That(view.ResyncCount).IsEqualTo(baseline);
+    }
+
+    /// <summary>Adds and removes a run of values one at a time.</summary>
+    /// <param name="list">The list to write to.</param>
+    /// <param name="start">The first value.</param>
+    private static void WriteRange(QuaternaryList<int> list, int start)
+    {
+        for (var i = 0; i < WritesPerWriter; i++)
+        {
+            list.Add(start + i);
+            if ((i & 1) == 1)
+            {
+                _ = list.Remove(start + i - 1);
+            }
+        }
     }
 
     /// <summary>Waits until the view matches the filtered source ignoring order.</summary>

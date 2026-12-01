@@ -22,6 +22,9 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>The source mirrored by <see cref="Items"/>.</summary>
     private readonly IReactiveSource<T> _source;
 
+    /// <summary>Whether the source publishes each change with its version, so the mirror never needs a confirming copy.</summary>
+    private readonly bool _versioned;
+
     /// <summary>The source revision already covered by an explicit snapshot.</summary>
     private long _coveredVersion;
 
@@ -45,11 +48,16 @@ internal sealed class ViewChangeBuffer<T>
 
     /// <summary>Initializes a new instance of the <see cref="ViewChangeBuffer{T}"/> class.</summary>
     /// <param name="source">The source to mirror.</param>
-    internal ViewChangeBuffer(IReactiveSource<T> source)
+    /// <param name="takeSnapshot">Whether to copy the source now, or leave that to the caller once it is subscribed.</param>
+    internal ViewChangeBuffer(IReactiveSource<T> source, bool takeSnapshot = true)
     {
         ArgumentExceptionHelper.ThrowIfNull(source);
         _source = source;
-        Reset();
+        _versioned = source is IVersionedSnapshotSource<T>;
+        if (takeSnapshot)
+        {
+            Reset();
+        }
     }
 
     /// <summary>Gets the source items after the consumed notifications.</summary>
@@ -133,7 +141,8 @@ internal sealed class ViewChangeBuffer<T>
     internal void VerifyAtHead<TSink>(TSink sink)
         where TSink : IViewMirrorSink<T>
     {
-        if (!_verifyPending)
+        // Versioned notifications are applied exactly once on top of a consistent copy, so there is nothing to confirm.
+        if (!_verifyPending || _versioned)
         {
             return;
         }

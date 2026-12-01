@@ -210,21 +210,19 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 return;
             }
 
-            var changed = false;
             try
             {
                 // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the source.
+                // The flag is held while the change is announced so no announcement can follow a completed Dispose.
                 _drainThread = Environment.CurrentManagedThreadId;
-                changed = !IsDisposed && DrainCore();
+                if (!IsDisposed && DrainCore() && !IsDisposed && _propertyChanges.HasObservers)
+                {
+                    _propertyChanges.OnNext(_changedArgs);
+                }
             }
             finally
             {
                 Volatile.Write(ref _draining, 0);
-            }
-
-            if (changed && _propertyChanges.HasObservers)
-            {
-                _propertyChanges.OnNext(_changedArgs);
             }
 
             if (!HasWork())
@@ -245,12 +243,30 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
         _dispatcher = new(scheduler, throttle, Drain);
         _sequenceBase = _source?.Version ?? 0;
-        _disposables.Add(stream.Subscribe(OnNotification));
+
+        // A source that publishes each change with its version is subscribed first and copied second, so no copy is
+        // ever confirmed by a second one.
+        _disposables.Add(
+            _source is IVersionedSnapshotSource<TSource> versioned
+                ? versioned.VersionedStream.Subscribe(OnVersionedNotification)
+                : stream.Subscribe(OnNotification));
     }
+
+    /// <summary>Retains a notification that arrived with the version it produced.</summary>
+    /// <param name="versioned">The notification and its version.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnVersionedNotification(VersionedNotification<TSource> versioned) =>
+        Enqueue(versioned.Notification, versioned.Version);
 
     /// <summary>Retains a notification and asks for a drain.</summary>
     /// <param name="notification">The notification.</param>
-    private void OnNotification(CacheNotify<TSource> notification)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnNotification(CacheNotify<TSource> notification) => Enqueue(notification, null);
+
+    /// <summary>Retains a notification and asks for a drain.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="knownVersion">The version the source published with the notification, or <see langword="null"/> to derive it.</param>
+    private void Enqueue(CacheNotify<TSource> notification, long? knownVersion)
     {
         bool accepted;
         lock (_gate)
@@ -261,7 +277,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 // Versioned lists emit under their own lock, so their revision is the notification's. Other sources
                 // deliver in write order from a channel, so the nth notification belongs to revision base + n.
                 _received++;
-                var version = _source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received;
+                var version = knownVersion ?? (_source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received);
                 _pending.Enqueue(new(notification, version));
             }
         }
@@ -384,7 +400,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// next notification triggers another check, so the projection settles once the source goes quiet.</remarks>
     private bool NeedsVerificationRebuild()
     {
-        if (_source is null || _rules.Snapshot is null)
+        // A versioned source applies every change exactly once on top of a consistent copy, so a size difference only
+        // means later changes have not arrived yet and never needs a copy to settle.
+        if (_source is null or IVersionedSnapshotSource<TSource> || _rules.Snapshot is null)
         {
             return false;
         }
@@ -413,7 +431,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         // A write that landed in the source but had not yet been announced when the copy was taken is announced later and
         // applied on top of the copy. One confirming copy after those announcements settles that. Versioned lists emit
         // under their lock, so they never race this way.
-        _settlePending = !confirming && _source is not IReactiveList<TSource>;
+        _settlePending = !confirming && _source is not IReactiveList<TSource> and not IVersionedSnapshotSource<TSource>;
     }
 
     /// <summary>Applies one notification to the projection.</summary>

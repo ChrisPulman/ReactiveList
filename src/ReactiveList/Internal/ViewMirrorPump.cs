@@ -56,6 +56,15 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         ArgumentExceptionHelper.ThrowIfNull(source);
 
         _source = source;
+        if (source is IVersionedSnapshotSource<T> versioned)
+        {
+            // Subscribe before copying so every change after the copy is delivered with a version above the copy's.
+            Buffer = new(source, takeSnapshot: false);
+            _disposables.Add(versioned.VersionedStream.Subscribe(OnVersionedNotification));
+            Buffer.Reset();
+            return;
+        }
+
         Buffer = new(source);
     }
 
@@ -102,6 +111,17 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         _applyQueued = applyQueued;
         _hasQueued = hasQueued;
         _dispatcher = new(scheduler, throttle, Drain);
+        if (_source is IVersionedSnapshotSource<T>)
+        {
+            // Already subscribed by the constructor; changes that arrived since then are waiting.
+            if (Buffer.HasPending)
+            {
+                _dispatcher.Notify();
+            }
+
+            return;
+        }
+
         _disposables.Add(_source.Stream.Subscribe(OnSourceNotification));
     }
 
@@ -126,21 +146,19 @@ internal sealed class ViewMirrorPump<T> : IDisposable
                 return;
             }
 
-            var changed = false;
             try
             {
                 // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the sink.
+                // The flag is held while the change is announced so no announcement can follow a completed Dispose.
                 _drainThread = Environment.CurrentManagedThreadId;
-                changed = !IsDisposed && DrainCore();
+                if (!IsDisposed && DrainCore() && !IsDisposed)
+                {
+                    NotifyCountChanged();
+                }
             }
             finally
             {
                 Volatile.Write(ref _draining, 0);
-            }
-
-            if (changed)
-            {
-                NotifyCountChanged();
             }
 
             if (!HasWork())
@@ -171,6 +189,16 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     private void OnSourceNotification(CacheNotify<T> notification)
     {
         if (Buffer.Capture(notification, _source.Version))
+        {
+            _dispatcher?.Notify();
+        }
+    }
+
+    /// <summary>Retains a source notification together with the version the source published for it, and asks for a drain.</summary>
+    /// <param name="versioned">The notification and its version.</param>
+    private void OnVersionedNotification(VersionedNotification<T> versioned)
+    {
+        if (Buffer.Capture(versioned.Notification, versioned.Version))
         {
             _dispatcher?.Notify();
         }
