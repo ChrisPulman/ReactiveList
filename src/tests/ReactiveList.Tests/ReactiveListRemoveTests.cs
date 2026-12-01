@@ -378,6 +378,22 @@ public class ReactiveListRemoveTests
         await Assert.That(fixture.Count).IsEqualTo(TestData.TestValueThree);
     }
 
+    /// <summary>A bulk removal leaves a null item in place when it was not requested.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task RemoveItems_WithLargeRequest_SkipsUnrequestedNull()
+    {
+        const int RequestCount = 9;
+        var requested = Enumerable.Repeat("remove", RequestCount);
+        using ReactiveList<string> fixture = ["remove", null!, "keep"];
+
+        fixture.Remove(requested);
+
+        await Assert.That(fixture.Count).IsEqualTo(TestData.TestValueTwo);
+        await Assert.That(fixture[0]).IsNull();
+        await Assert.That(fixture[1]).IsEqualTo("keep");
+    }
+
     /// <summary>RemoveMany should throw ArgumentNullException for null predicate.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

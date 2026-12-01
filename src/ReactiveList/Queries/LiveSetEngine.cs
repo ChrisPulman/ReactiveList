@@ -62,7 +62,7 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
 
         _sequence = new(shape.Order, _driver?.Skip ?? shape.Window.Skip, _driver?.Take ?? shape.Window.Take, null);
         _projection.Target.CollectionChanged += OnTargetChanged;
-        _projection.StartFromSource(source.Stream, throttle, scheduler);
+        _projection.StartFromSource(throttle, scheduler);
     }
 
     /// <inheritdoc/>

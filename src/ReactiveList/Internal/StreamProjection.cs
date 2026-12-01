@@ -178,19 +178,17 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     }
 
     /// <summary>Observes the stream first and then builds the projection from the source so no change is lost.</summary>
-    /// <param name="stream">The notification stream.</param>
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="onError">An optional handler for stream failures.</param>
     /// <param name="onCompleted">An optional handler for stream completion.</param>
     internal void StartFromSource(
-        IObservable<CacheNotify<TSource>> stream,
         TimeSpan throttle,
         ISequencer scheduler,
         Action<Exception>? onError = null,
         Action? onCompleted = null)
     {
-        Subscribe(stream, throttle, scheduler, onError, onCompleted);
+        Subscribe(null, throttle, scheduler, onError, onCompleted);
         Refresh();
     }
 
@@ -262,30 +260,31 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             : stream.Subscribe(onNext, onError ?? (static error => ExceptionDispatchInfo.Capture(error).Throw()), onCompleted ?? (static () => { }));
 
     /// <summary>Subscribes to the stream and prepares the dispatcher.</summary>
-    /// <param name="stream">The notification stream.</param>
+    /// <param name="stream">The notification stream for a projection without a source.</param>
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="onError">An optional handler for stream failures.</param>
     /// <param name="onCompleted">An optional handler for stream completion.</param>
     private void Subscribe(
-        IObservable<CacheNotify<TSource>> stream,
+        IObservable<CacheNotify<TSource>>? stream,
         TimeSpan throttle,
         ISequencer scheduler,
         Action<Exception>? onError = null,
         Action? onCompleted = null)
     {
-        ArgumentExceptionHelper.ThrowIfNull(stream);
         ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
         _dispatcher = new(scheduler, throttle, Drain);
-        _sequenceBase = _source?.Version ?? 0;
+        if (_source is IVersionedSnapshotSource<TSource> versioned)
+        {
+            _disposables.Add(SubscribeTo(versioned.VersionedStream, OnVersionedNotification, onError, onCompleted));
+            return;
+        }
 
-        // A source that publishes each change with its version is subscribed first and copied second, so no copy is
-        // ever confirmed by a second one.
-        _disposables.Add(
-            _source is IVersionedSnapshotSource<TSource> versioned
-                ? SubscribeTo(versioned.VersionedStream, OnVersionedNotification, onError, onCompleted)
-                : SubscribeTo(stream, OnNotification, onError, onCompleted));
+        _sequenceBase = _source?.Version ?? 0;
+        stream ??= _source?.Stream;
+        ArgumentExceptionHelper.ThrowIfNull(stream);
+        _disposables.Add(SubscribeTo(stream, OnNotification, onError, onCompleted));
     }
 
     /// <summary>Retains a notification that arrived with the version it produced.</summary>
@@ -310,8 +309,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             accepted = !IsDisposed;
             if (accepted)
             {
-                // Versioned lists emit under their own lock, so their revision is the notification's. Other sources
-                // deliver in write order from a channel, so the nth notification belongs to revision base + n.
+                // A versioned source supplies the committed revision. For other sources, preserve the legacy sequence estimate.
                 _received++;
                 accepted = !_ignoreRefreshes || notification.Action != CacheAction.Refreshed;
                 if (accepted)
@@ -485,8 +483,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         _resyncCount++;
 
         // A write that landed in the source but had not yet been announced when the copy was taken is announced later and
-        // applied on top of the copy. One confirming copy after those announcements settles that. Versioned lists emit
-        // under their lock, so they never race this way.
+        // applied on top of the copy. One confirming copy after those announcements settles that for legacy sources.
         _settlePending = !confirming && _source is not IReactiveList<TSource> and not IVersionedSnapshotSource<TSource>;
     }
 
@@ -734,9 +731,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         {
             var item = Target[i];
             var key = new ItemKey<T>(item);
-            if (remaining > 0 && counts.TryGetValue(key, out var left) && left > 0)
+            if (remaining > 0 && DictionaryCompat.TryConsume(counts, key))
             {
-                counts[key] = left - 1;
                 remaining--;
                 continue;
             }
@@ -770,7 +766,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             }
 
             var key = new ItemKey<T>(item);
-            counts[key] = counts.TryGetValue(key, out var seen) ? seen + 1 : 1;
+            DictionaryCompat.Increment(counts, key);
             wanted++;
         }
 

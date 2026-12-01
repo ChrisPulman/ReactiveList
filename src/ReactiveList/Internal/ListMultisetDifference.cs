@@ -170,8 +170,7 @@ internal static class ListMultisetDifference
                 return;
             }
 
-            _ = _counts.TryGetValue(item, out var count);
-            _counts[item] = count + 1;
+            DictionaryCompat.Increment(_counts, item);
         }
 
         /// <summary>Consumes one recorded occurrence of an item.</summary>
@@ -190,13 +189,7 @@ internal static class ListMultisetDifference
                 return true;
             }
 
-            if (!_counts.TryGetValue(item, out var count) || count == 0)
-            {
-                return false;
-            }
-
-            _counts[item] = count - 1;
-            return true;
+            return DictionaryCompat.TryConsume(_counts, item);
         }
     }
 }

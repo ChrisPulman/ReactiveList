@@ -102,7 +102,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         _projection.Target.CollectionChanged += OnTargetChanged;
         try
         {
-            _projection.StartFromSource(source.Stream, TimeSpan.Zero, ReactiveListScheduler.Immediate, _onError, OnSourceCompleted);
+            _projection.StartFromSource(TimeSpan.Zero, ReactiveListScheduler.Immediate, _onError, OnSourceCompleted);
         }
         catch (ObjectDisposedException) when (source.IsDisposed)
         {

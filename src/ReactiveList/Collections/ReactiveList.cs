@@ -1173,8 +1173,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         var counts = new Dictionary<T, int>(requested.Length);
         for (var i = 0; i < requested.Length; i++)
         {
-            _ = counts.TryGetValue(requested[i], out var existing);
-            counts[requested[i]] = existing + 1;
+            DictionaryCompat.Increment(counts, requested[i]);
         }
 
         var write = 0;
@@ -1183,9 +1182,8 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         for (var read = 0; read < count; read++)
         {
             var item = _internalList[read];
-            if (counts.TryGetValue(item, out var remaining) && remaining > 0)
+            if (item is not null && DictionaryCompat.TryConsume(counts, item))
             {
-                counts[item] = remaining - 1;
                 removed[removedCount] = item;
                 removedCount++;
                 continue;
@@ -1193,7 +1191,8 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
 
             if (write != read)
             {
-                _internalList[write] = item;
+                // Keep a null supplied by a caller that did not enforce the type constraint.
+                _internalList[write] = item!;
             }
 
             write++;

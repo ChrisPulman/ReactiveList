@@ -95,8 +95,8 @@ internal static class QuaternaryCore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool HasChangeObservers<TItem, TValue>(QuaternaryState<TItem, TValue> state)
         where TItem : notnull =>
-        state.DeferralDepth == 0
-        && (Volatile.Read(ref state.SubscriberCount) != 0 || Volatile.Read(ref state.CollectionChanged) is not null);
+        (Volatile.Read(ref state.SubscriberCount) != 0 || Volatile.Read(ref state.CollectionChanged) is not null)
+        && state.DeferralDepth == 0;
 
     /// <summary>Sums the item counts of every shard; call while the shard locks are held.</summary>
     /// <typeparam name="TItem">The item type.</typeparam>
