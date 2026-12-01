@@ -157,14 +157,14 @@ public class CoreCoverageTests
     public async Task CacheNotifyExtensions_ShouldBufferThrottleObserveAndDisposeBatches()
     {
         var notification = new CacheNotify<int>(CacheAction.Added, 1);
-        var buffered = Collect(ObservableMixins.ToEnumerable(new[] { notification }.ToObservable()
-            .BufferNotifications(TimeSpan.FromMilliseconds(1))));
-        var emptyBuffered = Collect(ObservableMixins.ToEnumerable(Array.Empty<CacheNotify<int>>().ToObservable()
-            .BufferNotifications(TimeSpan.FromMilliseconds(1))));
-        var throttled = Collect(ObservableMixins.ToEnumerable(new[] { notification }.ToObservable()
-            .ThrottleNotifications(TimeSpan.Zero)));
-        var observed = Collect(ObservableMixins.ToEnumerable(new[] { notification }.ToObservable()
-            .ObserveOnScheduler(Sequencer.Immediate)));
+        var buffered = Collect(new[] { notification }.ToObservable()
+            .BufferNotifications(TimeSpan.FromMilliseconds(1)));
+        var emptyBuffered = Collect(Array.Empty<CacheNotify<int>>().ToObservable()
+            .BufferNotifications(TimeSpan.FromMilliseconds(1)));
+        var throttled = Collect(new[] { notification }.ToObservable()
+            .ThrottleNotifications(TimeSpan.Zero));
+        var observed = Collect(new[] { notification }.ToObservable()
+            .ObserveOnScheduler(Sequencer.Immediate));
 
         await Assert.That(await Assert.That(await Assert.That(buffered).HasSingleItem()).HasSingleItem()).IsSameReferenceAs(notification);
         await Assert.That(emptyBuffered).IsEmpty();
@@ -270,8 +270,8 @@ public class CoreCoverageTests
             new CacheNotify<int>(CacheAction.BatchRemoved, default),
         };
 
-        var changeSets = Collect(ObservableMixins.ToEnumerable(notifications.ToObservable()
-            .ToChangeSets()));
+        var changeSets = Collect(notifications.ToObservable()
+            .ToChangeSets());
 
         await Assert.That(changeSets).Count().IsEqualTo(CoverageValueFive);
         await Assert.That(changeSets[0]).Count().IsEqualTo(CoverageValueTwo);
@@ -585,7 +585,7 @@ public class CoreCoverageTests
             return ReactiveUI.Primitives.Disposables.Scope.Empty;
         });
 
-        Action enumerate = () => _ = Collect(ObservableMixins.ToEnumerable(throwing));
+        Action enumerate = () => _ = Collect(throwing);
         await Assert.That(enumerate).Throws<InvalidOperationException>();
 
 #if !REACTIVELIST_REACTIVE
@@ -699,10 +699,10 @@ public class CoreCoverageTests
     public async Task SelectChanges_ShouldReturnEmptyChangeSetForEmptyInput()
     {
         var source = new[] { ChangeSet<int>.Empty }.ToObservable();
-        var results = Collect(ObservableMixins.ToEnumerable(
+        var results = Collect(
             ReactiveListExtensions.SelectChanges(
                 source,
-                (Func<int, string>)(static value => value.ToString()))));
+                (Func<int, string>)(static value => value.ToString())));
 
         await Assert.That((await Assert.That(results).HasSingleItem()).Count).IsEqualTo(0);
     }
@@ -743,6 +743,29 @@ public class CoreCoverageTests
     /// <param name="source">The sequence to materialize.</param>
     /// <returns>The materialized items.</returns>
     private static List<T> Collect<T>(IEnumerable<T> source) => new(source);
+
+    /// <summary>Collects everything a source that completes synchronously delivers, rethrowing its error.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="source">The observable to subscribe to.</param>
+    /// <returns>The delivered items.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the source has not completed once subscribing returns.</exception>
+    private static List<T> Collect<T>(IObservable<T> source)
+    {
+        List<T> values = [];
+        Exception? error = null;
+        var completed = false;
+        using var subscription = source.Subscribe(
+            values.Add,
+            ex => error = ex,
+            () => completed = true);
+
+        if (error is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+        }
+
+        return completed ? values : throw new InvalidOperationException("The source did not complete synchronously.");
+    }
 
     /// <summary>Materializes a non-generic sequence through explicit iteration.</summary>
     /// <typeparam name="T">The expected sequence item type.</typeparam>

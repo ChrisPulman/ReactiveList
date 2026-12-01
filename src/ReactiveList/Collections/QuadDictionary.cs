@@ -374,22 +374,15 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         _entries = null!;
     }
 
-    /// <summary>Projects all active entries using the specified selector.</summary>
+    /// <summary>Copies all active entries, projected by the selector, into a new list.</summary>
     /// <typeparam name="TResult">The projected element type.</typeparam>
     /// <param name="selector">Projects each active key/value pair.</param>
-    /// <returns>An enumerable sequence of projected elements.</returns>
-    private IEnumerable<TResult> ProjectEntries<TResult>(Func<TKey, TValue, TResult> selector)
+    /// <returns>A list holding the projected elements at the time of the call.</returns>
+    private List<TResult> ProjectEntries<TResult>(Func<TKey, TValue, TResult> selector)
     {
-        for (var i = 0; i < _entryIndex; i++)
-        {
-            ref var entry = ref _entries[i];
-            if (entry.GetNext() < EndOfChain)
-            {
-                continue;
-            }
-
-            yield return selector(entry.GetKey(), entry.GetValue());
-        }
+        List<TResult> result = [with(capacity: Count)];
+        CopyEntriesTo(result, selector);
+        return result;
     }
 
     /// <summary>Copies projected values from all active entries into <paramref name="list"/>.</summary>
