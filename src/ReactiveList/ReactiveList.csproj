@@ -49,6 +49,7 @@
     <Using Include="ReactiveList.Collections" />
     <Using Include="ReactiveList.Core" />
     <Using Include="ReactiveList.Internal" />
+    <Using Include="ReactiveList.Queries" />
     <Using Include="ReactiveList.Views" />
   </ItemGroup>
 

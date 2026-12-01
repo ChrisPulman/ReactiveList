@@ -792,6 +792,162 @@ namespace ReactiveList.Core
         public void OnUpdated(T oldItem, T newItem) { }
     }
 }
+namespace ReactiveList.Queries
+{
+    [System.Diagnostics.DebuggerDisplay("GroupedLiveQuery")]
+    public readonly record struct GroupedLiveQuery<TKey, T> : System.IEquatable<ReactiveList.Queries.GroupedLiveQuery<TKey, T>> where TKey : notnull where T : notnull
+    {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveGroupView<TKey, T> ToView() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveGroupView<TKey, T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveGroupView<TKey, T> ToView(int throttleMs) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveGroupView<TKey, T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler, int throttleMs) { }
+    }
+    [System.Diagnostics.DebuggerDisplay("LiveGroupView: {Count}")]
+    public sealed class LiveGroupView<TKey, T> : ReactiveList.Views.IReactiveView<ReactiveList.Queries.LiveGroupView<TKey, T>, ReactiveList.Core.ReactiveGroup<TKey, T>>, System.Collections.Generic.IReadOnlyDictionary<TKey, System.Collections.Generic.IReadOnlyList<T>>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where TKey : notnull where T : notnull
+    {
+        public int Count { get; }
+        public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Core.ReactiveGroup<TKey, T>> Groups { get; }
+        public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Core.ReactiveGroup<TKey, T>> Items { get; }
+        public System.Collections.Generic.IEnumerable<TKey> Keys { get; }
+        public System.Collections.Generic.IEnumerable<System.Collections.Generic.IReadOnlyList<T>> Values { get; }
+        public System.Collections.Generic.IReadOnlyList<T> this[TKey key] { get; }
+        public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool ContainsKey(TKey key) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Dispose() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public System.Collections.Generic.IEnumerator<System.Collections.Generic.KeyValuePair<TKey, System.Collections.Generic.IReadOnlyList<T>>> GetEnumerator() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Refresh() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { }
+        public ReactiveList.Queries.LiveGroupView<TKey, T> ToProperty(System.Action<System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Core.ReactiveGroup<TKey, T>>> propertySetter) { }
+        public ReactiveList.Queries.LiveGroupView<TKey, T> ToProperty(out System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Core.ReactiveGroup<TKey, T>> collection) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool TryGetValue(TKey key, out System.Collections.Generic.IReadOnlyList<T> value) { }
+    }
+    [System.Diagnostics.DebuggerDisplay("LiveQuery")]
+    public readonly record struct LiveQuery<T> : System.IEquatable<ReactiveList.Queries.LiveQuery<T>> where T : notnull
+    {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly System.IObservable<bool> Any() { }
+        public readonly System.IObservable<bool> Any(System.Func<T, bool> predicate) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly System.IObservable<bool> Contains(T item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly System.IObservable<int> Count() { }
+        public readonly System.IObservable<int> Count(System.Func<T, bool> predicate) { }
+        public readonly ReactiveList.Queries.GroupedLiveQuery<TKey, T> GroupBy<TKey>(System.Func<T, TKey> keySelector) where TKey : notnull { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> OrderBy<TKey>(System.Func<T, TKey> keySelector) { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> OrderBy<TKey>(System.Func<T, TKey> keySelector, System.Collections.Generic.IComparer<TKey> comparer) { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> OrderByDescending<TKey>(System.Func<T, TKey> keySelector) { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> OrderByDescending<TKey>(System.Func<T, TKey> keySelector, System.Collections.Generic.IComparer<TKey> comparer) { }
+        public readonly ReactiveList.Queries.LiveQuery<TResult> Select<TResult>(System.Func<T, TResult> selector) where TResult : notnull { }
+        public readonly System.IObservable<TResult> SelectMany<TResult>(System.Func<T, System.IObservable<TResult>> selector) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(System.IObservable<int> count) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(int count) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(System.IObservable<int> count) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(int count) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(int throttleMs) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler, int throttleMs) { }
+        public readonly ReactiveList.Queries.LiveQuery<T> Where(System.Func<T, bool> predicate) { }
+    }
+    public static class LiveQueryExtensions
+    {
+        extension<T>(ReactiveList.Collections.IReactiveSource<T> source) where T : notnull
+        {
+            public ReactiveList.Queries.LiveQuery<T> Live { get; }
+        }
+        extension<TKey, TValue>(ReactiveList.Collections.IQuaternaryDictionary<TKey, TValue> dictionary) where TKey : notnull
+        {
+            public ReactiveList.Queries.LiveQuery<System.Collections.Generic.KeyValuePair<TKey, TValue>> Live { get; }
+        }
+        extension<TKey, TValue>(ReactiveList.Queries.LiveQuery<System.Collections.Generic.KeyValuePair<TKey, TValue>> query) where TKey : notnull
+        {
+            public System.IObservable<ReactiveList.Queries.LiveValue<TValue>> ObserveValue(TKey key) { }
+        }
+    }
+    [System.Diagnostics.DebuggerDisplay("LiveValue: Found = {Found}, Value = {Value}")]
+    public readonly record struct LiveValue<TValue> : System.IEquatable<ReactiveList.Queries.LiveValue<TValue>>
+    {
+        public LiveValue(bool Found, TValue? Value) { }
+        public bool Found { get; init; }
+        public TValue? Value { get; init; }
+    }
+    [System.Diagnostics.DebuggerDisplay("LiveView: {Count}")]
+    public sealed class LiveView<T> : ReactiveList.Views.IReactiveView<ReactiveList.Queries.LiveView<T>, T>, System.Collections.Generic.IReadOnlyList<T>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where T : notnull
+    {
+        public int Count { get; }
+        public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
+        public T this[int index] { get; }
+        public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Dispose() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Refresh() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { }
+        public ReactiveList.Queries.LiveView<T> ToProperty(System.Action<System.Collections.ObjectModel.ReadOnlyObservableCollection<T>> propertySetter) { }
+        public ReactiveList.Queries.LiveView<T> ToProperty(out System.Collections.ObjectModel.ReadOnlyObservableCollection<T> collection) { }
+    }
+    [System.Diagnostics.DebuggerDisplay("OrderedLiveQuery")]
+    public readonly record struct OrderedLiveQuery<T> : System.IEquatable<ReactiveList.Queries.OrderedLiveQuery<T>> where T : notnull
+    {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly System.IObservable<bool> Any() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly System.IObservable<bool> Contains(T item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly System.IObservable<int> Count() { }
+        public readonly ReactiveList.Queries.GroupedLiveQuery<TKey, T> GroupBy<TKey>(System.Func<T, TKey> keySelector) where TKey : notnull { }
+        public readonly System.IObservable<TResult> SelectMany<TResult>(System.Func<T, System.IObservable<TResult>> selector) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(System.IObservable<int> count) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Skip(int count) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(System.IObservable<int> count) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(int count) { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> ThenBy<TKey>(System.Func<T, TKey> keySelector) { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> ThenBy<TKey>(System.Func<T, TKey> keySelector, System.Collections.Generic.IComparer<TKey> comparer) { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> ThenByDescending<TKey>(System.Func<T, TKey> keySelector) { }
+        public readonly ReactiveList.Queries.OrderedLiveQuery<T> ThenByDescending<TKey>(System.Func<T, TKey> keySelector, System.Collections.Generic.IComparer<TKey> comparer) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(int throttleMs) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler, int throttleMs) { }
+    }
+    [System.Diagnostics.DebuggerDisplay("WindowedLiveQuery")]
+    public readonly record struct WindowedLiveQuery<T> : System.IEquatable<ReactiveList.Queries.WindowedLiveQuery<T>> where T : notnull
+    {
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(System.IObservable<int> count) { }
+        public readonly ReactiveList.Queries.WindowedLiveQuery<T> Take(int count) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(int throttleMs) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly ReactiveList.Queries.LiveView<T> ToView(ReactiveUI.Primitives.Concurrency.ISequencer? scheduler, int throttleMs) { }
+    }
+}
 namespace ReactiveList.Views
 {
     [System.Diagnostics.DebuggerDisplay("DynamicFilteredReactiveView: {Count}")]
