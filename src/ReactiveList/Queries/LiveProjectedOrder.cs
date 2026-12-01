@@ -20,6 +20,6 @@ internal sealed class LiveProjectedOrder<T, TProjected>(IComparer<TProjected> pr
     public int Compare(T? x, T? y)
     {
         var result = primary.Compare(project(x!), project(y!));
-        return result != 0 ? result : secondary.Compare(x, y);
+        return result != 0 ? result : secondary.Compare(x!, y!);
     }
 }
