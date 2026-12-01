@@ -13,6 +13,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="CsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="System.Buffers" />
     <Using Include="System.Collections" />
     <Using Include="System.Collections.ObjectModel" />
@@ -30,6 +34,7 @@
     <Using Include="ReactiveUI.Primitives.Signals" />
     <Using Include="TUnit.Assertions.Enums" />
     <Using Include="System.Reactive.Concurrency.Scheduler" Alias="Sequencer" />
+    <Using Include="System.Reactive.Concurrency.IScheduler" Alias="ISequencer" />
   </ItemGroup>
 
   <ItemGroup>
@@ -72,6 +77,14 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveViewNotificationTests.cs" Link="Shared\ReactiveViewNotificationTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFactoryContractTests.cs" Link="Shared\ViewFactoryContractTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewChangeBufferTests.cs" Link="Shared\ViewChangeBufferTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\RecordingMirrorSink.cs" Link="Shared\RecordingMirrorSink.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewFuzzKind.cs" Link="Shared\ViewFuzzKind.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewFuzzOp.cs" Link="Shared\ViewFuzzOp.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewFuzzSupport.cs" Link="Shared\ViewFuzzSupport.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveViewFuzzTests.cs" Link="Shared\ReactiveViewFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SortedReactiveViewFuzzTests.cs" Link="Shared\SortedReactiveViewFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\GroupedReactiveViewFuzzTests.cs" Link="Shared\GroupedReactiveViewFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\DynamicViewFuzzTests.cs" Link="Shared\DynamicViewFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveViewStreamTests.cs" Link="Shared\ReactiveViewStreamTests.cs" />
     <Compile Include="..\ReactiveList.Tests\CoreCoverageTests.cs" Link="Shared\CoreCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\InternalDeduplicationHelpersTests.cs" Link="Shared\InternalDeduplicationHelpersTests.cs" />

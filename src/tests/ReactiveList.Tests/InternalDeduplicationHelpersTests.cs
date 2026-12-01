@@ -115,68 +115,32 @@ public class InternalDeduplicationHelpersTests
         await Assert.That(state.HasPropertySubscription).IsFalse();
     }
 
-    /// <summary>Verifies <see cref="FilteredViewBufferState{T}"/> flag transitions and record value semantics.</summary>
+    /// <summary>Verifies <see cref="FilteredViewEngine{T}"/> keeps source order across inserts, updates, moves and refresh.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task FilteredViewBufferState_FlagTransitionsAndEquality_WorkAsExpected()
-    {
-        using var source = new ReactiveList<int>([1, ValueTwo]);
-        var filtered = new ObservableCollection<int>();
-        var changes = new ViewChangeBuffer<int>(source);
-        var stateA = new FilteredViewBufferState<int>(source, filtered, changes);
-        var stateB = new FilteredViewBufferState<int>(source, filtered, changes);
-
-        await Assert.That(stateA).IsEqualTo(stateB);
-        await Assert.That(stateA.RebuildRequested).IsFalse();
-        await Assert.That(stateA.RefreshFromSource).IsFalse();
-        await Assert.That(stateA.IsRebuilding).IsFalse();
-
-        stateA.MarkRefreshFromSource();
-        await Assert.That(stateA.RefreshFromSource).IsTrue();
-        await Assert.That(stateA.RebuildRequested).IsTrue();
-        await Assert.That(stateA.ConsumeRefreshFromSource()).IsTrue();
-        await Assert.That(stateA.ConsumeRefreshFromSource()).IsFalse();
-        await Assert.That(stateA.ConsumeRebuildRequested()).IsTrue();
-        await Assert.That(stateA.ConsumeRebuildRequested()).IsFalse();
-
-        await Assert.That(stateA.TryBeginRebuild()).IsTrue();
-        await Assert.That(stateA.IsRebuilding).IsTrue();
-        await Assert.That(stateA.TryBeginRebuild()).IsFalse();
-        stateA.EndRebuild();
-        await Assert.That(stateA.IsRebuilding).IsFalse();
-    }
-
-    /// <summary>Verifies <see cref="FilteredViewReconciler"/> incremental deltas, snapshot reconciliation, and reentrancy protection.</summary>
-    /// <returns>A task representing the asynchronous test.</returns>
-    [Test]
-    public async Task FilteredViewReconciler_ProcessChangesAndReconcileSnapshot_PreservesFilteredOrder()
+    public async Task FilteredViewEngine_ProcessesChangesInSourceOrder()
     {
         using var source = new ReactiveList<int>([1, ValueTwo, ValueThree, ValueFour]);
-        var filtered = new ObservableCollection<int>();
-        var state = new FilteredViewBufferState<int>(source, filtered, new(source));
-        static bool IsEven(int value) => value % ValueTwo == 0;
+        using var engine = new FilteredViewEngine<int>(source, static value => value % ValueTwo == 0);
+        engine.Start(TimeSpan.Zero, Sequencer.Immediate);
+        await Assert.That(engine.Filtered).IsEquivalentTo([ValueTwo, ValueFour], CollectionOrdering.Matching);
 
-        FilteredViewReconciler.RequestRebuild(state, IsEven);
-        await Assert.That(filtered).IsEquivalentTo([ValueTwo, ValueFour]);
+        source.Insert(1, ValueSix);
+        await Assert.That(engine.Filtered).IsEquivalentTo([ValueSix, ValueTwo, ValueFour], CollectionOrdering.Matching);
 
-        FilteredViewReconciler.ProcessChange(state, Change<int>.CreateAdd(ValueSix, ValueFour), IsEven);
-        FilteredViewReconciler.ProcessChange(state, new(ChangeReason.Update, ValueFive, ValueTwo, 1, 1), IsEven);
-        FilteredViewReconciler.ProcessChange(state, new(ChangeReason.Update, ValueEight, ValueFour, ValueThree, ValueThree), IsEven);
-        FilteredViewReconciler.ProcessChange(state, Change<int>.CreateRemove(ValueSix, ValueFour), IsEven);
-        await Assert.That(filtered).IsEquivalentTo([ValueEight]);
+        source.Update(ValueTwo, ValueFive);
+        source.Update(ValueFour, ValueEight);
+        await Assert.That(engine.Filtered).IsEquivalentTo([ValueSix, ValueEight], CollectionOrdering.Matching);
 
-        _ = state.TryBeginRebuild();
-        state.MarkRebuildRequested();
-        FilteredViewReconciler.ApplyUpdates(state, IsEven);
-        await Assert.That(state.RebuildRequested).IsTrue();
-        state.EndRebuild();
+        source.Move(0, source.Count - 1);
+        await Assert.That(engine.Filtered).IsEquivalentTo([ValueSix, ValueEight], CollectionOrdering.Matching);
 
         source.ReplaceAll([ValueTen, ValueEleven, ValueTwelve]);
-        FilteredViewReconciler.RefreshFromSource(state, IsEven);
-        await Assert.That(filtered).IsEquivalentTo([ValueTen, ValueTwelve]);
+        engine.Refresh();
+        await Assert.That(engine.Filtered).IsEquivalentTo([ValueTen, ValueTwelve], CollectionOrdering.Matching);
 
-        FilteredViewReconciler.ProcessChange(state, new(ChangeReason.Clear, 0), IsEven);
-        await Assert.That(filtered).IsEmpty();
+        source.Clear();
+        await Assert.That(engine.Filtered).IsEmpty();
     }
 
     /// <summary>Verifies <see cref="InitialEmission{T}"/>, <see cref="ViewDispatchOptions"/>, and <see cref="ReactiveViewHelpers"/> operations.</summary>

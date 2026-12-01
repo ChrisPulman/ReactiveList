@@ -1,0 +1,208 @@
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+#if REACTIVELIST_REACTIVE
+namespace ReactiveList.Reactive.Internal;
+#else
+namespace ReactiveList.Internal;
+#endif
+
+/// <summary>Maintains a sorted projection of a reactive list. Equal items keep arrival order when inserted and source order when rebuilt.</summary>
+/// <typeparam name="T">The non-nullable element type.</typeparam>
+internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
+    where T : notnull
+{
+    /// <summary>Drains retained source notifications into this engine.</summary>
+    private readonly ViewMirrorPump<T> _pump;
+
+    /// <summary>The comparer that orders the projection.</summary>
+    private readonly IComparer<T> _comparer;
+
+    /// <summary>Initializes a new instance of the <see cref="SortedViewEngine{T}"/> class.</summary>
+    /// <param name="source">The source to project.</param>
+    /// <param name="comparer">The comparer that orders the projection.</param>
+    internal SortedViewEngine(IReactiveSource<T> source, IComparer<T> comparer)
+    {
+        ThrowHelper.ThrowIfNull(comparer);
+
+        _comparer = comparer;
+        _pump = new(source);
+        Sorted = [];
+        Items = new(Sorted);
+        CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Sorted);
+        MirrorReset();
+    }
+
+    /// <summary>Gets the observable stream of collection-change notifications.</summary>
+    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
+
+    /// <summary>Gets the observable stream of property-change notifications.</summary>
+    internal IObservable<PropertyChangedEventArgs> PropertyChanges => _pump.PropertyChanges;
+
+    /// <summary>Gets the read-only projection.</summary>
+    internal ReadOnlyObservableCollection<T> Items { get; }
+
+    /// <summary>Gets the mutable projection.</summary>
+    internal BatchObservableCollection<T> Sorted { get; }
+
+    /// <summary>Gets the retained notifications and ordered source mirror.</summary>
+    private ViewChangeBuffer<T> Buffer => _pump.Buffer;
+
+    /// <summary>Stops observing and releases retained notifications.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Dispose() => _pump.Dispose();
+
+    /// <inheritdoc/>
+    public void ItemsInserted(int index, int count)
+    {
+        if (count > BatchObservableCollection<T>.ResetThreshold)
+        {
+            MirrorReset();
+            return;
+        }
+
+        for (var i = index; i < index + count; i++)
+        {
+            InsertSorted(Buffer.Items[i]);
+        }
+    }
+
+    /// <inheritdoc/>
+    public void ItemRemoved(int index, T item)
+    {
+        var position = LocateSorted(item);
+        if (position >= 0)
+        {
+            Sorted.RemoveAt(position);
+        }
+    }
+
+    /// <inheritdoc/>
+    public void ItemReplaced(int index, T previous, T current)
+    {
+        var position = LocateSorted(previous);
+        if (position >= 0 && _comparer.Compare(previous, current) == 0)
+        {
+            Sorted[position] = current;
+            return;
+        }
+
+        if (position >= 0)
+        {
+            Sorted.RemoveAt(position);
+        }
+
+        InsertSorted(current);
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ItemMoved(int oldIndex, int newIndex, T item)
+    {
+    }
+
+    /// <inheritdoc/>
+    public void ItemRefreshed(int index, T item)
+    {
+        var position = LocateSorted(item);
+        if (position < 0)
+        {
+            InsertSorted(item);
+            return;
+        }
+
+        var after = position + 1 < Sorted.Count ? _comparer.Compare(item, Sorted[position + 1]) : -1;
+        var before = position > 0 ? _comparer.Compare(Sorted[position - 1], item) : -1;
+        if (after <= 0 && before <= 0)
+        {
+            return;
+        }
+
+        Sorted.RemoveAt(position);
+        InsertSorted(item);
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void MirrorCleared() => Sorted.Clear();
+
+    /// <inheritdoc/>
+    public void MirrorReset()
+    {
+        var items = Buffer.Items.ToArray();
+        StableMergeSort.Sort(items, _comparer);
+        Sorted.ReconcileTo([.. items]);
+    }
+
+    /// <summary>Starts observing the source.</summary>
+    /// <param name="throttle">The coalescing window.</param>
+    /// <param name="scheduler">The scheduler that applies changes.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Start(TimeSpan throttle, ISequencer scheduler) => _pump.Start(this, throttle, scheduler);
+
+    /// <summary>Rebuilds the projection from the live source on the calling thread.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Refresh() => _pump.Refresh();
+
+    /// <summary>Inserts an item after every item that compares less than or equal to it.</summary>
+    /// <param name="item">The item to insert.</param>
+    private void InsertSorted(T item)
+    {
+        var low = 0;
+        var high = Sorted.Count;
+        while (low < high)
+        {
+            var middle = low + ((high - low) >> 1);
+            if (_comparer.Compare(Sorted[middle], item) <= 0)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        Sorted.Insert(low, item);
+    }
+
+    /// <summary>Finds an occurrence of the item, using the comparer first and a linear scan when the order is not trustworthy.</summary>
+    /// <param name="item">The item to find.</param>
+    /// <returns>The projection index, or -1.</returns>
+    private int LocateSorted(T item)
+    {
+        var low = 0;
+        var high = Sorted.Count;
+        while (low < high)
+        {
+            var middle = low + ((high - low) >> 1);
+            if (_comparer.Compare(Sorted[middle], item) < 0)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        for (var i = low; i < Sorted.Count && _comparer.Compare(Sorted[i], item) == 0; i++)
+        {
+            if (ViewChangeBuffer<T>.SameItem(Sorted[i], item))
+            {
+                return i;
+            }
+        }
+
+        for (var i = 0; i < Sorted.Count; i++)
+        {
+            if (ViewChangeBuffer<T>.SameItem(Sorted[i], item))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+}

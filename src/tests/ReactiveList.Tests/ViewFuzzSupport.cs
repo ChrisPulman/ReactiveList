@@ -1,0 +1,295 @@
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using CsCheck;
+
+namespace ReactiveList.Tests;
+
+/// <summary>Generators, mutation drivers and model helpers shared by the view fuzz tests.</summary>
+internal static class ViewFuzzSupport
+{
+    /// <summary>The exclusive upper bound of generated item values. Small so duplicates are common.</summary>
+    internal const int ValueRange = 12;
+
+    /// <summary>The value written last to prove every earlier notification has been processed.</summary>
+    internal const int Sentinel = 1000;
+
+    /// <summary>The largest generated index or count.</summary>
+    private const int MaxNumber = 30;
+
+    /// <summary>The longest generated item array.</summary>
+    private const int MaxItems = 5;
+
+    /// <summary>The longest generated initial item array.</summary>
+    private const int MaxInitial = 12;
+
+    /// <summary>The smallest divisor used by the generated remove-many predicate.</summary>
+    private const int DivisorBase = 2;
+
+    /// <summary>The number of distinct divisors used by the generated remove-many predicate.</summary>
+    private const int DivisorSpan = 4;
+
+    /// <summary>Values divisible by this number fail the default filter.</summary>
+    private const int FilterDivisor = 3;
+
+    /// <summary>The timeout, in milliseconds, for waiting on background delivery.</summary>
+    private const int SettleTimeoutMilliseconds = 10_000;
+
+    /// <summary>Gets a generator for a single mutation.</summary>
+    internal static Gen<ViewFuzzOp> OpGen { get; } = Gen.Select(
+        Gen.Enum<ViewFuzzKind>(),
+        Gen.Int[0, MaxNumber],
+        Gen.Int[0, MaxNumber],
+        Gen.Int[0, ValueRange - 1].Array[0, MaxItems],
+        static (kind, a, b, items) => new ViewFuzzOp(kind, a, b, items));
+
+    /// <summary>Gets a generator for an initial item array.</summary>
+    internal static Gen<int[]> InitialGen { get; } = Gen.Int[0, ValueRange - 1].Array[0, MaxInitial];
+
+    /// <summary>Gets a generator for a sequence of mutations.</summary>
+    /// <param name="maxLength">The longest sequence.</param>
+    /// <returns>The sequence generator.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Gen<ViewFuzzOp[]> OpsGen(int maxLength) => OpGen.Array[0, maxLength];
+
+    /// <summary>The default filter used by the fuzz tests. Roughly two thirds of the values pass.</summary>
+    /// <param name="value">The value to test.</param>
+    /// <returns><see langword="true"/> when the value passes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool Passes(int value) => value % FilterDivisor != 0;
+
+    /// <summary>Returns the values sorted ascending so unordered collections compare as multisets.</summary>
+    /// <param name="values">The values to sort.</param>
+    /// <returns>The sorted values.</returns>
+    internal static int[] Sorted(IEnumerable<int> values)
+    {
+        var array = values.ToArray();
+        Array.Sort(array);
+        return array;
+    }
+
+    /// <summary>Applies one mutation to a reactive list, skipping operations that are invalid for its current size.</summary>
+    /// <param name="list">The list to mutate.</param>
+    /// <param name="op">The mutation.</param>
+    internal static void Apply(ReactiveList<int> list, ViewFuzzOp op)
+    {
+        if (ApplyAdditions(list, op) || ApplyRemovals(list, op) || ApplyChanges(list, op))
+        {
+            return;
+        }
+
+        list.Add(op.A % ValueRange);
+    }
+
+    /// <summary>Applies one mutation to a quaternary list, mapping index based operations to value based ones.</summary>
+    /// <param name="list">The list to mutate.</param>
+    /// <param name="op">The mutation.</param>
+    internal static void Apply(QuaternaryList<int> list, ViewFuzzOp op)
+    {
+        var divisor = (op.A % DivisorSpan) + DivisorBase;
+        switch (op.Kind)
+        {
+            case ViewFuzzKind.AddRange or ViewFuzzKind.InsertRange:
+            {
+                list.AddRange(op.Items);
+                break;
+            }
+
+            case ViewFuzzKind.Remove or ViewFuzzKind.RemoveAt:
+            {
+                _ = list.Remove(op.A % ValueRange);
+                break;
+            }
+
+            case ViewFuzzKind.RemoveRange or ViewFuzzKind.RemoveItems:
+            {
+                list.RemoveRange(op.Items);
+                break;
+            }
+
+            case ViewFuzzKind.RemoveMany:
+            {
+                _ = list.RemoveMany(item => item % divisor == 0);
+                break;
+            }
+
+            case ViewFuzzKind.Clear:
+            {
+                list.Clear();
+                break;
+            }
+
+            case ViewFuzzKind.ReplaceAll:
+            {
+                list.ReplaceAll(op.Items);
+                break;
+            }
+
+            case ViewFuzzKind.Edit:
+            {
+                list.Edit(edit =>
+                {
+                    foreach (var item in op.Items)
+                    {
+                        edit.Add(item);
+                    }
+
+                    _ = edit.Remove(op.B % ValueRange);
+                });
+                break;
+            }
+
+            default:
+            {
+                list.Add(op.A % ValueRange);
+                break;
+            }
+        }
+    }
+
+    /// <summary>Waits until the view holds the sentinel that was written after every other mutation.</summary>
+    /// <param name="isSettled">Returns whether the sentinel reached the view.</param>
+    /// <returns>A task that completes when the view has caught up.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Task SettleAsync(Func<bool> isSettled) =>
+        TestWaitHelpers.WaitUntilAsync(isSettled, SettleTimeoutMilliseconds, 1);
+
+    /// <summary>Applies the mutations that add or replace items.</summary>
+    /// <param name="list">The list to mutate.</param>
+    /// <param name="op">The mutation.</param>
+    /// <returns><see langword="true"/> when the mutation was handled.</returns>
+    private static bool ApplyAdditions(ReactiveList<int> list, ViewFuzzOp op)
+    {
+        var count = list.Count;
+        switch (op.Kind)
+        {
+            case ViewFuzzKind.AddRange:
+            {
+                list.AddRange(op.Items);
+                return true;
+            }
+
+            case ViewFuzzKind.Insert:
+            {
+                list.Insert(op.A % (count + 1), op.B % ValueRange);
+                return true;
+            }
+
+            case ViewFuzzKind.InsertRange:
+            {
+                list.InsertRange(op.A % (count + 1), op.Items);
+                return true;
+            }
+
+            case ViewFuzzKind.ReplaceAll:
+            {
+                list.ReplaceAll(op.Items);
+                return true;
+            }
+
+            case ViewFuzzKind.Edit:
+            {
+                list.Edit(edit =>
+                {
+                    edit.AddRange(op.Items);
+                    _ = edit.Remove(op.B % ValueRange);
+                });
+                return true;
+            }
+
+            default:
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Applies the mutations that remove items.</summary>
+    /// <param name="list">The list to mutate.</param>
+    /// <param name="op">The mutation.</param>
+    /// <returns><see langword="true"/> when the mutation was handled.</returns>
+    private static bool ApplyRemovals(ReactiveList<int> list, ViewFuzzOp op)
+    {
+        var count = list.Count;
+        var divisor = (op.A % DivisorSpan) + DivisorBase;
+        switch (op.Kind)
+        {
+            case ViewFuzzKind.Remove:
+            {
+                _ = list.Remove(op.A % ValueRange);
+                return true;
+            }
+
+            case ViewFuzzKind.RemoveAt when count > 0:
+            {
+                list.RemoveAt(op.A % count);
+                return true;
+            }
+
+            case ViewFuzzKind.RemoveRange when count > 0:
+            {
+                var start = op.A % count;
+                list.RemoveRange(start, op.B % (count - start + 1));
+                return true;
+            }
+
+            case ViewFuzzKind.RemoveMany:
+            {
+                _ = list.RemoveMany(item => item % divisor == 0);
+                return true;
+            }
+
+            case ViewFuzzKind.Clear:
+            {
+                list.Clear();
+                return true;
+            }
+
+            case ViewFuzzKind.RemoveItems:
+            {
+                list.Remove((IEnumerable<int>)op.Items);
+                return true;
+            }
+
+            default:
+            {
+                return false;
+            }
+        }
+    }
+
+    /// <summary>Applies the mutations that replace or reorder items in place.</summary>
+    /// <param name="list">The list to mutate.</param>
+    /// <param name="op">The mutation.</param>
+    /// <returns><see langword="true"/> when the mutation was handled.</returns>
+    private static bool ApplyChanges(ReactiveList<int> list, ViewFuzzOp op)
+    {
+        var count = list.Count;
+        switch (op.Kind)
+        {
+            case ViewFuzzKind.Update when count > 0:
+            {
+                list.Update(list[op.A % count], op.B % ValueRange);
+                return true;
+            }
+
+            case ViewFuzzKind.SetIndex when count > 0:
+            {
+                list[op.A % count] = op.B % ValueRange;
+                return true;
+            }
+
+            case ViewFuzzKind.Move when count > 1:
+            {
+                list.Move(op.A % count, op.B % count);
+                return true;
+            }
+
+            default:
+            {
+                return false;
+            }
+        }
+    }
+}

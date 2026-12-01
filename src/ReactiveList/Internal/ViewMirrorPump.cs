@@ -1,0 +1,197 @@
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+#if REACTIVELIST_REACTIVE
+namespace ReactiveList.Reactive.Internal;
+#else
+namespace ReactiveList.Internal;
+#endif
+
+/// <summary>Drains retained source notifications into a sink with a single consumer at a time.</summary>
+/// <typeparam name="T">The non-nullable source element type.</typeparam>
+internal sealed class ViewMirrorPump<T> : IDisposable
+    where T : notnull
+{
+    /// <summary>The cached count change notification.</summary>
+    private static readonly PropertyChangedEventArgs CountChangedArgs = new("Count");
+
+    /// <summary>The source being projected.</summary>
+    private readonly IReactiveSource<T> _source;
+
+    /// <summary>Publishes property-change notifications when subscribed.</summary>
+    private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
+
+    /// <summary>The subscription to the source stream.</summary>
+    private readonly MultipleDisposable _disposables = [];
+
+    /// <summary>The sink that receives structural changes, set by <see cref="Start"/>.</summary>
+    private IViewMirrorSink<T>? _sink;
+
+    /// <summary>Applies work queued by the owner before notifications are consumed, or <see langword="null"/>.</summary>
+    private Func<bool>? _applyQueued;
+
+    /// <summary>Reports whether the owner has queued work, or <see langword="null"/>.</summary>
+    private Func<bool>? _hasQueued;
+
+    /// <summary>The dispatcher that coalesces drains.</summary>
+    private ViewDispatcher? _dispatcher;
+
+    /// <summary>Non-zero while a drain owns the projection.</summary>
+    private int _draining;
+
+    /// <summary>Non-zero when a rebuild from the live source was requested.</summary>
+    private int _resetRequested;
+
+    /// <summary>Non-zero once disposed.</summary>
+    private int _disposed;
+
+    /// <summary>Initializes a new instance of the <see cref="ViewMirrorPump{T}"/> class.</summary>
+    /// <param name="source">The source to mirror.</param>
+    internal ViewMirrorPump(IReactiveSource<T> source)
+    {
+        ThrowHelper.ThrowIfNull(source);
+
+        _source = source;
+        Buffer = new(source);
+    }
+
+    /// <summary>Gets the observable stream of property-change notifications.</summary>
+    internal IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
+
+    /// <summary>Gets the retained notifications and ordered source mirror.</summary>
+    internal ViewChangeBuffer<T> Buffer { get; }
+
+    /// <summary>Gets a value indicating whether the pump was disposed.</summary>
+    internal bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    /// <summary>Stops observing and releases retained notifications.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _dispatcher?.Dispose();
+        _disposables.Dispose();
+        Buffer.Dispose();
+        _propertyChanges.Dispose();
+    }
+
+    /// <summary>Starts observing the source.</summary>
+    /// <param name="sink">The sink that receives structural changes.</param>
+    /// <param name="throttle">The coalescing window.</param>
+    /// <param name="scheduler">The scheduler that applies changes.</param>
+    /// <param name="applyQueued">Applies work queued by the owner, or <see langword="null"/>.</param>
+    /// <param name="hasQueued">Reports whether the owner has queued work, or <see langword="null"/>.</param>
+    internal void Start(
+        IViewMirrorSink<T> sink,
+        TimeSpan throttle,
+        ISequencer scheduler,
+        Func<bool>? applyQueued = null,
+        Func<bool>? hasQueued = null)
+    {
+        ThrowHelper.ThrowIfNull(sink);
+        ThrowHelper.ThrowIfNull(scheduler);
+        _sink = sink;
+        _applyQueued = applyQueued;
+        _hasQueued = hasQueued;
+        _dispatcher = new(scheduler, throttle, Drain);
+        _disposables.Add(_source.Stream.Subscribe(OnSourceNotification));
+    }
+
+    /// <summary>Rebuilds the sink from the live source on the calling thread.</summary>
+    internal void Refresh()
+    {
+        Volatile.Write(ref _resetRequested, 1);
+        Drain();
+    }
+
+    /// <summary>Asks for a drain on the view scheduler.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void RequestDrain() => _dispatcher?.Notify();
+
+    /// <summary>Applies queued work on the calling thread.</summary>
+    internal void Drain()
+    {
+        while (!IsDisposed)
+        {
+            if (Interlocked.Exchange(ref _draining, 1) != 0)
+            {
+                return;
+            }
+
+            var changed = false;
+            try
+            {
+                changed = DrainCore();
+            }
+            finally
+            {
+                Volatile.Write(ref _draining, 0);
+            }
+
+            if (changed && _propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(CountChangedArgs);
+            }
+
+            if (!HasWork())
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Retains a source notification and asks for a drain.</summary>
+    /// <param name="notification">The source notification.</param>
+    private void OnSourceNotification(CacheNotify<T> notification)
+    {
+        if (Buffer.Capture(notification, _source.Version))
+        {
+            _dispatcher?.Notify();
+        }
+    }
+
+    /// <summary>Gets whether more work arrived while draining.</summary>
+    /// <returns><see langword="true"/> when another drain pass is needed.</returns>
+    private bool HasWork() =>
+        Volatile.Read(ref _resetRequested) != 0 || _hasQueued?.Invoke() == true || Buffer.HasPending;
+
+    /// <summary>Applies every queued change.</summary>
+    /// <returns><see langword="true"/> when the sink may have changed.</returns>
+    private bool DrainCore()
+    {
+        if (_sink is not { } sink)
+        {
+            return false;
+        }
+
+        var changed = false;
+        do
+        {
+            if (_applyQueued?.Invoke() == true)
+            {
+                changed = true;
+            }
+
+            if (Interlocked.Exchange(ref _resetRequested, 0) != 0)
+            {
+                Buffer.Reset();
+                sink.MirrorReset();
+                changed = true;
+            }
+
+            while (!IsDisposed && Buffer.ApplyNext(sink))
+            {
+                changed = true;
+            }
+
+            Buffer.VerifyAtHead(sink);
+        }
+        while (!IsDisposed && HasWork());
+
+        return changed;
+    }
+}

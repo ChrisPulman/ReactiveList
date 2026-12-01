@@ -7,6 +7,7 @@ namespace ReactiveList.Reactive.Views;
 #else
 namespace ReactiveList.Views;
 #endif
+
 /// <summary>Provides a grouped view over a <see cref="IReactiveList{T}"/> that automatically updates when the source list changes.</summary>
 /// <typeparam name="T">The type of elements in the view.</typeparam>
 /// <typeparam name="TKey">The type of the grouping key.</typeparam>
@@ -22,28 +23,29 @@ where TKey : notnull
     /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
     private readonly FacadeRelayState _relays = new();
 
-    /// <summary>The completed state object that owns grouping and source subscriptions.</summary>
-    private readonly State _state;
+    /// <summary>The engine that owns grouping and the source subscription.</summary>
+    private readonly GroupedViewEngine<T, TKey> _engine;
 
     /// <summary>Initializes a new instance of the <see cref="GroupedReactiveView{T, TKey}"/> class.</summary>
     /// <param name="source">The source reactive list to group.</param>
     /// <param name="keySelector">A function to extract the grouping key.</param>
     /// <param name="scheduler">The scheduler for dispatching updates.</param>
-    /// <param name="throttle">The throttle duration for updates. Zero disables throttling; updates still use the specified scheduler.</param>
+    /// <param name="throttle">The coalescing window for updates. Zero applies them as soon as the scheduler runs.</param>
     public GroupedReactiveView(
         IReactiveList<T> source,
         Func<T, TKey> keySelector,
         ISequencer scheduler,
         TimeSpan throttle)
     {
-        _state = new(source, keySelector, scheduler, throttle);
-        _state.Start();
+        ThrowHelper.ThrowIfNull(scheduler);
+        _engine = new(source, keySelector);
+        _engine.Start(throttle, scheduler);
     }
 
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _state.CollectionChanges, value);
+        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _engine.CollectionChanges, value);
 
         remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
@@ -51,48 +53,49 @@ where TKey : notnull
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _state.PropertyChanges, value);
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _engine.PropertyChanges, value);
 
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
     /// <summary>Gets the number of groups.</summary>
-    public int Count => _state.Count;
+    public int Count => _engine.Count;
 
     /// <summary>Gets the collection of groups for UI binding.</summary>
-    public ReadOnlyObservableCollection<ReactiveGroup<TKey, T>> Groups => _state.Groups;
+    public ReadOnlyObservableCollection<ReactiveGroup<TKey, T>> Groups => _engine.Groups;
 
     /// <summary>Gets the collection of groups for UI binding. This is an alias for <see cref="Groups"/>.</summary>
     /// <remarks>This property exists to satisfy the <see cref="IReactiveView{TView, TItem}"/> interface.</remarks>
     public ReadOnlyObservableCollection<ReactiveGroup<TKey, T>> Items => Groups;
 
     /// <summary>Gets the keys of all groups.</summary>
-    public IEnumerable<TKey> Keys => _state.Keys;
+    public IEnumerable<TKey> Keys => _engine.SnapshotKeys();
 
     /// <summary>Gets the values (item lists) of all groups.</summary>
-    public IEnumerable<IReadOnlyList<T>> Values => _state.Values;
+    public IEnumerable<IReadOnlyList<T>> Values => _engine.SnapshotValues();
 
     /// <summary>Gets the items in the specified group.</summary>
     /// <param name="key">The group key.</param>
     /// <returns>The items in the group.</returns>
-    public IReadOnlyList<T> this[TKey key] => _state.GetItems(key);
+    public IReadOnlyList<T> this[TKey key] => _engine.GetItems(key);
 
     /// <summary>Determines whether the view contains a group with the specified key.</summary>
     /// <param name="key">The key to locate.</param>
     /// <returns>true if the view contains a group with the key; otherwise, false.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool ContainsKey(TKey key) => _state.ContainsKey(key);
+    public bool ContainsKey(TKey key) => _engine.ContainsKey(key);
 
     /// <summary>Gets the items in the specified group, if it exists.</summary>
     /// <param name="key">The group key.</param>
     /// <param name="value">When this method returns, contains the items, if the key is found; otherwise, null.</param>
     /// <returns>true if the view contains a group with the specified key; otherwise, false.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool TryGetValue(TKey key, out IReadOnlyList<T> value) => _state.TryGetValue(key, out value);
+    public bool TryGetValue(TKey key, out IReadOnlyList<T> value) => _engine.TryGetValue(key, out value);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IEnumerator<KeyValuePair<TKey, IReadOnlyList<T>>> GetEnumerator() => _state.GetEnumerator();
+    public IEnumerator<KeyValuePair<TKey, IReadOnlyList<T>>> GetEnumerator() =>
+        ((IEnumerable<KeyValuePair<TKey, IReadOnlyList<T>>>)_engine.SnapshotPairs()).GetEnumerator();
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -100,7 +103,7 @@ where TKey : notnull
 
     /// <summary>Forces a rebuild of the grouped view from the source.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Refresh() => _state.Refresh();
+    public void Refresh() => _engine.Refresh();
 
     /// <summary>Assigns the current collection of groups to a property using the specified setter action.</summary>
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of groups. Cannot be null.</param>
@@ -125,302 +128,5 @@ where TKey : notnull
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _state.Dispose();
-
-    /// <summary>Owns the mutable grouped view after construction has completed.</summary>
-    private sealed class State : IDisposable
-    {
-        /// <summary>The list whose changes feed this grouped view.</summary>
-        private readonly IReactiveList<T> _source;
-
-        /// <summary>Extracts the grouping key for each source item.</summary>
-        private readonly Func<T, TKey> _keySelector;
-
-        /// <summary>The mutable item collection for each group key.</summary>
-        private readonly Dictionary<TKey, ObservableCollection<T>> _groups = [];
-
-        /// <summary>The observable collection backing the public group view.</summary>
-        private readonly ObservableCollection<ReactiveGroup<TKey, T>> _groupCollection = [];
-
-        /// <summary>The scheduler used to dispatch source notifications.</summary>
-        private readonly ISequencer _scheduler;
-
-        /// <summary>The throttle applied to source notifications.</summary>
-        private readonly TimeSpan _throttle;
-
-        /// <summary>The subscriptions owned by this state.</summary>
-        private readonly MultipleDisposable _disposables = [];
-
-        /// <summary>Serializes source notifications and group updates.</summary>
-        private readonly Lock _lock = new();
-
-        /// <summary>Publishes property-change notifications when subscribed.</summary>
-        private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
-
-        /// <summary>Initializes a new instance of the <see cref="State"/> class without publishing callbacks.</summary>
-        /// <param name="source">The source reactive list to group.</param>
-        /// <param name="keySelector">A function to extract the grouping key.</param>
-        /// <param name="scheduler">The scheduler for dispatching updates.</param>
-        /// <param name="throttle">The throttle duration for updates.</param>
-        /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
-        internal State(
-            IReactiveList<T> source,
-            Func<T, TKey> keySelector,
-            ISequencer scheduler,
-            TimeSpan throttle)
-        {
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(keySelector);
-
-            _source = source;
-            _keySelector = keySelector;
-            _scheduler = scheduler;
-            _throttle = throttle;
-            CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
-            Groups = new(_groupCollection);
-            RebuildView();
-        }
-
-        /// <summary>Gets the observable stream of collection-change notifications.</summary>
-        internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
-
-        /// <summary>Gets the observable stream of property-change notifications.</summary>
-        internal IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
-
-        /// <summary>Gets the number of groups.</summary>
-        internal int Count => _groups.Count;
-
-        /// <summary>Gets the read-only observable collection of groups.</summary>
-        internal ReadOnlyObservableCollection<ReactiveGroup<TKey, T>> Groups { get; }
-
-        /// <summary>Gets all group keys.</summary>
-        internal IEnumerable<TKey> Keys => _groups.Keys;
-
-        /// <summary>Gets all group item collections.</summary>
-        internal IEnumerable<IReadOnlyList<T>> Values => EnumerateValues();
-
-        /// <summary>Disposes the source subscription and property signal.</summary>
-        public void Dispose()
-        {
-            _disposables.Dispose();
-            _propertyChanges.Dispose();
-        }
-
-        /// <summary>Gets the items in the specified group.</summary>
-        /// <param name="key">The group key.</param>
-        /// <returns>The items in the group.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal ObservableCollection<T> GetItems(TKey key) => _groups[key];
-
-        /// <summary>Starts source observation after state construction.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void Start() =>
-            _disposables.Add(ReactiveViewHelpers.SubscribeChangeSets(_source, _throttle, _scheduler, OnSourceChanged));
-
-        /// <summary>Determines whether a group exists.</summary>
-        /// <param name="key">The group key.</param>
-        /// <returns><see langword="true"/> when the group exists; otherwise, <see langword="false"/>.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal bool ContainsKey(TKey key) => _groups.ContainsKey(key);
-
-        /// <summary>Gets a group when it exists.</summary>
-        /// <param name="key">The group key.</param>
-        /// <param name="value">The located item collection or an empty collection.</param>
-        /// <returns><see langword="true"/> when the group exists; otherwise, <see langword="false"/>.</returns>
-        internal bool TryGetValue(TKey key, out IReadOnlyList<T> value)
-        {
-            if (_groups.TryGetValue(key, out var list))
-            {
-                value = list;
-                return true;
-            }
-
-            value = [];
-            return false;
-        }
-
-        /// <summary>Returns an enumerator over the groups.</summary>
-        /// <returns>An enumerator over the groups.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal IEnumerator<KeyValuePair<TKey, IReadOnlyList<T>>> GetEnumerator() => EnumerateGroups().GetEnumerator();
-
-        /// <summary>Rebuilds the view from the current source state.</summary>
-        internal void Refresh()
-        {
-            lock (_lock)
-            {
-                RebuildView();
-            }
-        }
-
-        /// <summary>Handles source change notifications.</summary>
-        /// <param name="changes">The changes value.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void OnSourceChanged(ChangeSet<T> changes)
-        {
-            lock (_lock)
-            {
-                for (var i = 0; i < changes.Count; i++)
-                {
-                    ProcessChange(changes[i]);
-                }
-            }
-
-            if (_propertyChanges.HasObservers)
-            {
-                _propertyChanges.OnNext(new(nameof(Count)));
-            }
-        }
-
-        /// <summary>Processes a source collection change.</summary>
-        /// <param name="change">The change value.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void ProcessChange(Change<T> change)
-        {
-            if (change.Reason is ChangeReason.Add)
-            {
-                AddToGroup(change.Current);
-            }
-            else if (change.Reason is ChangeReason.Remove)
-            {
-                RemoveFromGroup(change.Current);
-            }
-            else if (change.Reason is ChangeReason.Update)
-            {
-                UpdateGroup(change);
-            }
-            else if (change.Reason is ChangeReason.Clear)
-            {
-                _groups.Clear();
-                _groupCollection.Clear();
-            }
-            else if (change.Reason is ChangeReason.Move or ChangeReason.Refresh)
-            {
-                RebuildView();
-            }
-        }
-
-        /// <summary>Updates an item in its existing group or moves it to its new group.</summary>
-        /// <param name="change">The update change to apply.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void UpdateGroup(Change<T> change)
-        {
-            var previous = change.Previous;
-            if (previous is null)
-            {
-                AddToGroup(change.Current);
-                return;
-            }
-
-            var oldKey = _keySelector(previous);
-            var newKey = _keySelector(change.Current);
-            if (!EqualityComparer<TKey>.Default.Equals(oldKey, newKey))
-            {
-                RemoveFromGroup(previous);
-                AddToGroup(change.Current);
-                return;
-            }
-
-            if (!_groups.TryGetValue(oldKey, out var group))
-            {
-                return;
-            }
-
-            var index = group.IndexOf(previous);
-            if (index < 0)
-            {
-                return;
-            }
-
-            group[index] = change.Current;
-        }
-
-        /// <summary>Adds data for the AddToGroup operation.</summary>
-        /// <param name="item">The item value.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void AddToGroup(T item)
-        {
-            var key = _keySelector(item);
-            if (!_groups.TryGetValue(key, out var group))
-            {
-                group = [];
-                _groups[key] = group;
-                _groupCollection.Add(new(key, group));
-            }
-
-            group.Add(item);
-        }
-
-        /// <summary>Removes data for the RemoveFromGroup operation.</summary>
-        /// <param name="item">The item value.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void RemoveFromGroup(T item)
-        {
-            var key = _keySelector(item);
-            if (!_groups.TryGetValue(key, out var group))
-            {
-                return;
-            }
-
-            _ = group.Remove(item);
-            if (group.Count != 0)
-            {
-                return;
-            }
-
-            _ = _groups.Remove(key);
-            ReactiveGroup<TKey, T>? reactiveGroup = null;
-            var comparer = EqualityComparer<TKey>.Default;
-            for (var i = 0; i < _groupCollection.Count; i++)
-            {
-                var candidate = _groupCollection[i];
-                if (!comparer.Equals(candidate.Key, key))
-                {
-                    continue;
-                }
-
-                reactiveGroup = candidate;
-                break;
-            }
-
-            if (reactiveGroup is null)
-            {
-                return;
-            }
-
-            _ = _groupCollection.Remove(reactiveGroup);
-        }
-
-        /// <summary>Rebuilds the view from the current source state.</summary>
-        private void RebuildView()
-        {
-            _groups.Clear();
-            _groupCollection.Clear();
-
-            foreach (var item in _source)
-            {
-                AddToGroup(item);
-            }
-        }
-
-        /// <summary>Enumerates the group item collections without LINQ allocation.</summary>
-        /// <returns>The group item collections.</returns>
-        private IEnumerable<IReadOnlyList<T>> EnumerateValues()
-        {
-            foreach (var value in _groups.Values)
-            {
-                yield return value;
-            }
-        }
-
-        /// <summary>Enumerates the groups using the public read-only value type.</summary>
-        /// <returns>The key and read-only item collection for each group.</returns>
-        private IEnumerable<KeyValuePair<TKey, IReadOnlyList<T>>> EnumerateGroups()
-        {
-            foreach (var group in _groups)
-            {
-                yield return new(group.Key, group.Value);
-            }
-        }
-    }
+    public void Dispose() => _engine.Dispose();
 }
