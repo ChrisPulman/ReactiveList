@@ -16,6 +16,7 @@ namespace ReactiveList.Internal;
 /// <param name="Shards">The per-shard counters.</param>
 /// <param name="Indices">The registered secondary indexes by name.</param>
 /// <param name="SyncContext">The synchronization context captured when the collection was created.</param>
+/// <param name="ObjectName">The name of the collection type, reported by <see cref="ObjectDisposedException"/>.</param>
 /// <remarks>The mutable members are exposed as <see langword="ref"/> properties because they are changed through
 /// <see cref="Interlocked"/> and <see cref="Volatile"/>. The static helpers in <see cref="QuaternaryCore"/> and
 /// <see cref="QuaternaryEvents"/> are the only code that works on them.</remarks>
@@ -23,9 +24,10 @@ namespace ReactiveList.Internal;
 internal sealed record QuaternaryState<TItem, TValue>(
     IQuad<TItem>[] Quads,
     ReaderWriterLockSlim[] Locks,
-    ShardCounters[] Shards,
+    ShardCounter[] Shards,
     ConcurrentDictionary<string, ISecondaryIndex<TValue>> Indices,
-    SynchronizationContext? SyncContext)
+    SynchronizationContext? SyncContext,
+    string ObjectName)
     where TItem : notnull
 {
     /// <summary>The collection that owns this state; it is the sender of legacy change events.</summary>

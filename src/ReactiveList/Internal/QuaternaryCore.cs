@@ -26,8 +26,9 @@ internal static class QuaternaryCore
     /// <typeparam name="TItem">The item type.</typeparam>
     /// <typeparam name="TValue">The secondary index value type.</typeparam>
     /// <param name="quads">The four shard containers.</param>
+    /// <param name="objectName">The name of the collection type, reported when it is used after disposal.</param>
     /// <returns>The new collection state.</returns>
-    internal static QuaternaryState<TItem, TValue> CreateState<TItem, TValue>(IQuad<TItem>[] quads)
+    internal static QuaternaryState<TItem, TValue> CreateState<TItem, TValue>(IQuad<TItem>[] quads, string objectName)
         where TItem : notnull =>
         new(
             quads,
@@ -37,14 +38,10 @@ internal static class QuaternaryCore
                 new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
                 new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
             ],
-            [
-                new(),
-                new(),
-                new(),
-                new()
-            ],
+            new ShardCounter[FixedShardCount],
             new(),
-            SynchronizationContext.Current);
+            SynchronizationContext.Current,
+            objectName);
 
     /// <summary>Gets the total number of items in all shards.</summary>
     /// <typeparam name="TItem">The item type.</typeparam>
@@ -55,8 +52,10 @@ internal static class QuaternaryCore
     internal static int Count<TItem, TValue>(QuaternaryState<TItem, TValue> state)
         where TItem : notnull
     {
+        // Reading the last element first lets the JIT drop the bounds checks of the other three.
         var shards = state.Shards;
-        return shards[0].Count + shards[1].Count + shards[2].Count + shards[3].Count;
+        var last = shards[3].Count;
+        return shards[0].Count + shards[1].Count + shards[2].Count + last;
     }
 
     /// <summary>Gets the change-detection version, which grows with every modification.</summary>
@@ -68,8 +67,9 @@ internal static class QuaternaryCore
         where TItem : notnull
     {
         var shards = state.Shards;
+        var last = shards[3].UnobservedVersion;
         return Interlocked.Read(ref state.Version) + shards[0].UnobservedVersion + shards[1].UnobservedVersion
-            + shards[2].UnobservedVersion + shards[3].UnobservedVersion;
+            + shards[2].UnobservedVersion + last;
     }
 
     /// <summary>Throws when the collection has been disposed.</summary>
@@ -83,7 +83,7 @@ internal static class QuaternaryCore
     {
         if (Volatile.Read(ref state.Disposed) != 0)
         {
-            ThrowObjectDisposed(Volatile.Read(ref state.Owner));
+            ThrowObjectDisposed(state.ObjectName);
         }
     }
 
@@ -399,8 +399,8 @@ internal static class QuaternaryCore
     }
 
     /// <summary>Throws the exception for use after disposal.</summary>
-    /// <param name="owner">The disposed collection.</param>
+    /// <param name="objectName">The name of the disposed collection type.</param>
     /// <exception cref="ObjectDisposedException">Always thrown.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void ThrowObjectDisposed(object? owner) => throw new ObjectDisposedException(owner?.GetType().Name);
+    private static void ThrowObjectDisposed(string objectName) => throw new ObjectDisposedException(objectName);
 }

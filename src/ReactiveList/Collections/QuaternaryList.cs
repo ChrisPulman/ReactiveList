@@ -56,7 +56,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         QuadList<T> third = [];
         QuadList<T> fourth = [];
         _quads = [first, second, third, fourth];
-        _state = QuaternaryCore.CreateState<T, T>([first, second, third, fourth]);
+        _state = QuaternaryCore.CreateState<T, T>([first, second, third, fourth], nameof(QuaternaryList<>));
         _locks = _state.Locks;
     }
 
