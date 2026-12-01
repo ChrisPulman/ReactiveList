@@ -235,6 +235,17 @@ internal static class QuaternaryShardHelpers
         return new(count, mask);
     }
 
+    /// <summary>Releases the first <paramref name="held"/> read locks in reverse index order.</summary>
+    /// <param name="locks">The shard locks.</param>
+    /// <param name="held">The number of leading locks that are held.</param>
+    internal static void ExitReadLocks(ReaderWriterLockSlim[] locks, int held)
+    {
+        for (var i = held - 1; i >= 0; i--)
+        {
+            locks[i].ExitReadLock();
+        }
+    }
+
     /// <summary>Releases the first <paramref name="held"/> write locks in reverse index order.</summary>
     /// <param name="locks">The shard locks.</param>
     /// <param name="held">The number of leading locks that are held.</param>
@@ -243,17 +254,6 @@ internal static class QuaternaryShardHelpers
         for (var i = held - 1; i >= 0; i--)
         {
             locks[i].ExitWriteLock();
-        }
-    }
-
-    /// <summary>Releases the first <paramref name="held"/> read locks in reverse index order.</summary>
-    /// <param name="locks">The shard locks.</param>
-    /// <param name="held">The number of leading locks that are held.</param>
-    private static void ExitReadLocks(ReaderWriterLockSlim[] locks, int held)
-    {
-        for (var i = held - 1; i >= 0; i--)
-        {
-            locks[i].ExitReadLock();
         }
     }
 }

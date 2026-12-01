@@ -14,7 +14,6 @@ namespace ReactiveList.Internal;
 /// <param name="Quads">The shard containers.</param>
 /// <param name="Locks">The per-shard reader-writer locks.</param>
 /// <param name="Shards">The per-shard counters.</param>
-/// <param name="Indices">The registered secondary indexes by name.</param>
 /// <param name="SyncContext">The synchronization context captured when the collection was created.</param>
 /// <param name="ObjectName">The name of the collection type, reported by <see cref="ObjectDisposedException"/>.</param>
 /// <remarks>The mutable members are exposed as <see langword="ref"/> properties because they are changed through
@@ -25,7 +24,6 @@ internal sealed record QuaternaryState<TItem, TValue>(
     IQuad<TItem>[] Quads,
     ReaderWriterLockSlim[] Locks,
     ShardCounter[] Shards,
-    ConcurrentDictionary<string, ISecondaryIndex<TValue>> Indices,
     SynchronizationContext? SyncContext,
     string ObjectName)
     where TItem : notnull
@@ -54,8 +52,8 @@ internal sealed record QuaternaryState<TItem, TValue>(
     /// <summary>The currently registered collection-change handlers.</summary>
     private NotifyCollectionChangedEventHandler? _collectionChanged;
 
-    /// <summary>The registered indexes as an array, so mutations can notify them without allocating.</summary>
-    private ISecondaryIndex<TValue>[] _indexList = [];
+    /// <summary>The registered indexes, or <see langword="null"/> while the collection has none.</summary>
+    private IndexEntry<TValue>[]? _indexes;
 
     /// <summary>Indicates whether the event processor has started.</summary>
     private int _eventProcessorStarted;
@@ -100,7 +98,7 @@ internal sealed record QuaternaryState<TItem, TValue>(
     internal ref NotifyCollectionChangedEventHandler? CollectionChanged => ref _collectionChanged;
 
     /// <summary>Gets a reference to the registered indexes.</summary>
-    internal ref ISecondaryIndex<TValue>[] IndexList => ref _indexList;
+    internal ref IndexEntry<TValue>[]? Indexes => ref _indexes;
 
     /// <summary>Gets a reference to the flag that says whether the event processor has started.</summary>
     internal ref int EventProcessorStarted => ref _eventProcessorStarted;

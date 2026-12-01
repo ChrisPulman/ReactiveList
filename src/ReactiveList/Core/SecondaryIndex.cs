@@ -32,14 +32,17 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
         new()
     ];
 
-    /// <summary>The hash buckets used to partition indexed values; each key maps to its items and their multiplicities.</summary>
-    private readonly Dictionary<TKey, Bucket>[] _shards =
+    /// <summary>The hash buckets used to partition indexed values; each key maps to the distinct items stored under it.</summary>
+    private readonly Dictionary<TKey, HashSet<T>>[] _shards =
     [
         [],
         [],
         [],
         []
     ];
+
+    /// <summary>The extra copies of items stored more than once, per shard, created when the first duplicate arrives.</summary>
+    private Dictionary<TKey, Dictionary<ItemKey, int>>?[]? _extras;
 
     /// <summary>Adds the specified item to the collection.</summary>
     /// <param name="item">The item to add.</param>
@@ -51,7 +54,15 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
 
         lock (_locks[s])
         {
-            AddToBucket(DictionaryCompat.GetOrAdd(_shards[s], key), _shards[s], key, new(item));
+            var shard = _shards[s];
+            if (!shard.TryGetValue(key, out var set))
+            {
+                AddFirst(shard, key, item);
+            }
+            else if (!set.Add(item))
+            {
+                AddExtraCopy(s, key, item);
+            }
         }
     }
 
@@ -65,13 +76,13 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
 
         lock (_locks[s])
         {
-            if (RemoveFromShard(_shards[s], key, new(item)))
+            if (RemoveFromShard(s, key, item))
             {
                 return;
             }
         }
 
-        RemoveUnderStaleKey(new(item));
+        RemoveUnderStaleKey(item);
     }
 
     /// <summary>Handles the update of an item.</summary>
@@ -91,13 +102,15 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
         var s = GetShardIndex(key);
         lock (_locks[s])
         {
-            if (!_shards[s].TryGetValue(key, out var bucket))
+            if (!_shards[s].TryGetValue(key, out var set))
             {
                 return [];
             }
 
-            var result = new T[bucket.Total];
-            bucket.CopyTo(result);
+            var extra = GetExtraCopies(s, key);
+            var result = new T[set.Count + (extra?.Total ?? 0)];
+            set.CopyTo(result);
+            extra?.CopyTo(result, set.Count);
             return result;
         }
     }
@@ -110,6 +123,7 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
             lock (_locks[i])
             {
                 _shards[i].Clear();
+                Volatile.Read(ref _extras)?[i]?.Clear();
             }
         }
     }
@@ -134,41 +148,72 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(TKey item) => ShardHash.GetShardIndex4(item);
 
-    /// <summary>Adds one copy of an item to a bucket; a bucket that stays empty because hashing the item threw is dropped again.</summary>
-    /// <param name="bucket">The bucket for the key, created if it was missing.</param>
+    /// <summary>Stores the first item under a key; nothing is stored when hashing the item throws.</summary>
     /// <param name="shard">The shard dictionary, which the caller has locked.</param>
-    /// <param name="key">The key of the bucket.</param>
+    /// <param name="key">The key of the new bucket.</param>
     /// <param name="item">The item to add.</param>
-    private static void AddToBucket(Bucket bucket, Dictionary<TKey, Bucket> shard, TKey key, ItemKey item)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void AddFirst(Dictionary<TKey, HashSet<T>> shard, TKey key, T item)
     {
-        var added = false;
-        try
+        HashSet<T> created = [];
+        _ = created.Add(item);
+        shard[key] = created;
+    }
+
+    /// <summary>Counts one more copy of an item that the set of its key already holds.</summary>
+    /// <param name="s">The shard the key belongs to; the caller holds its gate.</param>
+    /// <param name="key">The key of the item.</param>
+    /// <param name="item">The item that was added again.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void AddExtraCopy(int s, TKey key, T item)
+    {
+        var extras = Volatile.Read(ref _extras);
+        if (extras is null)
         {
-            bucket.Add(item);
-            added = true;
+            Dictionary<TKey, Dictionary<ItemKey, int>>?[] created = [null, null, null, null];
+            _ = Interlocked.CompareExchange(ref _extras, created, null);
+            extras = Volatile.Read(ref _extras)!;
         }
-        finally
-        {
-            if (!added && bucket.Total == 0)
-            {
-                _ = shard.Remove(key);
-            }
-        }
+
+        var shardExtras = extras[s] ??= [];
+        DictionaryCompat.Increment(DictionaryCompat.GetOrAdd(shardExtras, key), new(item));
+    }
+
+    /// <summary>Gets the extra copies stored under a key.</summary>
+    /// <param name="s">The shard the key belongs to; the caller holds its gate.</param>
+    /// <param name="key">The key to look up.</param>
+    /// <returns>The extra copies, or <see langword="null"/> when no item under the key is stored more than once.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ExtraCopies? GetExtraCopies(int s, TKey key)
+    {
+        var shardExtras = Volatile.Read(ref _extras)?[s];
+        return shardExtras is not null && shardExtras.TryGetValue(key, out var copies) ? new(copies) : null;
     }
 
     /// <summary>Removes one copy of an item from the bucket of a key, dropping the bucket when it empties.</summary>
-    /// <param name="shard">The shard dictionary, which the caller has locked.</param>
+    /// <param name="s">The shard the key belongs to; the caller holds its gate.</param>
     /// <param name="key">The key whose bucket holds the item.</param>
     /// <param name="item">The item to remove.</param>
     /// <returns><see langword="true"/> when a copy was found and removed.</returns>
-    private static bool RemoveFromShard(Dictionary<TKey, Bucket> shard, TKey key, ItemKey item)
+    private bool RemoveFromShard(int s, TKey key, T item)
     {
-        if (!shard.TryGetValue(key, out var bucket) || !bucket.TryRemove(item))
+        var shard = _shards[s];
+        if (!shard.TryGetValue(key, out var set))
         {
             return false;
         }
 
-        if (bucket.Total == 0)
+        if (Volatile.Read(ref _extras) is not null && RemoveExtraCopy(s, key, item))
+        {
+            return true;
+        }
+
+        if (!set.Remove(item))
+        {
+            return false;
+        }
+
+        if (set.Count == 0)
         {
             _ = shard.Remove(key);
         }
@@ -176,9 +221,44 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
         return true;
     }
 
+    /// <summary>Removes one extra copy of an item, if the item is stored more than once.</summary>
+    /// <param name="s">The shard the key belongs to; the caller holds its gate.</param>
+    /// <param name="key">The key of the item.</param>
+    /// <param name="item">The item to remove.</param>
+    /// <returns><see langword="true"/> when an extra copy was found and removed.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool RemoveExtraCopy(int s, TKey key, T item)
+    {
+        var shardExtras = Volatile.Read(ref _extras)?[s];
+        if (shardExtras is null || !shardExtras.TryGetValue(key, out var copies))
+        {
+            return false;
+        }
+
+        var wrapped = new ItemKey(item);
+        if (!copies.TryGetValue(wrapped, out var count))
+        {
+            return false;
+        }
+
+        if (count > 1)
+        {
+            copies[wrapped] = count - 1;
+            return true;
+        }
+
+        _ = copies.Remove(wrapped);
+        if (copies.Count == 0)
+        {
+            _ = shardExtras.Remove(key);
+        }
+
+        return true;
+    }
+
     /// <summary>Finds and removes one copy of an item whose key changed after it was added.</summary>
     /// <param name="item">The item to remove.</param>
-    private void RemoveUnderStaleKey(ItemKey item)
+    private void RemoveUnderStaleKey(T item)
     {
         for (var s = 0; s < ShardCount; s++)
         {
@@ -191,7 +271,7 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
                         continue;
                     }
 
-                    _ = RemoveFromShard(_shards[s], pair.Key, item);
+                    _ = RemoveFromShard(s, pair.Key, item);
                     return;
                 }
             }
@@ -210,58 +290,31 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
         public override int GetHashCode() => Value is null ? 0 : EqualityComparer<T>.Default.GetHashCode(Value);
     }
 
-    /// <summary>Holds the items stored under one key together with how often each occurs.</summary>
-    private sealed class Bucket
+    /// <summary>Reads the extra copies stored under one key.</summary>
+    /// <param name="Copies">How many copies beyond the first each repeated item has.</param>
+    private readonly record struct ExtraCopies(Dictionary<ItemKey, int> Copies)
     {
-        /// <summary>The number of copies of each distinct item.</summary>
-        private readonly Dictionary<ItemKey, int> _items = [];
-
-        /// <summary>Gets the number of stored copies, counting duplicates.</summary>
-        internal int Total { get; private set; }
-
-        /// <summary>Adds one copy of an item.</summary>
-        /// <param name="item">The item to add.</param>
-        internal void Add(ItemKey item)
+        /// <summary>Gets the number of extra copies.</summary>
+        internal int Total
         {
-            DictionaryCompat.Increment(_items, item);
-            Total++;
+            get
+            {
+                var total = 0;
+                foreach (var pair in Copies)
+                {
+                    total += pair.Value;
+                }
+
+                return total;
+            }
         }
 
-        /// <summary>Removes one copy of an item.</summary>
-        /// <param name="item">The item to remove.</param>
-        /// <returns><see langword="true"/> when a copy was found and removed.</returns>
-        internal bool TryRemove(ItemKey item)
+        /// <summary>Writes every extra copy into an array.</summary>
+        /// <param name="destination">The array to fill.</param>
+        /// <param name="offset">The position of the first copy.</param>
+        internal void CopyTo(T[] destination, int offset)
         {
-            if (!_items.TryGetValue(item, out var count))
-            {
-                return false;
-            }
-
-            if (count > 1)
-            {
-                _items[item] = count - 1;
-            }
-            else
-            {
-                _ = _items.Remove(item);
-            }
-
-            Total--;
-            return true;
-        }
-
-        /// <summary>Determines whether at least one copy of an item is stored.</summary>
-        /// <param name="item">The item to find.</param>
-        /// <returns><see langword="true"/> when a copy exists.</returns>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal bool Contains(ItemKey item) => _items.ContainsKey(item);
-
-        /// <summary>Copies every stored item, repeating an item once per copy.</summary>
-        /// <param name="destination">An array with room for <see cref="Total"/> items.</param>
-        internal void CopyTo(T[] destination)
-        {
-            var offset = 0;
-            foreach (var pair in _items)
+            foreach (var pair in Copies)
             {
                 for (var i = 0; i < pair.Value; i++)
                 {
