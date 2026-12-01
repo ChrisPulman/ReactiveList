@@ -21,9 +21,6 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
     /// <summary>Observes the source and holds the included entries.</summary>
     private readonly StreamProjection<TRaw, LiveEntry<TRaw, T>> _projection;
 
-    /// <summary>The rules the projection was created with.</summary>
-    private readonly ProjectionRules<LiveEntry<TRaw, T>> _rules;
-
     /// <summary>The included entries in output order and the collection that exposes them.</summary>
     private readonly LiveSequence<TRaw, T> _sequence;
 
@@ -46,13 +43,13 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
         TimeSpan throttle,
         ISequencer scheduler)
     {
-        _rules = ViewSourceRules.Create(
+        var rules = ViewSourceRules.Create(
             source,
             binding.CreateEntry,
             LiveBinding<TRaw, T>.Matches,
             binding.SameRaw is null ? null : binding.SameEntry,
             previousIsReliable: binding.SameRaw is null);
-        _projection = new(source, binding.CreateEntry, _rules, "Count");
+        _projection = new(source, binding.CreateEntry, rules, "Count");
         var skip = shape.Window.Skip;
         var take = shape.Window.Take;
         if (shape.Window.HasSources)
@@ -65,7 +62,7 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
 
         _sequence = new(shape.Order, skip, take, null);
         _projection.Target.CollectionChanged += OnTargetChanged;
-        _projection.StartFromSource(throttle, scheduler);
+        _projection.StartFromSource(throttle, scheduler, applyQueued: ApplyPendingWindow, hasQueued: HasPendingWindow);
     }
 
     /// <inheritdoc/>
@@ -105,17 +102,26 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Refresh() => _projection.Refresh();
 
-    /// <summary>Queues a rebuild so the next drain applies a window change.</summary>
+    /// <summary>Asks for a drain, which applies a window change without rebuilding the entries from the source.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RequestApply() => _projection.SetRules(_rules);
+    private void RequestApply() => _projection.RequestDrain();
+
+    /// <summary>Gets whether a window change is waiting.</summary>
+    /// <returns><see langword="true"/> when a drain has a window change to apply.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool HasPendingWindow() => _driver?.HasPending == true;
 
     /// <summary>Applies a window change that is waiting.</summary>
-    private void ApplyPendingWindow()
+    /// <returns><see langword="true"/> when the window changed.</returns>
+    private bool ApplyPendingWindow()
     {
-        if (_driver is not null && _driver.TryTakePending(out var skip, out var take))
+        if (_driver is null || !_driver.TryTakePending(out var skip, out var take))
         {
-            _sequence.SetWindow(skip, take);
+            return false;
         }
+
+        _sequence.SetWindow(skip, take);
+        return true;
     }
 
     /// <summary>Mirrors one change of the projection's entries into the sequence.</summary>
@@ -123,7 +129,7 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
     /// <param name="e">The change.</param>
     private void OnTargetChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        ApplyPendingWindow();
+        _ = ApplyPendingWindow();
         if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is not null)
         {
             for (var i = 0; i < e.NewItems.Count; i++)
