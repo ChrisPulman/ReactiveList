@@ -37,6 +37,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
 
+    /// <summary>The managed thread id of the drain that owns the projection.</summary>
+    private int _drainThread;
+
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
 
@@ -75,6 +78,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
 
         _dispatcher?.Dispose();
         _disposables.Dispose();
+        DrainWait.ForDrain(ref _draining, ref _drainThread);
         Buffer.Dispose();
         _propertyChanges.Dispose();
     }
@@ -125,7 +129,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             var changed = false;
             try
             {
-                changed = DrainCore();
+                // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the sink.
+                _drainThread = Environment.CurrentManagedThreadId;
+                changed = !IsDisposed && DrainCore();
             }
             finally
             {

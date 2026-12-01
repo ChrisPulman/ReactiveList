@@ -17,9 +17,6 @@ namespace ReactiveList.Internal;
 internal sealed class StreamProjection<TSource, T> : IDisposable
     where TSource : notnull
 {
-    /// <summary>The most spins disposal makes waiting for a drain on another thread, which bounds the wait to roughly a tenth of a second.</summary>
-    private const int MaxDrainSpins = 2000;
-
     /// <summary>Synchronizes notification producers with the draining consumer.</summary>
     private readonly Lock _gate = new();
 
@@ -137,7 +134,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
         _dispatcher?.Dispose();
         _disposables.Dispose();
-        WaitForDrain();
+        DrainWait.ForDrain(ref _draining, ref _drainThread);
         lock (_gate)
         {
             while (_pending.Count > 0)
@@ -234,24 +231,6 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             {
                 return;
             }
-        }
-    }
-
-    /// <summary>
-    /// Waits for a drain on another thread to finish, so the owner can dispose the source afterwards without a reader
-    /// still inside it. A drain on the calling thread is not waited for, because it is the one disposing.
-    /// </summary>
-    private void WaitForDrain()
-    {
-        var spinner = default(SpinWait);
-        for (var spins = 0; spins < MaxDrainSpins; spins++)
-        {
-            if (Volatile.Read(ref _draining) == 0 || Volatile.Read(ref _drainThread) == Environment.CurrentManagedThreadId)
-            {
-                return;
-            }
-
-            spinner.SpinOnce();
         }
     }
 

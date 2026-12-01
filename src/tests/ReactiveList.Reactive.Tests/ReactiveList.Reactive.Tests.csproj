@@ -104,6 +104,8 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveViewNotificationTests.cs" Link="Shared\ReactiveViewNotificationTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFactoryContractTests.cs" Link="Shared\ViewFactoryContractTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewChangeBufferTests.cs" Link="Shared\ViewChangeBufferTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewRetentionTests.cs" Link="Shared\ViewRetentionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewDisposeTests.cs" Link="Shared\ViewDisposeTests.cs" />
     <Compile Include="..\ReactiveList.Tests\RecordingMirrorSink.cs" Link="Shared\RecordingMirrorSink.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzKind.cs" Link="Shared\ViewFuzzKind.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewFuzzOp.cs" Link="Shared\ViewFuzzOp.cs" />
