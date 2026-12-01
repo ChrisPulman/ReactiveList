@@ -525,24 +525,24 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     {
         ArgumentExceptionHelper.ThrowIfNull(predicate);
 
-        var totalRemoved = 0;
-        var notify = false;
-        Exception? failure = null;
+        KeyValuePair<TKey, TValue>[]? matches = null;
+        var matchCount = 0;
         try
         {
             for (var shard = 0; shard < QuaternaryCore.FixedShardCount; shard++)
             {
-                totalRemoved += RemoveManyFromShard(shard, predicate, ref notify, ref failure);
+                CollectMatches(shard, predicate, ref matches, ref matchCount);
             }
+
+            return matchCount == 0 ? 0 : RemoveMatchedEntries(matches!, matchCount);
         }
         finally
         {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+            if (matches is not null)
+            {
+                ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(matches, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
+            }
         }
-
-        QuaternaryCore.RethrowIfFailed(failure);
-
-        return totalRemoved;
     }
 
     /// <summary>Performs a batch edit operation on the dictionary, ensuring only a single change notification is emitted.</summary>
@@ -734,17 +734,18 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
     }
 
-    /// <summary>Removes the entries of one shard that match a predicate evaluated outside the lock.</summary>
+    /// <summary>Adds the entries of one shard that match a predicate, evaluated outside the lock, to the pooled match buffer.</summary>
     /// <param name="shardIndex">The shard to process.</param>
     /// <param name="predicate">The predicate selecting entries to remove.</param>
-    /// <param name="notify">Records whether a removal committed outside a deferral.</param>
-    /// <param name="failure">Records the first exception a key selector threw while the indexes were updated.</param>
-    /// <returns>The number of removed entries.</returns>
-    private int RemoveManyFromShard(int shardIndex, Func<KeyValuePair<TKey, TValue>, bool> predicate, ref bool notify, ref Exception? failure)
+    /// <param name="matches">The pooled buffer of matches, rented when the first entry matches.</param>
+    /// <param name="matchCount">The number of valid entries in <paramref name="matches"/>.</param>
+    private void CollectMatches(
+        int shardIndex,
+        Func<KeyValuePair<TKey, TValue>, bool> predicate,
+        ref KeyValuePair<TKey, TValue>[]? matches,
+        ref int matchCount)
     {
         var copy = RentShardCopy(shardIndex, out var copied);
-        KeyValuePair<TKey, TValue>[]? matches = null;
-        var matchCount = 0;
         try
         {
             for (var i = 0; i < copied; i++)
@@ -754,16 +755,10 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                     QuaternaryShardHelpers.AppendPooled(ref matches, ref matchCount, copy[i], InitialRemovalBufferSize, CapacityGrowthFactor);
                 }
             }
-
-            return matchCount == 0 ? 0 : RemoveMatchedEntries(shardIndex, matches!, matchCount, ref notify, ref failure);
         }
         finally
         {
             ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(copy, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
-            if (matches is not null)
-            {
-                ArrayPool<KeyValuePair<TKey, TValue>>.Shared.Return(matches, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<KeyValuePair<TKey, TValue>>());
-            }
         }
     }
 
@@ -795,26 +790,25 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
     }
 
-    /// <summary>Removes matched entries from a shard when their values are unchanged, publishing under the shard lock.</summary>
-    /// <param name="shardIndex">The shard to update.</param>
+    /// <summary>Removes the matched entries whose values are unchanged and publishes one notification for all of them.</summary>
     /// <param name="matches">The entries chosen by the predicate.</param>
     /// <param name="matchCount">The number of valid entries in <paramref name="matches"/>.</param>
-    /// <param name="notify">Records whether a removal committed outside a deferral.</param>
-    /// <param name="failure">Records the first exception a key selector threw while the indexes were updated.</param>
     /// <returns>The number of removed entries.</returns>
-    private int RemoveMatchedEntries(int shardIndex, KeyValuePair<TKey, TValue>[] matches, int matchCount, ref bool notify, ref Exception? failure)
+    private int RemoveMatchedEntries(KeyValuePair<TKey, TValue>[] matches, int matchCount)
     {
-        _locks[shardIndex].EnterWriteLock();
+        var removed = 0;
+        var notify = false;
+        Exception? failure = null;
+        QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
         try
         {
             QuaternaryCore.ThrowIfDisposed(_state);
-            var quad = _quads[shardIndex];
             var removedEntries = QuaternaryCore.HasChangeObservers(_state) ? new KeyValuePair<TKey, TValue>[matchCount] : null;
-            var removed = 0;
             try
             {
                 for (var i = 0; i < matchCount; i++)
                 {
+                    var quad = _quads[GetShard(matches[i].Key)];
                     if (!quad.TryGetValue(matches[i].Key, out var current)
                         || !EqualityComparer<TValue>.Default.Equals(current, matches[i].Value)
                         || !quad.Remove(matches[i].Key, out var value))
@@ -835,16 +829,18 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             finally
             {
                 // Key and value equality run user code, so the loop can stop part-way with entries already removed.
-                PublishRemovedEntries(shardIndex, removedEntries, removed);
-                notify |= removed > 0 && _state.DeferralDepth == 0;
+                PublishRemovedEntries(0, removedEntries, removed);
+                notify = removed > 0 && _state.DeferralDepth == 0;
             }
-
-            return removed;
         }
         finally
         {
-            _locks[shardIndex].ExitWriteLock();
+            QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
+            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
         }
+
+        QuaternaryCore.RethrowIfFailed(failure);
+        return removed;
     }
 
     /// <summary>Publishes the removed entries; call while the shard lock is held.</summary>
