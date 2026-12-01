@@ -36,6 +36,9 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
     /// <summary>Gets or sets the list sequence number of the last change applied; changes at or below it are skipped.</summary>
     public long AppliedSequence { get; set; }
 
+    /// <summary>Gets the backing list; both constructors store the items in a <see cref="List{T}"/>.</summary>
+    private List<T> Backing => (List<T>)Items;
+
     /// <summary>Inserts items at an index and raises one reset.</summary>
     /// <param name="index">The insertion index.</param>
     /// <param name="items">The items to insert.</param>
@@ -47,12 +50,9 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         }
 
         CheckReentrancy();
-        EnsureCapacity(Items.Count + items.Length);
-        for (var i = 0; i < items.Length; i++)
-        {
-            Items.Insert(index + i, items[i]);
-        }
-
+        var list = Backing;
+        ListCompat.EnsureCapacity(list, list.Count + items.Length);
+        list.InsertRange(index, items);
         RaiseReset();
     }
 
@@ -66,13 +66,10 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         }
 
         CheckReentrancy();
-        Items.Clear();
-        EnsureCapacity(items.Length);
-        for (var i = 0; i < items.Length; i++)
-        {
-            Items.Add(items[i]);
-        }
-
+        var list = Backing;
+        list.Clear();
+        ListCompat.EnsureCapacity(list, items.Length);
+        list.AddRange(items);
         RaiseReset();
     }
 
@@ -100,18 +97,7 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         }
 
         CheckReentrancy();
-        if (Items is List<T> list)
-        {
-            list.RemoveRange(index, count);
-        }
-        else
-        {
-            for (var i = 0; i < count; i++)
-            {
-                Items.RemoveAt(index);
-            }
-        }
-
+        Backing.RemoveRange(index, count);
         RaiseReset();
     }
 
@@ -121,17 +107,5 @@ internal sealed class RangeObservableCollection<T> : ObservableCollection<T>
         OnPropertyChanged(CountChangedEventArgs);
         OnPropertyChanged(ItemArrayChangedEventArgs);
         OnCollectionChanged(ResetEventArgs);
-    }
-
-    /// <summary>Grows the backing list so adding items does not reallocate repeatedly.</summary>
-    /// <param name="capacity">The required capacity.</param>
-    private void EnsureCapacity(int capacity)
-    {
-        if (Items is not List<T> list || list.Capacity >= capacity)
-        {
-            return;
-        }
-
-        list.Capacity = capacity;
     }
 }

@@ -32,17 +32,13 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
     }
 
     /// <summary>Initializes a new instance of the <see cref="ChangeSet{T}"/> struct from an array.</summary>
-    /// <param name="changes">The changes array. This array is not copied on .NET Framework.</param>
+    /// <param name="changes">The changes array, which is copied.</param>
     public ChangeSet(Change<T>[] changes)
     {
         ThrowHelper.ThrowIfNull(changes);
 
-#if NET6_0_OR_GREATER
         _changes = new Change<T>[changes.Length];
         changes.CopyTo(_changes, 0);
-#else
-        _changes = changes;
-#endif
 
         Count = changes.Length;
     }

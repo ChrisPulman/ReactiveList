@@ -515,6 +515,7 @@ namespace ReactiveList.Reactive.Collections
         public void Dispose() { }
         protected virtual void Dispose(bool disposing) { }
         public void Edit(System.Action<ReactiveList.Reactive.Core.IEditableList<T>> editAction) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public int IndexOf(T item) { }

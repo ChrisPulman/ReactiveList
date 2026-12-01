@@ -203,20 +203,32 @@ public partial class ReactiveList<T>
         _ => []
     };
 
-    /// <summary>Replaces the contents of a history mirror unless it already reflects the change.</summary>
+    /// <summary>Replaces the contents of a history mirror unless it does not exist or already reflects the change.</summary>
     /// <param name="mirror">The mirror, if it was created.</param>
-    /// <param name="sequence">The sequence of the change.</param>
-    /// <param name="items">The new contents.</param>
-    private static void SetHistory(RangeObservableCollection<T>? mirror, long sequence, T[] items)
+    /// <param name="change">The change.</param>
+    /// <param name="kind">Which history the mirror shows.</param>
+    /// <remarks>The history items are only gathered once a mirror needs them, so a list without mirrors allocates nothing here.</remarks>
+    private static void SetHistory(RangeObservableCollection<T>? mirror, in ListChange<T> change, HistoryKind kind)
     {
-        if (mirror is null || sequence <= mirror.AppliedSequence)
+        if (mirror is null || change.Sequence <= mirror.AppliedSequence)
         {
             return;
         }
 
-        mirror.AppliedSequence = sequence;
-        mirror.ReplaceAll(items);
+        mirror.AppliedSequence = change.Sequence;
+        mirror.ReplaceAll(HistoryItems(in change, kind));
     }
+
+    /// <summary>Gets the items a change contributes to a history.</summary>
+    /// <param name="change">The change.</param>
+    /// <param name="kind">Which history is wanted.</param>
+    /// <returns>The items.</returns>
+    private static T[] HistoryItems(in ListChange<T> change, HistoryKind kind) => kind switch
+    {
+        HistoryKind.Added => AddedItems(in change),
+        HistoryKind.Removed => RemovedItems(in change),
+        _ => ChangedItems(in change)
+    };
 
     /// <summary>Applies a change to the items mirror unless it already reflects the change.</summary>
     /// <param name="mirror">The mirror.</param>
@@ -374,13 +386,13 @@ public partial class ReactiveList<T>
 
         if (change.AffectsAddedAndRemoved)
         {
-            SetHistory(Volatile.Read(ref _addedMirror), change.Sequence, AddedItems(in change));
-            SetHistory(Volatile.Read(ref _removedMirror), change.Sequence, RemovedItems(in change));
+            SetHistory(Volatile.Read(ref _addedMirror), in change, HistoryKind.Added);
+            SetHistory(Volatile.Read(ref _removedMirror), in change, HistoryKind.Removed);
         }
 
         if (change.AffectsChanged)
         {
-            SetHistory(Volatile.Read(ref _changedMirror), change.Sequence, ChangedItems(in change));
+            SetHistory(Volatile.Read(ref _changedMirror), in change, HistoryKind.Changed);
         }
     }
 
@@ -562,12 +574,9 @@ public partial class ReactiveList<T>
             }
 
             mirror = new() { AppliedSequence = _version };
-            mirror.ReplaceAll(kind switch
-            {
-                HistoryKind.Added => AddedItems(in _historyAddedRemoved),
-                HistoryKind.Removed => RemovedItems(in _historyAddedRemoved),
-                _ => ChangedItems(in _historyChanged)
-            });
+            mirror.ReplaceAll(kind == HistoryKind.Changed
+                ? ChangedItems(in _historyChanged)
+                : HistoryItems(in _historyAddedRemoved, kind));
             Volatile.Write(ref field, mirror);
             return mirror;
         }

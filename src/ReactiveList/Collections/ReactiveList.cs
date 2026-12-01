@@ -267,10 +267,8 @@ public partial class ReactiveList<T> : IReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(T item)
     {
-        lock (SynchronizationLock)
-        {
-            return _internalList.Contains(item);
-        }
+        var snapshot = Volatile.Read(ref _snapshot);
+        return snapshot is not null ? Array.IndexOf(snapshot, item) >= 0 : IndexOfSlow(item) >= 0;
     }
 
     /// <inheritdoc/>
@@ -318,16 +316,8 @@ public partial class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
-    public IEnumerator<T> GetEnumerator()
-    {
-        T[] snapshot;
-        lock (SynchronizationLock)
-        {
-            snapshot = SnapshotLocked();
-        }
-
-        return ((IEnumerable<T>)snapshot).GetEnumerator();
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)(Volatile.Read(ref _snapshot) ?? SnapshotSlow())).GetEnumerator();
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -337,10 +327,8 @@ public partial class ReactiveList<T> : IReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int IndexOf(T item)
     {
-        lock (SynchronizationLock)
-        {
-            return _internalList.IndexOf(item);
-        }
+        var snapshot = Volatile.Read(ref _snapshot);
+        return snapshot is not null ? Array.IndexOf(snapshot, item) : IndexOfSlow(item);
     }
 
     /// <inheritdoc/>
@@ -871,13 +859,32 @@ public partial class ReactiveList<T> : IReactiveList<T>
             var item = _internalList[index];
 
             // Repeated reads with no mutation in between earn a snapshot, so later reads skip the lock; a write-then-read loop never pays the copy.
-            _readsSinceMutation++;
-            if (_readsSinceMutation == SnapshotAfterReads)
-            {
-                _ = SnapshotLocked();
-            }
-
+            CountLockedRead();
             return item;
+        }
+    }
+
+    /// <summary>Searches the list under the lock, which also earns a snapshot after repeated reads so later searches skip the lock.</summary>
+    /// <param name="item">The item to find.</param>
+    /// <returns>The index, or -1.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int IndexOfSlow(T item)
+    {
+        lock (SynchronizationLock)
+        {
+            var index = _internalList.IndexOf(item);
+            CountLockedRead();
+            return index;
+        }
+    }
+
+    /// <summary>Counts a read made under the lock and builds the snapshot once reads keep arriving without a mutation; call with the list lock held.</summary>
+    private void CountLockedRead()
+    {
+        _readsSinceMutation++;
+        if (_readsSinceMutation == SnapshotAfterReads)
+        {
+            _ = SnapshotLocked();
         }
     }
 
