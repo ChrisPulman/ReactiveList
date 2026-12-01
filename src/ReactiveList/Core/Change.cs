@@ -11,7 +11,6 @@ namespace ReactiveList.Core;
 /// <typeparam name="T">The type of item that changed.</typeparam>
 /// <remarks>
 /// This is a struct-based change notification to minimize heap allocations.
-/// Compatible with DynamicData's change patterns.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("Change: {Reason}")]
 public readonly record struct Change<T>

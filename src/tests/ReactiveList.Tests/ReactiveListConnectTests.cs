@@ -106,10 +106,7 @@ public class ReactiveListConnectTests
         await Assert.That(receivedChanges[0][0].Current).IsEqualTo(TestData.TestValueTwo);
     }
 
-    /// <summary>
-    /// Connect emits clear changes when collection is cleared.
-    /// Clear emits individual Remove changes for each cleared item (consistent with DynamicData behavior).
-    /// </summary>
+    /// <summary>Connect emits one Remove change for each cleared item when the collection is cleared.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
     public async Task Connect_EmitsClearChanges_WhenCleared()
@@ -123,7 +120,7 @@ public class ReactiveListConnectTests
         // Act
         list.Clear();
 
-        // Assert - Clear emits Remove changes for each item (DynamicData compatible behavior)
+        // Assert - Clear emits Remove changes for each item
         await Assert.That(receivedChanges).Count().IsEqualTo(1);
         await Assert.That(receivedChanges[0].Count).IsEqualTo(TestData.TestValueThree); // One Remove change per cleared item
         await Assert.That(receivedChanges[0].Removes).IsEqualTo(TestData.TestValueThree);

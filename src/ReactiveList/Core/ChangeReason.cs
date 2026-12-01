@@ -9,7 +9,7 @@ namespace ReactiveList.Core;
 #endif
 /// <summary>Specifies the reason for a change in a reactive collection.</summary>
 /// <remarks>
-/// This enumeration provides a unified change reason type compatible with DynamicData patterns.
+/// This enumeration provides a unified change reason type.
 /// Use this to identify the type of modification that occurred in a collection.
 /// </remarks>
 public enum ChangeReason

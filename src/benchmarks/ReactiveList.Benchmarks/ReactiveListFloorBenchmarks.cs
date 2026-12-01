@@ -107,6 +107,18 @@ public class ReactiveListFloorBenchmarks : IDisposable
         return sum;
     }
 
+    /// <summary>Benchmarks searching a one-item list.</summary>
+    /// <returns>Whether the item was found.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public bool Contains_Single() => _single.Contains(1);
+
+    /// <summary>Benchmarks finding the index of an item in a one-item list.</summary>
+    /// <returns>The index.</returns>
+    [Benchmark]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int IndexOf_Single() => _single.IndexOf(1);
+
     /// <summary>Benchmarks reading the contents as a span.</summary>
     /// <returns>The span length.</returns>
     [Benchmark]

@@ -13,6 +13,9 @@ public class ReactiveListDeliveryTests
     /// <summary>An item value used by single-step mutations.</summary>
     private const int Probe = 10;
 
+    /// <summary>The number of stream notifications that announce a rewrite: a clear and the new contents.</summary>
+    private const int RewriteNotifications = 2;
+
     /// <summary>The base of the values added in ranges.</summary>
     private const int Batch = 20;
 
@@ -252,7 +255,7 @@ public class ReactiveListDeliveryTests
         await Assert.That(after.Completions).IsEqualTo(1);
     }
 
-    /// <summary>An edit whose changes cancel out announces nothing, while an edit with a net change announces one batch.</summary>
+    /// <summary>An edit whose changes cancel out announces nothing, while an edit with a net change announces the rewrite as a clear plus the new contents.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
     public async Task Edit_AnnouncesOnlyTheNetChange()
@@ -272,7 +275,7 @@ public class ReactiveListDeliveryTests
 
         list.Edit(static editor => editor.Add(Nested + 1));
         var afterNetChange = recorder.Snapshot();
-        await Assert.That(afterNetChange.Stream).IsEqualTo(start.Stream + 1);
+        await Assert.That(afterNetChange.Stream).IsEqualTo(start.Stream + RewriteNotifications);
         await Assert.That(afterNetChange.Collection).IsEqualTo(start.Collection + 1);
     }
 

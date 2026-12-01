@@ -18,7 +18,7 @@ namespace ReactiveList.Internal;
 /// <param name="Removed">The removed items of a range, clear, replacement or edit.</param>
 /// <param name="Index">The position of the change, or -1 when unknown.</param>
 /// <param name="PreviousIndex">The previous position of a moved item.</param>
-/// <param name="Snapshot">The contents after the change when a mirror needs them, otherwise <see langword="null"/>.</param>
+/// <param name="Snapshot">The contents after the change when a mirror or stream observer needs them, otherwise <see langword="null"/>.</param>
 internal readonly record struct ListChange<T>(
     ListChangeKind Kind,
     long Sequence,
@@ -30,10 +30,17 @@ internal readonly record struct ListChange<T>(
     int PreviousIndex,
     T[]? Snapshot)
 {
+    /// <summary>Gets the contents before an edit when a stream observer needs them, otherwise <see langword="null"/>.</summary>
+    public T[]? Before { get; init; }
+
     /// <summary>Gets a value indicating whether the change replaces the added and removed history.</summary>
     public bool AffectsAddedAndRemoved => Kind is not (ListChangeKind.Updated or ListChangeKind.Moved or ListChangeKind.None
         or ListChangeKind.ClearedSilent or ListChangeKind.Refresh or ListChangeKind.Complete);
 
     /// <summary>Gets a value indicating whether the change replaces the changed history.</summary>
     public bool AffectsChanged => Kind is not (ListChangeKind.None or ListChangeKind.ClearedSilent or ListChangeKind.Refresh or ListChangeKind.Complete);
+
+    /// <summary>Gets this change without the whole-list snapshots, so keeping it as history does not retain the contents.</summary>
+    /// <returns>The change without snapshots.</returns>
+    internal ListChange<T> WithoutSnapshots() => this with { Snapshot = null, Before = null };
 }

@@ -23,7 +23,7 @@ namespace ReactiveList.Collections;
 /// </remarks>
 [Serializable]
 [DebuggerDisplay("Count = {Count}")]
-public partial class ReactiveList<T> : IReactiveList<T>
+public sealed partial class ReactiveList<T> : IReactiveList<T>
     where T : notnull
 {
     /// <summary>The largest number of requested items matched by scanning instead of hashing.</summary>
@@ -245,13 +245,6 @@ public partial class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
-    public void Dispose()
-    {
-        Dispose(true);
-        GC.SuppressFinalize(this);
-    }
-
-    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void ICollection<T>.Clear() => ((IList)this).Clear();
 
@@ -267,10 +260,8 @@ public partial class ReactiveList<T> : IReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Contains(T item)
     {
-        lock (SynchronizationLock)
-        {
-            return _internalList.Contains(item);
-        }
+        var snapshot = Volatile.Read(ref _snapshot);
+        return snapshot is not null ? Array.IndexOf(snapshot, item) >= 0 : IndexOfSlow(item) >= 0;
     }
 
     /// <inheritdoc/>
@@ -281,8 +272,10 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="editAction"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">Thrown, from the action, when it mutates this list instead of the supplied editor.</exception>
     /// <remarks>
-    /// Observers receive the net change: the items that were added and the items that were removed. If the action throws, the changes
-    /// it already made are kept and announced before the exception propagates.
+    /// An edit that changes the contents or only the order is announced once: <see cref="CollectionChanged"/> raises one reset, and <see cref="Stream"/>
+    /// carries a <c>Cleared</c> notification followed by one <c>BatchAdded</c> notification with the whole new contents, so replaying the stream
+    /// from any earlier copy ends equal to the list. <see cref="ItemsAdded"/> and <see cref="ItemsRemoved"/> show the net change. An edit with no
+    /// net effect announces nothing. If the action throws, the changes it already made are kept and announced before the exception propagates.
     /// </remarks>
     public void Edit(Action<IEditableList<T>> editAction)
     {
@@ -318,16 +311,8 @@ public partial class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
-    public IEnumerator<T> GetEnumerator()
-    {
-        T[] snapshot;
-        lock (SynchronizationLock)
-        {
-            snapshot = SnapshotLocked();
-        }
-
-        return ((IEnumerable<T>)snapshot).GetEnumerator();
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)(Volatile.Read(ref _snapshot) ?? SnapshotSlow())).GetEnumerator();
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -337,10 +322,8 @@ public partial class ReactiveList<T> : IReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int IndexOf(T item)
     {
-        lock (SynchronizationLock)
-        {
-            return _internalList.IndexOf(item);
-        }
+        var snapshot = Volatile.Read(ref _snapshot);
+        return snapshot is not null ? Array.IndexOf(snapshot, item) : IndexOfSlow(item);
     }
 
     /// <inheritdoc/>
@@ -666,11 +649,10 @@ public partial class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <summary>Releases the stream and observable resources; calling it more than once, or from several threads, is safe.</summary>
-    /// <param name="disposing">Whether managed resources are released.</param>
     /// <remarks>Reads keep working after disposal, mutations throw <see cref="ObjectDisposedException"/>.</remarks>
-    protected virtual void Dispose(bool disposing)
+    public void Dispose()
     {
-        if (!disposing || Interlocked.Exchange(ref _disposed, 1) != 0)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
@@ -688,20 +670,6 @@ public partial class ReactiveList<T> : IReactiveList<T>
         {
             Drain(in change);
         }
-    }
-
-    /// <summary>Raises a PropertyChanged event (per <see cref="INotifyPropertyChanged" />).</summary>
-    /// <param name="propertyName">Name of the property.</param>
-    protected virtual void OnPropertyChanged(string propertyName)
-    {
-        var args = propertyName switch
-        {
-            nameof(Count) => CountPropertyChangedEventArgs,
-            ItemArray => ItemArrayPropertyChangedEventArgs,
-            _ => new PropertyChangedEventArgs(propertyName)
-        };
-
-        PropertyChanged?.Invoke(this, args);
     }
 
     /// <summary>Determines whether the specified object can be stored in this list.</summary>
@@ -871,13 +839,32 @@ public partial class ReactiveList<T> : IReactiveList<T>
             var item = _internalList[index];
 
             // Repeated reads with no mutation in between earn a snapshot, so later reads skip the lock; a write-then-read loop never pays the copy.
-            _readsSinceMutation++;
-            if (_readsSinceMutation == SnapshotAfterReads)
-            {
-                _ = SnapshotLocked();
-            }
-
+            CountLockedRead();
             return item;
+        }
+    }
+
+    /// <summary>Searches the list under the lock, which also earns a snapshot after repeated reads so later searches skip the lock.</summary>
+    /// <param name="item">The item to find.</param>
+    /// <returns>The index, or -1.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private int IndexOfSlow(T item)
+    {
+        lock (SynchronizationLock)
+        {
+            var index = _internalList.IndexOf(item);
+            CountLockedRead();
+            return index;
+        }
+    }
+
+    /// <summary>Counts a read made under the lock and builds the snapshot once reads keep arriving without a mutation; call with the list lock held.</summary>
+    private void CountLockedRead()
+    {
+        _readsSinceMutation++;
+        if (_readsSinceMutation == SnapshotAfterReads)
+        {
+            _ = SnapshotLocked();
         }
     }
 
@@ -1194,7 +1181,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
             return false;
         }
 
-        change = CreateEdited(added, removed);
+        change = CreateEdited(before, added, removed);
         return Publish(in change);
     }
 }
