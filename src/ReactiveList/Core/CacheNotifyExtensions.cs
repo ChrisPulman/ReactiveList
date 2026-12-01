@@ -234,7 +234,7 @@ public static class CacheNotifyExtensions
         /// <remarks>
         /// This method bridges the gap between the Stream-based notifications and ChangeSet-based processing.
         /// Batch operations are expanded into individual changes within the change set.
-        /// Clear operations emit a change set with individual Remove changes for each cleared item (consistent with DynamicData).
+        /// Clear operations emit a change set with individual Remove changes for each cleared item.
         /// </remarks>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<ChangeSet<T>> ToChangeSets()

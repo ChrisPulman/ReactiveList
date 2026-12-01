@@ -7,7 +7,7 @@ namespace ReactiveList.Reactive.Core;
 #else
 namespace ReactiveList.Core;
 #endif
-/// <summary>Represents a set of changes to a collection, compatible with DynamicData patterns.</summary>
+/// <summary>Represents a set of changes to a collection.</summary>
 /// <typeparam name="T">The type of items in the collection.</typeparam>
 /// <remarks>
 /// This struct stores changes in a compact array. The disposable contract is retained for binary compatibility.

@@ -70,10 +70,6 @@ public partial class ReactiveList<T>
     [NonSerialized]
     private bool _inCallback;
 
-    /// <summary>Whether this is a subclass, which may override <see cref="OnPropertyChanged"/> and so always receives notifications.</summary>
-    [NonSerialized]
-    private bool _isDerived;
-
     /// <summary>Gets the stable synchronization primitive, creating it once when deserialization left it unset.</summary>
     private Lock SynchronizationLock => _lock ?? LazyInitializer.EnsureInitialized(ref _lock)!;
 
@@ -98,11 +94,8 @@ public partial class ReactiveList<T>
     private void OnDeserialized(StreamingContext context) => InitializeRuntimeState();
 
     /// <summary>Initializes fields that are not serialized during deserialization or object construction.</summary>
-    private void InitializeRuntimeState()
-    {
-        Volatile.Write(ref _count, _internalList.Count);
-        _isDerived = GetType() != typeof(ReactiveList<T>);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void InitializeRuntimeState() => Volatile.Write(ref _count, _internalList.Count);
 
     /// <summary>Rejects mutations of a disposed list and mutations from inside a lock-held callback.</summary>
     private void EnterMutation()
@@ -277,8 +270,7 @@ public partial class ReactiveList<T>
     /// <summary>Tests whether anything would observe a change; call with the list lock held.</summary>
     /// <returns><see langword="true"/> when a change must be delivered.</returns>
     private bool HasConsumers() =>
-        _isDerived
-        || CollectionChanged is not null
+        CollectionChanged is not null
         || PropertyChanged is not null
         || HasMirrors()
         || Volatile.Read(ref _streamPipeline)?.HasObservers == true
@@ -505,16 +497,17 @@ public partial class ReactiveList<T>
             return;
         }
 
-        if (!_isDerived && PropertyChanged is null)
+        var handler = PropertyChanged;
+        if (handler is null)
         {
             return;
         }
 
         if (kind is not (ListChangeKind.Updated or ListChangeKind.Moved))
         {
-            OnPropertyChanged(nameof(Count));
+            handler(this, CountPropertyChangedEventArgs);
         }
 
-        OnPropertyChanged(ItemArray);
+        handler(this, ItemArrayPropertyChangedEventArgs);
     }
 }

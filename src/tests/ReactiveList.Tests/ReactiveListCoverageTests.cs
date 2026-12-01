@@ -304,10 +304,6 @@ public class ReactiveListCoverageTests
         fixture.Dispose();
 
         await Assert.That(fixture.IsDisposed).IsTrue();
-
-        using var disposeHarness = new DisposeHarness<int>();
-        disposeHarness.DisposeWithoutManagedResources();
-        await Assert.That(disposeHarness.IsDisposed).IsFalse();
     }
 
     /// <summary>Public notification paths should preserve stream behavior and handle empty batch no-ops.</summary>
@@ -362,16 +358,6 @@ public class ReactiveListCoverageTests
     {
         var snapshot = new List<T>(items);
         snapshots.Add([.. snapshot]);
-    }
-
-    /// <summary>Provides DisposeHarness.</summary>
-    /// <typeparam name="T">The T type.</typeparam>
-    private sealed class DisposeHarness<T> : ReactiveList<T>
-        where T : notnull
-    {
-        /// <summary>Provides DisposeWithoutManagedResources.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DisposeWithoutManagedResources() => Dispose(false);
     }
 
     /// <summary>Provides RecordingObserver.</summary>

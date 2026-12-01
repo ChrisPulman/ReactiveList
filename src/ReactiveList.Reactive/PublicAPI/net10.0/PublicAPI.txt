@@ -440,34 +440,127 @@ namespace ReactiveList.Reactive.Collections
         public void ReplaceAll(System.Collections.Generic.IEnumerable<T> items) { }
         public System.Collections.Generic.IReadOnlyList<T> Snapshot() { }
     }
-    public class Reactive2DList<T> : ReactiveList.Reactive.Collections.ReactiveList<ReactiveList.Reactive.Collections.ReactiveList<T>> where T : notnull
+    [System.Diagnostics.DebuggerDisplay("Rows = {Count}")]
+    public sealed class Reactive2DList<T> : ReactiveList.Reactive.Collections.IReactiveList<ReactiveList.Reactive.Collections.ReactiveList<T>> where T : notnull
     {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList(ReactiveList.Reactive.Collections.ReactiveList<T> item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList(System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>> items) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList(System.Collections.Generic.IEnumerable<System.Collections.Generic.IEnumerable<T>> items) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList(System.Collections.Generic.IEnumerable<T> items) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList(T item) { }
+        public System.IObservable<System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>>> Added { get; }
+        public System.IObservable<System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>>> Changed { get; }
+        public int Count { get; }
+        public System.IObservable<System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>>> CurrentItems { get; }
+        public bool IsDisposed { get; }
+        public bool IsFixedSize { get; }
+        public bool IsReadOnly { get; }
+        public bool IsSynchronized { get; }
+        public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Collections.ReactiveList<T>> Items { get; }
+        public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Collections.ReactiveList<T>> ItemsAdded { get; }
+        public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Collections.ReactiveList<T>> ItemsChanged { get; }
+        public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Collections.ReactiveList<T>> ItemsRemoved { get; }
+        public System.IObservable<System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>>> Removed { get; }
+        public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<ReactiveList.Reactive.Collections.ReactiveList<T>>> Stream { get; }
+        public object SyncRoot { get; }
+        object? this[int index] { get; set; }
+        public long Version { get; }
+        public ReactiveList.Reactive.Collections.ReactiveList<T> this[int index] { get; set; }
+        public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Add(ReactiveList.Reactive.Collections.ReactiveList<T> item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public int Add(object? value) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void AddRange(System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>> items) { }
         public void AddRange(System.Collections.Generic.IEnumerable<System.Collections.Generic.IEnumerable<T>> items) { }
         public void AddRange(System.Collections.Generic.IEnumerable<T> items) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void AddRange(System.ReadOnlySpan<ReactiveList.Reactive.Collections.ReactiveList<T>> items) { }
         public void AddToInner(int outerIndex, System.Collections.Generic.IEnumerable<T> items) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void AddToInner(int outerIndex, T item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public System.ReadOnlyMemory<ReactiveList.Reactive.Collections.ReactiveList<T>> AsMemory() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public System.ReadOnlySpan<ReactiveList.Reactive.Collections.ReactiveList<T>> AsSpan() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Clear() { }
         public void ClearInner(int outerIndex) { }
-        protected override void Dispose(bool disposing) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void ClearWithoutDeallocation() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void ClearWithoutDeallocation(bool notifyChange) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool Contains(ReactiveList.Reactive.Collections.ReactiveList<T> item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool Contains(object? value) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void CopyTo(System.Span<ReactiveList.Reactive.Collections.ReactiveList<T>> destination) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void CopyTo(ReactiveList.Reactive.Collections.ReactiveList<T>[] array, int arrayIndex) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void CopyTo(System.Array array, int index) { }
+        public void Dispose() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Edit(System.Action<ReactiveList.Reactive.Core.IEditableList<ReactiveList.Reactive.Collections.ReactiveList<T>>> editAction) { }
         public System.Collections.Generic.IEnumerable<T> Flatten() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public System.Collections.Generic.IEnumerator<ReactiveList.Reactive.Collections.ReactiveList<T>> GetEnumerator() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public T GetItem(int outerIndex, int innerIndex) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public int IndexOf(ReactiveList.Reactive.Collections.ReactiveList<T> item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public int IndexOf(object? value) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Insert(int index, ReactiveList.Reactive.Collections.ReactiveList<T> item) { }
         public void Insert(int index, T item) { }
-        public void Insert(int index, System.Collections.Generic.IEnumerable<T> items, int innerIndex) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Insert(int index, object? value) { }
+        public void Insert(int outerIndex, System.Collections.Generic.IEnumerable<T> items, int innerIndex) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void InsertRange(int index, System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>> items) { }
         public void InsertRange(int index, System.Collections.Generic.IEnumerable<T> items) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Move(int oldIndex, int newIndex) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public bool Remove(ReactiveList.Reactive.Collections.ReactiveList<T> item) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Remove(System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>> items) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Remove(object? value) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void RemoveAt(int index) { }
         public void RemoveFromInner(int outerIndex, int innerIndex) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public int RemoveMany(System.Func<ReactiveList.Reactive.Collections.ReactiveList<T>, bool> predicate) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void RemoveRange(int index, int count) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void ReplaceAll(System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>> items) { }
         public void SetItem(int outerIndex, int innerIndex, T value) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public System.IDisposable Subscribe(System.IObserver<System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>>> observer) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ReactiveList.Reactive.Collections.ReactiveList<T>[] ToArray() { }
         public int TotalCount() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public void Update(ReactiveList.Reactive.Collections.ReactiveList<T> item, ReactiveList.Reactive.Collections.ReactiveList<T> newValue) { }
     }
     [System.Diagnostics.DebuggerDisplay("Count = {Count}")]
     [System.Serializable]
-    public class ReactiveList<T> : ReactiveList.Reactive.Collections.IReactiveList<T> where T : notnull
+    public sealed class ReactiveList<T> : ReactiveList.Reactive.Collections.IReactiveList<T> where T : notnull
     {
         public ReactiveList() { }
         public ReactiveList(System.Collections.Generic.IEnumerable<T> items) { }
@@ -513,7 +606,6 @@ namespace ReactiveList.Reactive.Collections
         public void CopyTo(System.Array array, int index) { }
         public void CopyTo(T[] array, int arrayIndex) { }
         public void Dispose() { }
-        protected virtual void Dispose(bool disposing) { }
         public void Edit(System.Action<ReactiveList.Reactive.Core.IEditableList<T>> editAction) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
@@ -527,7 +619,6 @@ namespace ReactiveList.Reactive.Collections
         public void InsertRange(int index, System.Collections.Generic.IEnumerable<T> items) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Move(int oldIndex, int newIndex) { }
-        protected virtual void OnPropertyChanged(string propertyName) { }
         public void Remove(System.Collections.Generic.IEnumerable<T> items) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public bool Remove(T item) { }

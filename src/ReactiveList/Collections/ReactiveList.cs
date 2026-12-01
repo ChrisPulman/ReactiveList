@@ -23,7 +23,7 @@ namespace ReactiveList.Collections;
 /// </remarks>
 [Serializable]
 [DebuggerDisplay("Count = {Count}")]
-public partial class ReactiveList<T> : IReactiveList<T>
+public sealed partial class ReactiveList<T> : IReactiveList<T>
     where T : notnull
 {
     /// <summary>The largest number of requested items matched by scanning instead of hashing.</summary>
@@ -242,13 +242,6 @@ public partial class ReactiveList<T> : IReactiveList<T>
         {
             Drain(in change);
         }
-    }
-
-    /// <inheritdoc/>
-    public void Dispose()
-    {
-        Dispose(true);
-        GC.SuppressFinalize(this);
     }
 
     /// <inheritdoc/>
@@ -656,11 +649,10 @@ public partial class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <summary>Releases the stream and observable resources; calling it more than once, or from several threads, is safe.</summary>
-    /// <param name="disposing">Whether managed resources are released.</param>
     /// <remarks>Reads keep working after disposal, mutations throw <see cref="ObjectDisposedException"/>.</remarks>
-    protected virtual void Dispose(bool disposing)
+    public void Dispose()
     {
-        if (!disposing || Interlocked.Exchange(ref _disposed, 1) != 0)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
@@ -678,20 +670,6 @@ public partial class ReactiveList<T> : IReactiveList<T>
         {
             Drain(in change);
         }
-    }
-
-    /// <summary>Raises a PropertyChanged event (per <see cref="INotifyPropertyChanged" />).</summary>
-    /// <param name="propertyName">Name of the property.</param>
-    protected virtual void OnPropertyChanged(string propertyName)
-    {
-        var args = propertyName switch
-        {
-            nameof(Count) => CountPropertyChangedEventArgs,
-            ItemArray => ItemArrayPropertyChangedEventArgs,
-            _ => new PropertyChangedEventArgs(propertyName)
-        };
-
-        PropertyChanged?.Invoke(this, args);
     }
 
     /// <summary>Determines whether the specified object can be stored in this list.</summary>
