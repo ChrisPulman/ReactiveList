@@ -332,7 +332,6 @@ namespace ReactiveList.Collections
         protected System.Collections.Concurrent.ConcurrentDictionary<string, ReactiveList.Core.ISecondaryIndex<TValue>> Indices { get; }
         public bool IsDisposed { get; }
         public bool IsReadOnly { get; }
-        protected System.Threading.ReaderWriterLockSlim[] Locks { get; }
         public System.IObservable<ReactiveList.Core.CacheNotify<TItem>> Stream { get; }
         public long Version { get; }
         public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;

@@ -31,7 +31,7 @@ internal static class QuaternaryShardHelpers
     /// <summary>Acquires write locks on every shard in strict ascending index order.</summary>
     /// <param name="locks">The shard locks to enter.</param>
     /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
-    internal static void EnterAllWriteLocks(ReaderWriterLockSlim[] locks)
+    internal static void EnterAllWriteLocks(ShardLock[] locks)
     {
         ThrowHelper.ThrowIfNull(locks);
 
@@ -53,7 +53,7 @@ internal static class QuaternaryShardHelpers
     /// <summary>Releases write locks on every shard in reverse index order.</summary>
     /// <param name="locks">The shard locks to exit.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void ExitAllWriteLocks(ReaderWriterLockSlim[] locks)
+    internal static void ExitAllWriteLocks(ShardLock[] locks)
     {
         ThrowHelper.ThrowIfNull(locks);
 
@@ -63,7 +63,7 @@ internal static class QuaternaryShardHelpers
     /// <summary>Acquires read locks on every shard in strict ascending index order.</summary>
     /// <param name="locks">The shard locks to enter.</param>
     /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
-    internal static void EnterAllReadLocks(ReaderWriterLockSlim[] locks)
+    internal static void EnterAllReadLocks(ShardLock[] locks)
     {
         ThrowHelper.ThrowIfNull(locks);
 
@@ -85,7 +85,7 @@ internal static class QuaternaryShardHelpers
     /// <summary>Releases read locks on every shard in reverse index order.</summary>
     /// <param name="locks">The shard locks to exit.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void ExitAllReadLocks(ReaderWriterLockSlim[] locks)
+    internal static void ExitAllReadLocks(ShardLock[] locks)
     {
         ThrowHelper.ThrowIfNull(locks);
 
@@ -143,7 +143,7 @@ internal static class QuaternaryShardHelpers
     /// <param name="copyShard">Copies projected items from one shard into the destination list.</param>
     /// <returns>A list containing the collected items across all shards.</returns>
     internal static List<TResult> CollectFromShardsReadLocked<TShard, TResult>(
-        ReaderWriterLockSlim[] locks,
+        ShardLock[] locks,
         TShard[] shards,
         int initialCapacity,
         Action<TShard, List<TResult>> copyShard)
@@ -255,7 +255,7 @@ internal static class QuaternaryShardHelpers
     /// <summary>Releases the first <paramref name="held"/> write locks in reverse index order.</summary>
     /// <param name="locks">The shard locks.</param>
     /// <param name="held">The number of leading locks that are held.</param>
-    private static void ExitWriteLocks(ReaderWriterLockSlim[] locks, int held)
+    private static void ExitWriteLocks(ShardLock[] locks, int held)
     {
         for (var i = held - 1; i >= 0; i--)
         {
@@ -266,7 +266,7 @@ internal static class QuaternaryShardHelpers
     /// <summary>Releases the first <paramref name="held"/> read locks in reverse index order.</summary>
     /// <param name="locks">The shard locks.</param>
     /// <param name="held">The number of leading locks that are held.</param>
-    private static void ExitReadLocks(ReaderWriterLockSlim[] locks, int held)
+    private static void ExitReadLocks(ShardLock[] locks, int held)
     {
         for (var i = held - 1; i >= 0; i--)
         {

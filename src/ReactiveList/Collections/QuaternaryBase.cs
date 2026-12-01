@@ -41,13 +41,13 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <summary>Cached arguments reported for every legacy collection change.</summary>
     private static readonly NotifyCollectionChangedEventArgs ResetEventArgs = new(NotifyCollectionChangedAction.Reset);
 
-    /// <summary>The per-shard reader-writer locks.</summary>
-    private readonly ReaderWriterLockSlim[] _locks =
+    /// <summary>The per-shard locks.</summary>
+    private readonly ShardLock[] _locks =
     [
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion),
-        new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
+        new(),
+        new(),
+        new(),
+        new()
     ];
 
     /// <summary>The synchronization context captured when this collection was created.</summary>
@@ -146,13 +146,13 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
         get => _indexList.Length != 0;
     }
 
+    /// <summary>Gets the per-shard locks used to synchronize access to the shards.</summary>
+    internal ShardLock[] Locks => _locks;
+
     /// <summary>Gets thread-safe secondary indices associated with the current instance.</summary>
     /// <remarks>Each entry maps a unique index name to its corresponding secondary index. This dictionary
     /// enables efficient retrieval and management of secondary indices in concurrent scenarios.</remarks>
     protected ConcurrentDictionary<string, ISecondaryIndex<TValue>> Indices { get; } = new();
-
-    /// <summary>Gets the array of ReaderWriterLockSlim instances used to synchronize access to shared resources.</summary>
-    protected ReaderWriterLockSlim[] Locks => _locks;
 
     /// <summary>Gets the shard containers used by the base class for generic lifecycle operations.</summary>
     protected abstract IReadOnlyList<IQuad<TItem>> BaseQuads { get; }
