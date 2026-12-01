@@ -8,7 +8,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures <see cref="SecondaryIndex{T, TKey}"/> add, remove and lookup cost.</summary>
 [MemoryDiagnoser]
-public class SecondaryIndexBenchmarks
+public sealed class SecondaryIndexBenchmarks
 {
     /// <summary>The number of distinct keys.</summary>
     private const int KeyCount = 8;

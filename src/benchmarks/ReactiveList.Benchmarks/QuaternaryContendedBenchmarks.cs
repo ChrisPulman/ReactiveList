@@ -6,7 +6,7 @@ namespace ReactiveList.Benchmarks;
 
 /// <summary>Measures quaternary collections with 1,000 to 10,000 items and several threads writing at once.</summary>
 [MemoryDiagnoser]
-public class QuaternaryContendedBenchmarks : IDisposable
+public sealed class QuaternaryContendedBenchmarks : IDisposable
 {
     /// <summary>The number of concurrent workers.</summary>
     private const int WorkerCount = 8;
@@ -40,8 +40,8 @@ public class QuaternaryContendedBenchmarks : IDisposable
     /// <inheritdoc/>
     public void Dispose()
     {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
+        _list.Dispose();
+        _dictionary.Dispose();
     }
 
     /// <summary>Adds items from several threads, then clears the list.</summary>
@@ -75,19 +75,6 @@ public class QuaternaryContendedBenchmarks : IDisposable
         var count = _dictionary.Count;
         _dictionary.Clear();
         return count;
-    }
-
-    /// <summary>Releases the collections.</summary>
-    /// <param name="disposing">Whether managed resources are being released.</param>
-    protected virtual void Dispose(bool disposing)
-    {
-        if (!disposing)
-        {
-            return;
-        }
-
-        _list.Dispose();
-        _dictionary.Dispose();
     }
 
     /// <summary>Gets the number of items each worker writes.</summary>
