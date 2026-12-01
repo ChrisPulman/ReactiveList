@@ -13,6 +13,12 @@ public sealed class ViewBatchRemovalTests
     /// <summary>The number of items mutated so the filter rejects them.</summary>
     private const int Mutated = 40;
 
+    /// <summary>The distance between removed items in the positionless removal.</summary>
+    private const int Stride = 2;
+
+    /// <summary>The number of items in the positionless removal.</summary>
+    private const int CountedItems = 400;
+
     /// <summary>The batch size above which the view replaces its contents with one reset.</summary>
     private const int SmallLimit = 20;
 
@@ -57,6 +63,43 @@ public sealed class ViewBatchRemovalTests
         list.RemoveRange(0, Large);
 
         await Assert.That(view.Items.Count).IsEqualTo(0);
+    }
+
+    /// <summary>A positionless batch removal finds its items without comparing each one with the mirror.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PositionlessBatchRemoval_ManyItems_FindsThemInOnePass()
+    {
+        var items = new EqualityCountingItem[CountedItems];
+        for (var i = 0; i < items.Length; i++)
+        {
+            items[i] = new(i);
+        }
+
+        using var source = new ReactiveList<EqualityCountingItem>(items);
+        var buffer = new ViewChangeBuffer<EqualityCountingItem>(source);
+        var sink = new RecordingMirrorSink<EqualityCountingItem>();
+
+        // Every other item, newest first.
+        var removed = new EqualityCountingItem[CountedItems / Stride];
+        for (var i = 0; i < removed.Length; i++)
+        {
+            removed[i] = items[CountedItems - 1 - (i * Stride)];
+        }
+
+        var array = ArrayPool<EqualityCountingItem>.Shared.Rent(removed.Length);
+        Array.Copy(removed, array, removed.Length);
+        EqualityCountingItem.ResetComparisons();
+        _ = buffer.Capture(new(CacheAction.BatchRemoved, null, new(array, removed.Length)), source.Version + 1);
+        _ = buffer.ApplyNext(sink);
+
+        await Assert.That(EqualityCountingItem.Comparisons).IsEqualTo(0);
+        await Assert.That(sink.Events.Count).IsEqualTo(removed.Length);
+        await Assert.That(buffer.Items.Count).IsEqualTo(CountedItems - removed.Length);
+        for (var i = 0; i < buffer.Items.Count; i++)
+        {
+            await Assert.That(buffer.Items[i].Id % Stride).IsEqualTo(0);
+        }
     }
 
     /// <summary>A large positionless removal removes the earliest equal items and keeps the rest in order.</summary>
