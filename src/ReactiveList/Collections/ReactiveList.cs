@@ -196,18 +196,23 @@ public partial class ReactiveList<T> : IReactiveList<T>
         }
     }
 
-    /// <summary>Gets a read-only span over an immutable snapshot of the items.</summary>
+    /// <summary>Gets a read-only span over a snapshot of the items.</summary>
     /// <returns>A span over the items as they were when this method ran.</returns>
     /// <remarks>
-    /// The snapshot is shared by every caller until the next mutation, so repeated calls between mutations do not copy.
-    /// Later mutations are not reflected in a span that was already returned.
+    /// The span is a point-in-time view. It never changes and never throws when other threads mutate the list, but it also
+    /// never shows those later mutations: call this method again to see them. Calls made with no mutation in between return
+    /// the same shared snapshot without copying. The snapshot must be treated as read-only.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ReadOnlySpan<T> AsSpan() => AsMemory().Span;
 
-    /// <summary>Gets a memory region over an immutable snapshot of the items.</summary>
+    /// <summary>Gets a read-only memory region over a snapshot of the items.</summary>
     /// <returns>A read-only memory region over the items as they were when this method ran.</returns>
-    /// <remarks>The snapshot is shared with <see cref="AsSpan"/> and enumeration until the next mutation.</remarks>
+    /// <remarks>
+    /// The region has the same contract as <see cref="AsSpan"/>: it is a point-in-time view that later mutations do not change,
+    /// and it is shared with <see cref="AsSpan"/> and enumeration until the next mutation. It stays valid after the list is
+    /// disposed. It must be treated as read-only.
+    /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ReadOnlyMemory<T> AsMemory() => Volatile.Read(ref _snapshot) ?? SnapshotSlow();
 
