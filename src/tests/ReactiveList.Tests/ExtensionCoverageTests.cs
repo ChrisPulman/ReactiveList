@@ -178,7 +178,7 @@ public class ExtensionCoverageTests
         stream.OnNext(new(CacheAction.Cleared, default));
 
         await Assert.That(GetActions(received))
-            .IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchOperation, CacheAction.BatchOperation, CacheAction.Cleared], CollectionOrdering.Matching);
+            .IsEquivalentTo([CacheAction.Added, CacheAction.Removed, CacheAction.BatchAdded, CacheAction.BatchRemoved, CacheAction.Cleared], CollectionOrdering.Matching);
         await Assert.That(received[0].Item.Value).IsEqualTo(AlphaItem);
         await Assert.That(received[1].Item.Value).IsEqualTo("beta");
         var addedBatch = received[CoverageValueTwo].Batch!;
