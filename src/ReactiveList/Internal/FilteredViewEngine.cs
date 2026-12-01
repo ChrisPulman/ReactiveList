@@ -334,7 +334,7 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
             }
         }
 
-        if (flips > BatchObservableCollection<T>.ResetThreshold)
+        if (flips > Filtered.ResetLimit)
         {
             _flags.Clear();
             _flags.AddRange(newFlags);

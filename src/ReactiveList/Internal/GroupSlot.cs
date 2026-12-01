@@ -14,5 +14,5 @@ namespace ReactiveList.Internal;
 /// <param name="Key">The group key.</param>
 /// <param name="Items">The mutable members.</param>
 /// <param name="Group">The public group wrapper.</param>
-internal sealed record GroupSlot<TKey, T>(TKey Key, ObservableCollection<T> Items, ReactiveGroup<TKey, T> Group)
+internal sealed record GroupSlot<TKey, T>(TKey Key, BatchObservableCollection<T> Items, ReactiveGroup<TKey, T> Group)
     where TKey : notnull;

@@ -12,7 +12,7 @@ namespace ReactiveList.Internal;
 /// <typeparam name="T">The element type.</typeparam>
 internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
 {
-    /// <summary>The number of changed positions above which the contents are replaced with one reset notification.</summary>
+    /// <summary>The number of changed positions above which the live query engine replaces its contents with one reset notification. Views use <see cref="ResetLimit"/>.</summary>
     internal const int ResetThreshold = 32;
 
     /// <summary>The cached count change notification.</summary>
@@ -45,7 +45,7 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <param name="synchronizeReads">Whether the facade can read from other threads.</param>
     internal BatchObservableCollection(bool synchronizeReads) => _readGate = synchronizeReads ? new() : null;
 
-    /// <summary>Gets or sets the batch size above which a batch raises one reset instead of one notification per change.</summary>
+    /// <summary>Gets or sets the number of changes above which one operation raises a single reset instead of one notification per change.</summary>
     internal int ResetLimit { get; set; } = int.MaxValue;
 
     /// <summary>Copies the items as they exist at one point in time.</summary>
@@ -84,6 +84,10 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void BeginBatch(int size) => _quiet = size > ResetLimit;
 
+    /// <summary>Starts applying changes silently until <see cref="EndBatch"/>, for a collection created while a larger batch is being applied.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void BeginQuiet() => _quiet = true;
+
     /// <summary>Finishes a batch and raises the single reset when the batch was applied silently.</summary>
     internal void EndBatch()
     {
@@ -119,7 +123,7 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         }
 
         differences += Math.Abs(target.Count - Count);
-        if (differences > ResetThreshold)
+        if (differences > ResetLimit)
         {
             ReplaceAll(target);
             return;

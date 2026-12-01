@@ -73,7 +73,7 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <inheritdoc/>
     public void ItemsInserted(int index, int count)
     {
-        if (count > BatchObservableCollection<T>.ResetThreshold)
+        if (count > Sorted.ResetLimit)
         {
             MirrorReset();
             return;
