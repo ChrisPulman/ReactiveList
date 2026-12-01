@@ -12,6 +12,12 @@ internal static class ViewFuzzSupport
     /// <summary>The exclusive upper bound of generated item values. Small so duplicates are common.</summary>
     internal const int ValueRange = 12;
 
+    /// <summary>The exclusive upper bound of generated dictionary keys. Small so keys collide and entries are updated.</summary>
+    internal const int KeyRange = 8;
+
+    /// <summary>The number of times a racing copy of a view collection is retried.</summary>
+    internal const int CopyAttempts = 100;
+
     /// <summary>The value written last to prove every earlier notification has been processed.</summary>
     internal const int Sentinel = 1000;
 
@@ -32,9 +38,6 @@ internal static class ViewFuzzSupport
 
     /// <summary>Values divisible by this number fail the default filter.</summary>
     private const int FilterDivisor = 3;
-
-    /// <summary>The number of times a racing copy of a view collection is retried.</summary>
-    private const int CopyAttempts = 100;
 
     /// <summary>The timeout, in milliseconds, for waiting on background delivery.</summary>
     private const int SettleTimeoutMilliseconds = 10_000;
@@ -179,6 +182,67 @@ internal static class ViewFuzzSupport
             default:
             {
                 list.Add(op.A % ValueRange);
+                break;
+            }
+        }
+    }
+
+    /// <summary>Applies one mutation to a quaternary dictionary, mapping list style operations to key based ones.</summary>
+    /// <param name="dictionary">The dictionary to mutate.</param>
+    /// <param name="op">The mutation.</param>
+    internal static void Apply(QuaternaryDictionary<int, int> dictionary, ViewFuzzOp op)
+    {
+        var key = op.A % KeyRange;
+        var value = op.B % ValueRange;
+        var divisor = (op.A % DivisorSpan) + DivisorBase;
+        switch (op.Kind)
+        {
+            case ViewFuzzKind.Remove or ViewFuzzKind.RemoveAt:
+            {
+                _ = dictionary.Remove(key);
+                break;
+            }
+
+            case ViewFuzzKind.RemoveRange or ViewFuzzKind.RemoveItems:
+            {
+                dictionary.RemoveKeys(op.Items);
+                break;
+            }
+
+            case ViewFuzzKind.RemoveMany:
+            {
+                _ = dictionary.RemoveMany(entry => entry.Value % divisor == 0);
+                break;
+            }
+
+            case ViewFuzzKind.Clear:
+            {
+                dictionary.Clear();
+                break;
+            }
+
+            case ViewFuzzKind.ReplaceAll or ViewFuzzKind.Edit:
+            {
+                dictionary.Edit(edit =>
+                {
+                    if (op.Kind == ViewFuzzKind.ReplaceAll)
+                    {
+                        edit.Clear();
+                    }
+
+                    foreach (var item in op.Items)
+                    {
+                        edit[item % KeyRange] = value;
+                    }
+
+                    _ = edit.Remove(key);
+                });
+                break;
+            }
+
+            default:
+            {
+                dictionary.AddOrUpdate(key, value);
                 break;
             }
         }

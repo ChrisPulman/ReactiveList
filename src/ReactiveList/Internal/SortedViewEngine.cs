@@ -189,7 +189,7 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
 
         for (var i = low; i < Sorted.Count && _comparer.Compare(Sorted[i], item) == 0; i++)
         {
-            if (ViewChangeBuffer<T>.SameItem(Sorted[i], item))
+            if (ItemComparison.SameItem(Sorted[i], item))
             {
                 return i;
             }
@@ -197,7 +197,7 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
 
         for (var i = 0; i < Sorted.Count; i++)
         {
-            if (ViewChangeBuffer<T>.SameItem(Sorted[i], item))
+            if (ItemComparison.SameItem(Sorted[i], item))
             {
                 return i;
             }

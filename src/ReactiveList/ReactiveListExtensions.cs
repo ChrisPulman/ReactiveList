@@ -946,9 +946,7 @@ public static class ReactiveListExtensions
             }
 #endif
 
-            // Thread-safe snapshot
-            var snapshot = source.ToArray();
-            return new(source.Stream, snapshot, static _ => true, TimeSpan.FromMilliseconds(throttleMs), scheduler);
+            return new(source, static _ => true, TimeSpan.FromMilliseconds(throttleMs), scheduler);
         }
 
         /// <summary>
@@ -985,9 +983,7 @@ public static class ReactiveListExtensions
             }
 #endif
 
-            // Thread-safe snapshot
-            var snapshot = source.ToArray();
-            return new(source.Stream, snapshot, filter, TimeSpan.FromMilliseconds(throttleMs), scheduler);
+            return new(source, filter, TimeSpan.FromMilliseconds(throttleMs), scheduler);
         }
 
         /// <summary>Connects to the change stream and converts to ChangeSet format for compatibility with DynamicData-style processing.</summary>

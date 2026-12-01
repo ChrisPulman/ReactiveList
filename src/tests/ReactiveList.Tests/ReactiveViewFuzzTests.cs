@@ -102,6 +102,60 @@ public class ReactiveViewFuzzTests
             iter: ThrottledIterations,
             threads: 1);
 
+    /// <summary>The public factory over a quaternary list yields a view that converges to the filtered source.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task PublicFactory_OverQuaternaryList_ConvergesToFilteredSource() =>
+        Check.SampleAsync(
+            Gen.Select(ViewFuzzSupport.InitialGen, ViewFuzzSupport.OpsGen(MaxOps)),
+            static async (initial, ops) =>
+            {
+                using var list = new QuaternaryList<int>();
+                list.AddRange(initial);
+                using var view = ((IReactiveSource<int>)list).CreateView(ViewFuzzSupport.Passes, Sequencer.Immediate, 0);
+
+                foreach (var op in ops)
+                {
+                    ViewFuzzSupport.Apply(list, op);
+                }
+
+                list.Add(ViewFuzzSupport.Sentinel);
+                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
+
+                var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
+                await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
+            },
+            iter: Iterations,
+            threads: 1);
+
+    /// <summary>The public factory over a reactive list yields a view that converges to the filtered source.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task PublicFactory_OverReactiveListSource_Throttled_ConvergesToFilteredSource() =>
+        Check.SampleAsync(
+            Gen.Select(ViewFuzzSupport.InitialGen, ViewFuzzSupport.OpsGen(MaxOps)),
+            static async (initial, ops) =>
+            {
+                using var list = new ReactiveList<int>();
+                list.AddRange(initial);
+                using var view = ((IReactiveSource<int>)list).CreateView(ViewFuzzSupport.Passes, ReactiveListScheduler.Default, ThrottleMilliseconds);
+
+                foreach (var op in ops)
+                {
+                    ViewFuzzSupport.Apply(list, op);
+                }
+
+                list.Add(ViewFuzzSupport.Sentinel);
+                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
+
+                var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
+                await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
+            },
+            iter: ThrottledIterations,
+            threads: 1);
+
     /// <summary>A filtered view over a reactive list matches the source in source order.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

@@ -65,16 +65,17 @@ where T : notnull
     /// <param name="filter">A predicate used to determine which source items are included in the view.</param>
     /// <param name="throttle">The coalescing window for incoming notifications.</param>
     /// <param name="scheduler">The scheduler on which notifications are applied.</param>
+    /// <param name="sameEntry">Tells whether two items are the same source entry, for keyed sources whose updates do not name the replaced item.</param>
 #if NET8_0_OR_GREATER
-    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, in TimeSpan throttle, ISequencer scheduler)
+    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, in TimeSpan throttle, ISequencer scheduler, Func<T, T, bool>? sameEntry = null)
 #else
-    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, TimeSpan throttle, ISequencer scheduler)
+    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, TimeSpan throttle, ISequencer scheduler, Func<T, T, bool>? sameEntry = null)
 #endif
     {
         ThrowHelper.ThrowIfNull(source);
         ThrowHelper.ThrowIfNull(filter);
 
-        _projection = new(source, static item => item, ViewSourceRules.Create(source, filter), ItemsPropertyName);
+        _projection = new(source, static item => item, ViewSourceRules.Create(source, filter, sameEntry), ItemsPropertyName);
         Items = _projection.Items;
         _projection.StartFromSource(source.Stream, throttle, scheduler);
     }

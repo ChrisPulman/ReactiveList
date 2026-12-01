@@ -16,8 +16,10 @@ namespace ReactiveList.Internal;
 /// <typeparam name="T">The projected element type.</typeparam>
 internal sealed class StreamProjection<TSource, T> : IDisposable
     where TSource : notnull
-    where T : notnull
 {
+    /// <summary>The most spins disposal makes waiting for a drain on another thread, which bounds the wait to roughly a tenth of a second.</summary>
+    private const int MaxDrainSpins = 2000;
+
     /// <summary>Synchronizes notification producers with the draining consumer.</summary>
     private readonly Lock _gate = new();
 
@@ -63,11 +65,17 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>Whether a source copy still has to be confirmed once the notifications that raced with it have arrived.</summary>
     private bool _settlePending;
 
+    /// <summary>Whether a notification was discarded because a source copy already contained it.</summary>
+    private bool _droppedCovered;
+
     /// <summary>Whether a notification was applied since the last source copy.</summary>
     private bool _appliedSinceCopy;
 
     /// <summary>The number of full source copies made, for tests.</summary>
     private int _resyncCount;
+
+    /// <summary>The managed thread id of the drain that owns the projection.</summary>
+    private int _drainThread;
 
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
@@ -129,6 +137,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
         _dispatcher?.Dispose();
         _disposables.Dispose();
+        WaitForDrain();
         lock (_gate)
         {
             while (_pending.Count > 0)
@@ -183,10 +192,14 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         _dispatcher?.Notify();
     }
 
+    /// <summary>Asks the next drain to rebuild the projection from the source.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void RequestResync() => Volatile.Write(ref _resyncRequested, 1);
+
     /// <summary>Rebuilds the projection from the source on the calling thread.</summary>
     internal void Refresh()
     {
-        Volatile.Write(ref _resyncRequested, 1);
+        RequestResync();
         Drain();
     }
 
@@ -203,7 +216,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             var changed = false;
             try
             {
-                changed = DrainCore();
+                // Dispose waits for the drain flag, so a drain that wins the race with it must not touch the source.
+                _drainThread = Environment.CurrentManagedThreadId;
+                changed = !IsDisposed && DrainCore();
             }
             finally
             {
@@ -219,6 +234,24 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             {
                 return;
             }
+        }
+    }
+
+    /// <summary>
+    /// Waits for a drain on another thread to finish, so the owner can dispose the source afterwards without a reader
+    /// still inside it. A drain on the calling thread is not waited for, because it is the one disposing.
+    /// </summary>
+    private void WaitForDrain()
+    {
+        var spinner = default(SpinWait);
+        for (var spins = 0; spins < MaxDrainSpins; spins++)
+        {
+            if (Volatile.Read(ref _draining) == 0 || Volatile.Read(ref _drainThread) == Environment.CurrentManagedThreadId)
+            {
+                return;
+            }
+
+            spinner.SpinOnce();
         }
     }
 
@@ -303,8 +336,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 return true;
             }
 
-            // The last source copy already includes this change.
+            // The last source copy already includes this change, but listeners still hear that the source changed.
             next.Notification.Batch?.Dispose();
+            _droppedCovered = true;
         }
     }
 
@@ -354,6 +388,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
             changed = true;
             _appliedSinceCopy = true;
+        }
+
+        if (_droppedCovered)
+        {
+            _droppedCovered = false;
+            changed = true;
         }
 
         return anomaly;
@@ -453,24 +493,56 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <returns>Whether a rebuild is needed.</returns>
     private bool ApplyUpdated(CacheNotify<TSource> notification)
     {
-        var previousRaw = notification.Previous;
-        if (previousRaw is null && _source is not null)
+        var hasPrevious = _rules.PreviousIsReliable && notification.Previous is not null;
+        if (!hasPrevious && _source is not null && _rules.SameEntry is null)
         {
+            // Nothing says which element was replaced.
             return true;
         }
 
         var current = notification.Item is { } raw ? _select(raw) : default(T?);
-        var lookup = previousRaw is not null ? _select(previousRaw) : current;
-        var index = lookup is null ? -1 : IndexOf(lookup);
-        return StoreUpdate(index, current, previousRaw is not null);
+        if (!hasPrevious)
+        {
+            return StoreUpdate(FindEntry(current), current, mayAdd: _rules.SameEntry is not null, previousMatched: false);
+        }
+
+        var previous = _select(notification.Previous!);
+        return StoreUpdate(IndexOf(previous), current, mayAdd: true, _rules.Matches(previous));
+    }
+
+    /// <summary>Finds the element for the same entry as <paramref name="current"/> when the rules can identify entries.</summary>
+    /// <param name="current">The updated element.</param>
+    /// <returns>The index, or -1.</returns>
+    private int FindEntry(T? current)
+    {
+        if (current is null)
+        {
+            return -1;
+        }
+
+        if (_rules.SameEntry is not { } sameEntry)
+        {
+            return IndexOf(current);
+        }
+
+        for (var i = 0; i < Target.Count; i++)
+        {
+            if (sameEntry(Target[i], current))
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>Stores the outcome of an update.</summary>
     /// <param name="index">The index of the replaced occurrence, or -1.</param>
     /// <param name="current">The new item, or <see langword="null"/> when the update carried none.</param>
-    /// <param name="hadPrevious">Whether the update identified the item it replaced.</param>
+    /// <param name="mayAdd">Whether an item that is not yet present may be added, which needs the update to identify what it replaced.</param>
+    /// <param name="previousMatched">Whether the replaced item belonged in the projection, so it should have been found.</param>
     /// <returns>Whether a rebuild is needed.</returns>
-    private bool StoreUpdate(int index, T? current, bool hadPrevious)
+    private bool StoreUpdate(int index, T? current, bool mayAdd, bool previousMatched)
     {
         if (current is null || !_rules.Matches(current))
         {
@@ -479,7 +551,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 Target.RemoveAt(index);
             }
 
-            return false;
+            return index < 0 && previousMatched && _source is not null;
         }
 
         if (index >= 0)
@@ -488,13 +560,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return false;
         }
 
-        if (!hadPrevious)
+        if (mayAdd)
         {
-            return false;
+            Target.Add(current);
         }
 
-        Target.Add(current);
-        return _source is not null;
+        return previousMatched && _source is not null;
     }
 
     /// <summary>Applies an in-place refresh.</summary>
@@ -609,5 +680,5 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="item">The item to find.</param>
     /// <returns>The index, or -1.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int IndexOf(T item) => ViewChangeBuffer<T>.FindIndex(Target, item);
+    private int IndexOf(T item) => ItemComparison.FindIndex(Target, item);
 }

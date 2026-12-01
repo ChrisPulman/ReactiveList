@@ -224,7 +224,7 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     {
         for (var i = 0; i < slot.Items.Count; i++)
         {
-            if (ViewChangeBuffer<T>.SameItem(slot.Items[i], item))
+            if (ItemComparison.SameItem(slot.Items[i], item))
             {
                 return i;
             }

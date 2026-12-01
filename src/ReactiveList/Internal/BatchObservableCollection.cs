@@ -11,7 +11,6 @@ namespace ReactiveList.Internal;
 /// <summary>An observable collection that can replace its contents with a single reset notification.</summary>
 /// <typeparam name="T">The element type.</typeparam>
 internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
-    where T : notnull
 {
     /// <summary>The number of changed positions above which the contents are replaced with one reset notification.</summary>
     internal const int ResetThreshold = 32;
@@ -33,7 +32,7 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         var limit = Math.Min(target.Count, Count);
         for (var i = 0; i < limit; i++)
         {
-            if (!ViewChangeBuffer<T>.SameItem(this[i], target[i]))
+            if (!ItemComparison.SameItem(this[i], target[i]))
             {
                 differences++;
             }
@@ -48,7 +47,7 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
 
         for (var i = 0; i < limit; i++)
         {
-            if (!ViewChangeBuffer<T>.SameItem(this[i], target[i]))
+            if (!ItemComparison.SameItem(this[i], target[i]))
             {
                 this[i] = target[i];
             }

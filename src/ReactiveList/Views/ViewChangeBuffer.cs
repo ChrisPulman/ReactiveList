@@ -58,42 +58,6 @@ internal sealed class ViewChangeBuffer<T>
         }
     }
 
-    /// <summary>Finds an occurrence, preferring reference identity over value equality.</summary>
-    /// <param name="items">The collection to search.</param>
-    /// <param name="item">The occurrence to locate.</param>
-    /// <returns>The matching index, or -1.</returns>
-    internal static int FindIndex(IEnumerable<T> items, T item)
-    {
-        var index = 0;
-        var equalIndex = -1;
-        foreach (var candidate in items)
-        {
-            if (!typeof(T).IsValueType && ReferenceEquals(candidate, item))
-            {
-                return index;
-            }
-
-            if (equalIndex < 0 && EqualityComparer<T>.Default.Equals(candidate, item))
-            {
-                equalIndex = index;
-            }
-
-            index++;
-        }
-
-        return equalIndex;
-    }
-
-    /// <summary>Compares two items by reference for reference types and by value for value types.</summary>
-    /// <param name="left">The first item.</param>
-    /// <param name="right">The second item.</param>
-    /// <returns><see langword="true"/> when the items are the same occurrence.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static bool SameItem(T? left, T? right) =>
-        typeof(T).IsValueType
-            ? EqualityComparer<T>.Default.Equals(left!, right!)
-            : ReferenceEquals(left, right);
-
     /// <summary>Retains a notification until the view drains it.</summary>
     /// <param name="notification">The source notification.</param>
     /// <param name="version">The source revision that produced the notification.</param>
@@ -415,9 +379,9 @@ internal sealed class ViewChangeBuffer<T>
     /// <param name="item">The item to locate.</param>
     /// <returns>The index, or -1 when the item is not in the mirror.</returns>
     private int LocateIndex(int hint, T item) =>
-        hint >= 0 && hint < Items.Count && SameItem(Items[hint], item)
+        hint >= 0 && hint < Items.Count && ItemComparison.SameItem(Items[hint], item)
             ? hint
-            : FindIndex(Items, item);
+            : ItemComparison.FindIndex(Items, item);
 
     /// <summary>Replaces the mirror from the source and tells the sink to rebuild.</summary>
     /// <typeparam name="TSink">The sink type.</typeparam>
@@ -441,7 +405,7 @@ internal sealed class ViewChangeBuffer<T>
 
         for (var i = 0; i < snapshot.Length; i++)
         {
-            if (!SameItem(snapshot[i], Items[i]))
+            if (!ItemComparison.SameItem(snapshot[i], Items[i]))
             {
                 return false;
             }

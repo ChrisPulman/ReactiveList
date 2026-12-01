@@ -7,6 +7,7 @@ namespace ReactiveList.Reactive.Views;
 #else
 namespace ReactiveList.Views;
 #endif
+
 /// <summary>
 /// Provides a reactive view over a <see cref="QuaternaryDictionary{TKey, TValue}"/> filtered by a secondary index key.
 /// The view automatically updates when the source dictionary changes.
@@ -18,62 +19,49 @@ public sealed class SecondaryIndexReactiveView<TKey, TValue> : IReadOnlyList<TVa
     INotifyPropertyChanged, IReactiveView<SecondaryIndexReactiveView<TKey, TValue>, TValue>
 where TKey : notnull
 {
-    /// <summary>The dictionary that supplies items to this view.</summary>
-    private readonly QuaternaryDictionary<TKey, TValue> _source;
+    /// <summary>The name of the property raised after the view changes.</summary>
+    private const string CountPropertyName = "Count";
 
-    /// <summary>The name of the secondary index used to filter items.</summary>
-    private readonly string _indexName;
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
+    private readonly FacadeRelayState _relays = new();
 
-    /// <summary>The secondary index key used to filter items.</summary>
-    private readonly object _indexKey;
-
-    /// <summary>Retrieves the values matching a secondary index key.</summary>
-    private readonly Func<QuaternaryDictionary<TKey, TValue>, string, object, IEnumerable<TValue>> _getValuesByIndex;
-
-    /// <summary>Determines whether a value matches a secondary index key.</summary>
-    private readonly Func<QuaternaryDictionary<TKey, TValue>, string, TValue, object, bool> _valueMatchesIndex;
-
-    /// <summary>The mutable collection that backs the read-only filtered items collection.</summary>
-    private readonly ObservableCollection<TValue> _filteredItems;
-
-    /// <summary>The subscriptions owned by this view.</summary>
-    private readonly MultipleDisposable _disposables = [];
-
-    /// <summary>Synchronizes access to the filtered items collection.</summary>
-    private readonly Lock _lock = new();
+    /// <summary>The projection that owns the collection and source subscription.</summary>
+    private readonly StreamProjection<KeyValuePair<TKey, TValue>, TValue> _projection;
 
     /// <summary>Initializes a new instance of the <see cref="SecondaryIndexReactiveView{TKey, TValue}"/> class.</summary>
     /// <param name="source">The source dictionary to filter.</param>
-    /// <param name="indexName">The name of the secondary index.</param>
-    /// <param name="indexKey">The secondary index key (boxed) to filter on.</param>
-    /// <param name="getValuesByIndex">The delegate used to retrieve values for a boxed secondary index key.</param>
-    /// <param name="valueMatchesIndex">The delegate used to test whether a value matches a boxed secondary index key.</param>
+    /// <param name="matches">Determines whether a value belongs in the view.</param>
     /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
-    private SecondaryIndexReactiveView(
-        QuaternaryDictionary<TKey, TValue> source,
-        string indexName,
-        object indexKey,
-        Func<QuaternaryDictionary<TKey, TValue>, string, object, IEnumerable<TValue>> getValuesByIndex,
-        Func<QuaternaryDictionary<TKey, TValue>, string, TValue, object, bool> valueMatchesIndex)
+    private SecondaryIndexReactiveView(QuaternaryDictionary<TKey, TValue> source, Func<TValue, bool> matches)
     {
-        _source = source ?? throw new ArgumentNullException(nameof(source));
-        _indexName = indexName ?? throw new ArgumentNullException(nameof(indexName));
-        _indexKey = indexKey;
-        _getValuesByIndex = getValuesByIndex ?? throw new ArgumentNullException(nameof(getValuesByIndex));
-        _valueMatchesIndex = valueMatchesIndex ?? throw new ArgumentNullException(nameof(valueMatchesIndex));
+        ThrowHelper.ThrowIfNull(source);
 
-        _filteredItems = [];
-        Items = new(_filteredItems);
+        _projection = new(
+            source,
+            static entry => entry.Value,
+            ViewSourceRules.Create(source, static entry => entry.Value, matches, previousIsReliable: false),
+            CountPropertyName);
+        Items = _projection.Items;
     }
 
     /// <inheritdoc/>
-    public event NotifyCollectionChangedEventHandler? CollectionChanged;
+    public event NotifyCollectionChangedEventHandler? CollectionChanged
+    {
+        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _projection.CollectionChanges, value);
+
+        remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
+    }
 
     /// <inheritdoc/>
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public event PropertyChangedEventHandler? PropertyChanged
+    {
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _projection.PropertyChanges, value);
+
+        remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
+    }
 
     /// <summary>Gets the number of items in the filtered view.</summary>
-    public int Count => _filteredItems.Count;
+    public int Count => _projection.Target.Count;
 
     /// <summary>Gets the underlying read-only observable collection for UI binding.</summary>
     public ReadOnlyObservableCollection<TValue> Items { get; }
@@ -81,7 +69,7 @@ where TKey : notnull
     /// <summary>Gets the item at the specified index.</summary>
     /// <param name="index">The zero-based index of the item to get.</param>
     /// <returns>The item at the specified index.</returns>
-    public TValue this[int index] => _filteredItems[index];
+    public TValue this[int index] => _projection.Target[index];
 
     /// <summary>Creates a typed instance of <see cref="SecondaryIndexReactiveView{TKey, TValue}"/> for a secondary index key.</summary>
     /// <typeparam name="TIndexKey">The type of the secondary index key.</typeparam>
@@ -99,19 +87,19 @@ where TKey : notnull
         TimeSpan throttle)
         where TIndexKey : notnull
     {
+        ThrowHelper.ThrowIfNull(source);
+        ThrowHelper.ThrowIfNull(indexName);
+
         var view = new SecondaryIndexReactiveView<TKey, TValue>(
             source,
-            indexName,
-            indexKey,
-            static (dict, name, key) => dict.GetValuesBySecondaryIndex(name, (TIndexKey)key),
-            static (dict, name, value, key) => dict.ValueMatchesSecondaryIndex(name, value, (TIndexKey)key));
-        view.Start(scheduler, throttle);
+            value => value is not null && source.ValueMatchesSecondaryIndex(indexName, value, indexKey));
+        view._projection.StartFromSource(source.Stream, throttle, scheduler);
         return view;
     }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IEnumerator<TValue> GetEnumerator() => _filteredItems.GetEnumerator();
+    public IEnumerator<TValue> GetEnumerator() => _projection.Target.GetEnumerator();
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -120,10 +108,8 @@ where TKey : notnull
     /// <summary>Forces a rebuild of the filtered view from the source.</summary>
     public void Refresh()
     {
-        lock (_lock)
-        {
-            RebuildView();
-        }
+        _projection.RequestResync();
+        _projection.Drain();
     }
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
@@ -150,91 +136,5 @@ where TKey : notnull
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _disposables.Dispose();
-
-    /// <summary>Initializes the view contents and activates its subscriptions.</summary>
-    /// <param name="scheduler">The scheduler for dispatching updates.</param>
-    /// <param name="throttle">The throttle duration for updates.</param>
-    private void Start(ISequencer scheduler, TimeSpan throttle)
-    {
-        // Initialize with current matching items
-        RebuildView();
-
-        // Subscribe to changes
-        var subscription = _source.Stream
-            .ThrottleNotifications(throttle)
-            .ObserveOn(scheduler)
-            .Subscribe(OnSourceChanged);
-
-        _disposables.Add(subscription);
-
-        // Forward collection changed events
-        _filteredItems.CollectionChanged += (_, e) => CollectionChanged?.Invoke(this, e);
-    }
-
-    /// <summary>Handles source change notifications.</summary>
-    /// <param name="notification">The notification value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnSourceChanged(CacheNotify<KeyValuePair<TKey, TValue>> notification)
-    {
-        lock (_lock)
-        {
-            if (notification.Action is CacheAction.Added)
-            {
-                AddItem(notification.Item.Value);
-            }
-            else if (notification.Action is CacheAction.Removed)
-            {
-                if (notification.Item.Value is not null)
-                {
-                    _ = _filteredItems.Remove(notification.Item.Value);
-                }
-            }
-            else if (notification.Action is CacheAction.Updated)
-            {
-                if (notification.Item.Value is not null)
-                {
-                    RebuildView();
-                }
-            }
-            else if (notification.Action is CacheAction.Cleared)
-            {
-                _filteredItems.Clear();
-            }
-            else if (CacheActionHelper.RequiresIndexRebuild(notification.Action))
-            {
-                RebuildView();
-            }
-        }
-
-        OnPropertyChanged(nameof(Count));
-    }
-
-    /// <summary>Adds an item when its value matches the selected secondary-index key.</summary>
-    /// <param name="value">The value to consider.</param>
-    private void AddItem(TValue? value)
-    {
-        if (value is null || !_valueMatchesIndex(_source, _indexName, value, _indexKey))
-        {
-            return;
-        }
-
-        _filteredItems.Add(value);
-    }
-
-    /// <summary>Rebuilds the view from the current source state.</summary>
-    private void RebuildView()
-    {
-        _filteredItems.Clear();
-        foreach (var value in _getValuesByIndex(_source, _indexName, _indexKey))
-        {
-            _filteredItems.Add(value);
-        }
-    }
-
-    /// <summary>Handles property change notifications.</summary>
-    /// <param name="propertyName">The propertyName value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnPropertyChanged(string propertyName) =>
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    public void Dispose() => _projection.Dispose();
 }

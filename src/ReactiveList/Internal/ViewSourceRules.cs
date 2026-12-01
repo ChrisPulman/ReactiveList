@@ -18,10 +18,30 @@ internal static class ViewSourceRules
     /// <typeparam name="T">The item type.</typeparam>
     /// <param name="source">The source to read.</param>
     /// <param name="filter">The membership predicate.</param>
+    /// <param name="sameEntry">Tells whether two items are the same source entry, when updates do not name the replaced item.</param>
     /// <returns>The rules.</returns>
-    internal static ProjectionRules<T> Create<T>(IReactiveSource<T> source, Func<T, bool> filter)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static ProjectionRules<T> Create<T>(IReactiveSource<T> source, Func<T, bool> filter, Func<T, T, bool>? sameEntry = null)
         where T : notnull =>
-        new(filter, () => Snapshot(source, filter), null);
+        Create(source, static item => item, filter, sameEntry, previousIsReliable: sameEntry is null);
+
+    /// <summary>Creates rules that rebuild a projection of selected source items by filtering every source item.</summary>
+    /// <typeparam name="TSource">The source item type.</typeparam>
+    /// <typeparam name="T">The projected element type.</typeparam>
+    /// <param name="source">The source to read.</param>
+    /// <param name="select">Converts a source item to a projected element.</param>
+    /// <param name="filter">The membership predicate over projected elements.</param>
+    /// <param name="sameEntry">Tells whether two elements are the same source entry, when updates do not name the replaced item.</param>
+    /// <param name="previousIsReliable">Whether the source names the replaced item in update notifications.</param>
+    /// <returns>The rules.</returns>
+    internal static ProjectionRules<T> Create<TSource, T>(
+        IReactiveSource<TSource> source,
+        Func<TSource, T> select,
+        Func<T, bool> filter,
+        Func<T, T, bool>? sameEntry = null,
+        bool previousIsReliable = true)
+        where TSource : notnull =>
+        new(filter, () => Snapshot(source, select, filter), null, sameEntry, previousIsReliable);
 
     /// <summary>Copies a source, retrying when a concurrent mutation makes the copy fail.</summary>
     /// <typeparam name="T">The item type.</typeparam>
@@ -44,26 +64,33 @@ internal static class ViewSourceRules
             {
                 // The source was modified while it was being enumerated.
             }
+            catch (IndexOutOfRangeException)
+            {
+                // The source shrank between sizing the copy and filling it.
+            }
         }
 
         return source.ToArray();
     }
 
     /// <summary>Reads the matching items of a source together with its size.</summary>
-    /// <typeparam name="T">The item type.</typeparam>
+    /// <typeparam name="TSource">The source item type.</typeparam>
+    /// <typeparam name="T">The projected element type.</typeparam>
     /// <param name="source">The source to read.</param>
+    /// <param name="select">Converts a source item to a projected element.</param>
     /// <param name="filter">The membership predicate.</param>
     /// <returns>The matching items and the source size.</returns>
-    private static SourceSnapshot<T> Snapshot<T>(IReactiveSource<T> source, Func<T, bool> filter)
-        where T : notnull
+    private static SourceSnapshot<T> Snapshot<TSource, T>(IReactiveSource<TSource> source, Func<TSource, T> select, Func<T, bool> filter)
+        where TSource : notnull
     {
         var (all, version) = ReadVersioned(source);
         var matching = new List<T>(all.Length);
         for (var i = 0; i < all.Length; i++)
         {
-            if (filter(all[i]))
+            var item = select(all[i]);
+            if (filter(item))
             {
-                matching.Add(all[i]);
+                matching.Add(item);
             }
         }
 
