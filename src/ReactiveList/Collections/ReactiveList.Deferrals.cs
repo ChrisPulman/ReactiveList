@@ -47,6 +47,7 @@ public partial class ReactiveList<T>
     {
         ListChange<T> change;
         bool owner;
+        Exception? failure;
         lock (SynchronizationLock)
         {
             if (_inCallback)
@@ -72,7 +73,7 @@ public partial class ReactiveList<T>
                 return;
             }
 
-            change = CreateDeferredChange(start.Items);
+            change = CreateDeferredChange(start.Items, out failure);
             owner = Publish(in change);
         }
 
@@ -80,24 +81,17 @@ public partial class ReactiveList<T>
         {
             Drain(in change);
         }
+
+        RethrowIfFailed(failure);
     }
 
     /// <summary>Creates one reset and computes the added and removed history for the scope.</summary>
     /// <param name="before">The contents before the first deferral began.</param>
-    /// <returns>The change to dispatch.</returns>
-    private ListChange<T> CreateDeferredChange(T[] before)
+    /// <param name="failure">Receives the exception thrown by item equality while the history was worked out, or <see langword="null"/>.</param>
+    /// <returns>The change to dispatch; its added and removed history is empty when the calculation failed.</returns>
+    private ListChange<T> CreateDeferredChange(T[] before, out Exception? failure)
     {
-        T[] added;
-        T[] removed;
-        _inCallback = true;
-        try
-        {
-            _ = ListMultisetDifference.Compute(before, _internalList, out added, out removed);
-        }
-        finally
-        {
-            _inCallback = false;
-        }
+        _ = TryComputeDifference(before, out var added, out var removed, out failure);
 
         return new(
             ListChangeKind.Deferred,

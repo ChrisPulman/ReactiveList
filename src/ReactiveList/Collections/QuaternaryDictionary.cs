@@ -160,14 +160,17 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         var idx = GetShard(key);
         var added = false;
         var notify = false;
+        Exception? failure = null;
         _locks[idx].EnterWriteLock();
         try
         {
             QuaternaryCore.ThrowIfDisposed(_state);
             if (_quads[idx].TryAdd(key, value))
             {
-                QuaternaryCore.IndexAdded(_state, value);
                 QuaternaryCore.AddToShardCount(_state, idx, 1);
+
+                // A throwing key selector must not stop the change from being committed and announced.
+                failure = QuaternaryCore.IndexAdded(_state, value);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, new(key, value));
                 added = true;
                 notify = _state.DeferralDepth == 0;
@@ -179,6 +182,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
 
         return added;
     }
@@ -191,26 +195,27 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     {
         var idx = GetShard(key);
         bool notify;
+        Exception? failure;
         _locks[idx].EnterWriteLock();
         try
         {
             QuaternaryCore.ThrowIfDisposed(_state);
 
-            // Direct ref access avoids a second lookup.
+            // Direct ref access avoids a second lookup. The value is stored before the indexes run, so a throwing key
+            // selector cannot leave the entry, the count or the notification behind.
             ref var valueRef = ref _quads[idx].GetValueRefOrAddDefault(key, out var exists);
             if (exists)
             {
                 var previous = valueRef!;
-                QuaternaryCore.IndexRemoved(_state, previous);
                 valueRef = value;
-                QuaternaryCore.IndexAdded(_state, value);
+                failure = QuaternaryCore.IndexReplaced(_state, previous, value);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Updated, new(key, value), new(key, previous));
             }
             else
             {
                 valueRef = value;
-                QuaternaryCore.IndexAdded(_state, value);
                 QuaternaryCore.AddToShardCount(_state, idx, 1);
+                failure = QuaternaryCore.IndexAdded(_state, value);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, new(key, value));
             }
 
@@ -222,6 +227,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
     }
 
     /// <summary>Removes the value with the specified key from the collection.</summary>
@@ -233,14 +239,15 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         var idx = GetShard(key);
         var removed = false;
         var notify = false;
+        Exception? failure = null;
         _locks[idx].EnterWriteLock();
         try
         {
             QuaternaryCore.ThrowIfDisposed(_state);
             if (_quads[idx].Remove(key, out var val))
             {
-                QuaternaryCore.IndexRemoved(_state, val);
                 QuaternaryCore.AddToShardCount(_state, idx, -1);
+                failure = QuaternaryCore.IndexRemoved(_state, val);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, new(key, val));
                 removed = true;
                 notify = _state.DeferralDepth == 0;
@@ -252,6 +259,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
 
         return removed;
     }
@@ -265,6 +273,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         var idx = GetShard(item.Key);
         var removed = false;
         var notify = false;
+        Exception? failure = null;
         _locks[idx].EnterWriteLock();
         try
         {
@@ -273,8 +282,8 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 && EqualityComparer<TValue>.Default.Equals(current, item.Value)
                 && _quads[idx].Remove(item.Key, out var val))
             {
-                QuaternaryCore.IndexRemoved(_state, val);
                 QuaternaryCore.AddToShardCount(_state, idx, -1);
+                failure = QuaternaryCore.IndexRemoved(_state, val);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, new(item.Key, val));
                 removed = true;
                 notify = _state.DeferralDepth == 0;
@@ -286,6 +295,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
 
         return removed;
     }
@@ -369,7 +379,9 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <param name="keySelector">A function that extracts the index key from a value.</param>
     /// <exception cref="ArgumentNullException"><paramref name="indexName"/> or <paramref name="keySelector"/> is <see langword="null"/>.</exception>
     /// <remarks>The index is built and registered while every shard is write-locked, so no entry is missed. An existing
-    /// index with the same name is replaced.</remarks>
+    /// index with the same name is replaced. If <paramref name="keySelector"/> throws while the index is built, the index is not registered.
+    /// If it throws later, during a mutation, the mutation is still committed and announced, the index does not hold that value,
+    /// and the exception propagates to the caller after the change is complete.</remarks>
     public void AddValueIndex<TIndexKey>(string indexName, Func<TValue, TIndexKey> keySelector)
         where TIndexKey : notnull
     {
@@ -508,12 +520,20 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
 
         var totalRemoved = 0;
         var notify = false;
-        for (var shard = 0; shard < QuaternaryCore.FixedShardCount; shard++)
+        Exception? failure = null;
+        try
         {
-            totalRemoved += RemoveManyFromShard(shard, predicate, ref notify);
+            for (var shard = 0; shard < QuaternaryCore.FixedShardCount; shard++)
+            {
+                totalRemoved += RemoveManyFromShard(shard, predicate, ref notify, ref failure);
+            }
+        }
+        finally
+        {
+            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
         }
 
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
 
         return totalRemoved;
     }
@@ -712,8 +732,9 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <param name="shardIndex">The shard to process.</param>
     /// <param name="predicate">The predicate selecting entries to remove.</param>
     /// <param name="notify">Records whether a removal committed outside a deferral.</param>
+    /// <param name="failure">Records the first exception a key selector threw while the indexes were updated.</param>
     /// <returns>The number of removed entries.</returns>
-    private int RemoveManyFromShard(int shardIndex, Func<KeyValuePair<TKey, TValue>, bool> predicate, ref bool notify)
+    private int RemoveManyFromShard(int shardIndex, Func<KeyValuePair<TKey, TValue>, bool> predicate, ref bool notify, ref Exception? failure)
     {
         var copy = RentShardCopy(shardIndex, out var copied);
         KeyValuePair<TKey, TValue>[]? matches = null;
@@ -728,7 +749,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 }
             }
 
-            return matchCount == 0 ? 0 : RemoveMatchedEntries(shardIndex, matches!, matchCount, ref notify);
+            return matchCount == 0 ? 0 : RemoveMatchedEntries(shardIndex, matches!, matchCount, ref notify, ref failure);
         }
         finally
         {
@@ -773,8 +794,9 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <param name="matches">The entries chosen by the predicate.</param>
     /// <param name="matchCount">The number of valid entries in <paramref name="matches"/>.</param>
     /// <param name="notify">Records whether a removal committed outside a deferral.</param>
+    /// <param name="failure">Records the first exception a key selector threw while the indexes were updated.</param>
     /// <returns>The number of removed entries.</returns>
-    private int RemoveMatchedEntries(int shardIndex, KeyValuePair<TKey, TValue>[] matches, int matchCount, ref bool notify)
+    private int RemoveMatchedEntries(int shardIndex, KeyValuePair<TKey, TValue>[] matches, int matchCount, ref bool notify, ref Exception? failure)
     {
         _locks[shardIndex].EnterWriteLock();
         try
@@ -783,27 +805,35 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             var quad = _quads[shardIndex];
             var removedEntries = QuaternaryCore.HasChangeObservers(_state) ? new KeyValuePair<TKey, TValue>[matchCount] : null;
             var removed = 0;
-            for (var i = 0; i < matchCount; i++)
+            try
             {
-                if (!quad.TryGetValue(matches[i].Key, out var current)
-                    || !EqualityComparer<TValue>.Default.Equals(current, matches[i].Value)
-                    || !quad.Remove(matches[i].Key, out var value))
+                for (var i = 0; i < matchCount; i++)
                 {
-                    continue;
-                }
+                    if (!quad.TryGetValue(matches[i].Key, out var current)
+                        || !EqualityComparer<TValue>.Default.Equals(current, matches[i].Value)
+                        || !quad.Remove(matches[i].Key, out var value))
+                    {
+                        continue;
+                    }
 
-                QuaternaryCore.IndexRemoved(_state, value);
-                if (removedEntries is not null)
-                {
-                    removedEntries[removed] = matches[i];
-                }
+                    if (removedEntries is not null)
+                    {
+                        removedEntries[removed] = matches[i];
+                    }
 
-                removed++;
+                    removed++;
+                    var indexFailure = QuaternaryCore.IndexRemoved(_state, value);
+                    failure ??= indexFailure;
+                }
+            }
+            finally
+            {
+                // Key and value equality run user code, so the loop can stop part-way with entries already removed.
+                QuaternaryCore.AddToShardCount(_state, shardIndex, -removed);
+                PublishRemovedEntries(shardIndex, removedEntries, removed);
+                notify |= removed > 0 && _state.DeferralDepth == 0;
             }
 
-            QuaternaryCore.AddToShardCount(_state, shardIndex, -removed);
-            PublishRemovedEntries(shardIndex, removedEntries, removed);
-            notify |= removed > 0 && _state.DeferralDepth == 0;
             return removed;
         }
         finally
@@ -843,6 +873,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         bool notify;
+        Exception? failure = null;
         var rentedShardIndexes = (int[]?)null;
         var shardIndexes = count <= StackAllocationThreshold
             ? stackalloc int[count]
@@ -859,7 +890,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             {
                 QuaternaryCore.ThrowIfDisposed(_state);
                 EnsureShardCapacities(shardCounts);
-                var added = AddPreparedItems(itemsSpan, shardIndexes);
+                var added = AddPreparedItems(itemsSpan, shardIndexes, ref failure);
                 QuaternaryCore.SyncShardCounts(_state);
                 QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, itemsSpan, includesReplacements: added != count);
                 notify = _state.DeferralDepth == 0;
@@ -878,6 +909,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
     }
 
     /// <summary>Ensures each shard can accept its prepared additions without resizing.</summary>
@@ -899,13 +931,15 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <summary>Adds prepared items directly to their shards.</summary>
     /// <param name="items">The items to add.</param>
     /// <param name="shardIndexes">The precomputed shard for each item.</param>
+    /// <param name="failure">Records the first exception a key selector threw while the indexes were updated.</param>
     /// <returns>The number of newly added keys.</returns>
-    private int AddPreparedItems(ReadOnlySpan<KeyValuePair<TKey, TValue>> items, ReadOnlySpan<int> shardIndexes)
+    private int AddPreparedItems(ReadOnlySpan<KeyValuePair<TKey, TValue>> items, ReadOnlySpan<int> shardIndexes, ref Exception? failure)
     {
         var added = 0;
         for (var i = 0; i < items.Length; i++)
         {
-            added += AddOrUpdatePreparedItem(items[i], shardIndexes[i]);
+            added += AddOrUpdatePreparedItem(items[i], shardIndexes[i], out var indexFailure);
+            failure ??= indexFailure;
         }
 
         return added;
@@ -914,18 +948,18 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <summary>Adds or updates one item after its shard has been selected and locked.</summary>
     /// <param name="item">The key/value pair to store.</param>
     /// <param name="shardIndex">The precomputed shard index.</param>
+    /// <param name="failure">Receives the exception a key selector threw while the indexes were updated, or <see langword="null"/>.</param>
     /// <returns>One for a new key; otherwise, zero.</returns>
+    /// <remarks>The value is stored before the indexes run, so a throwing key selector cannot leave the entry half written.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int AddOrUpdatePreparedItem(KeyValuePair<TKey, TValue> item, int shardIndex)
+    private int AddOrUpdatePreparedItem(KeyValuePair<TKey, TValue> item, int shardIndex, out Exception? failure)
     {
         ref var value = ref _quads[shardIndex].GetValueRefOrAddDefault(item.Key, out var exists);
-        if (exists)
-        {
-            QuaternaryCore.IndexRemoved(_state, value!);
-        }
-
+        var previous = value;
         value = item.Value;
-        QuaternaryCore.IndexAdded(_state, item.Value);
+        failure = exists
+            ? QuaternaryCore.IndexReplaced(_state, previous!, item.Value)
+            : QuaternaryCore.IndexAdded(_state, item.Value);
         return exists ? 0 : 1;
     }
 
@@ -939,7 +973,8 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         var removed = 0;
-        bool notify;
+        var notify = false;
+        Exception? failure = null;
         QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
         try
         {
@@ -947,32 +982,40 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
 
             // The buffer is only built when someone is listening; a subscriber arriving mid-removal misses this event.
             var removedEntries = QuaternaryCore.HasChangeObservers(_state) ? new KeyValuePair<TKey, TValue>[keys.Length] : null;
-            for (var i = 0; i < keys.Length; i++)
+            try
             {
-                if (!_quads[GetShard(keys[i])].Remove(keys[i], out var val))
+                for (var i = 0; i < keys.Length; i++)
                 {
-                    continue;
-                }
+                    if (!_quads[GetShard(keys[i])].Remove(keys[i], out var val))
+                    {
+                        continue;
+                    }
 
-                QuaternaryCore.IndexRemoved(_state, val);
-                if (removedEntries is not null)
-                {
-                    removedEntries[removed] = new(keys[i], val);
-                }
+                    if (removedEntries is not null)
+                    {
+                        removedEntries[removed] = new(keys[i], val);
+                    }
 
-                removed++;
+                    removed++;
+                    var indexFailure = QuaternaryCore.IndexRemoved(_state, val);
+                    failure ??= indexFailure;
+                }
             }
-
-            QuaternaryCore.SyncShardCounts(_state);
-            PublishRemovedEntries(0, removedEntries, removed);
-            notify = removed > 0 && _state.DeferralDepth == 0;
+            finally
+            {
+                // Hashing a key runs user code, so the loop can stop part-way with entries already removed.
+                QuaternaryCore.SyncShardCounts(_state);
+                PublishRemovedEntries(0, removedEntries, removed);
+                notify = removed > 0 && _state.DeferralDepth == 0;
+            }
         }
         finally
         {
             QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
+            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
         }
 
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
     }
 
     /// <summary>Internal wrapper for Edit operations that bypasses locking and notifications.</summary>
@@ -1012,7 +1055,13 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         {
             get => _parent._quads[GetShard(key)][key];
 
-            set => _ = _parent.AddOrUpdatePreparedItem(new(key, value), GetShard(key));
+            set
+            {
+                _ = _parent.AddOrUpdatePreparedItem(new(key, value), GetShard(key), out var failure);
+
+                // The edit still commits and announces what it changed when the exception leaves the action.
+                QuaternaryCore.RethrowIfFailed(failure);
+            }
         }
 
         /// <summary>Adds the specified key and value to the collection.</summary>
@@ -1021,7 +1070,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         public void Add(TKey key, TValue value)
         {
             _parent._quads[GetShard(key)].Add(key, value);
-            QuaternaryCore.IndexAdded(_parent._state, value);
+            QuaternaryCore.RethrowIfFailed(QuaternaryCore.IndexAdded(_parent._state, value));
         }
 
         /// <summary>Adds the specified key/value pair to the collection.</summary>
@@ -1045,7 +1094,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 return false;
             }
 
-            QuaternaryCore.IndexRemoved(_parent._state, val);
+            QuaternaryCore.RethrowIfFailed(QuaternaryCore.IndexRemoved(_parent._state, val));
             return true;
         }
 

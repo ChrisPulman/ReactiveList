@@ -230,7 +230,7 @@ A cache notification (`CacheNotify<T>`) describes one change to a collection. A 
 
 | Member | Meaning |
 | --- | --- |
-| `Action` | The `CacheAction` that occurred (`Added`, `Removed`, `Updated`, `Moved`, `Refreshed`, `Cleared`, `BatchOperation`, `BatchAdded`, or `BatchRemoved`). |
+| `Action` | The `CacheAction` that occurred (`Added`, `Removed`, `Updated`, `Moved`, `Refreshed`, `Cleared`, `BatchOperation`, `BatchAdded`, `BatchRemoved`, or `Reset`). `Reset` means the contents were replaced as a whole: it is raised when a deferral ends with changes, and on `VersionedStream` after a replace, an edit, a silent clear or a removal by predicate. A `Reset` without a snapshot tells the consumer to copy the source again. |
 | `Item` | The affected item for single-item operations. |
 | `Batch` | The `PooledBatch<T>` for batch operations. Call `AutoDisposeBatches()` or dispose the batch after reading it. |
 | `CurrentIndex` | The item's new index, or `-1` when no index applies. |

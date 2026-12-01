@@ -246,7 +246,8 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
     public void ClearWithoutDeallocation() => Clear();
 
     /// <summary>Clears all items from the list; the internal array capacity is kept for reuse.</summary>
-    /// <param name="notifyChange">Whether to notify observers; when <see langword="false"/> only the <see cref="Items"/> mirror is updated.</param>
+    /// <param name="notifyChange">Whether to notify observers; when <see langword="false"/> only the <see cref="Items"/> mirror is updated
+    /// and <see cref="VersionedStream"/> carries one payloadless <see cref="CacheAction.Reset"/>, so a versioned replica stays equal to the list.</param>
     public void ClearWithoutDeallocation(bool notifyChange)
     {
         ListChange<T> change;
@@ -301,6 +302,8 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
     /// carries a <c>Cleared</c> notification followed by one <c>BatchAdded</c> notification with the whole new contents, so replaying the stream
     /// from any earlier copy ends equal to the list. <see cref="ItemsAdded"/> and <see cref="ItemsRemoved"/> show the net change. An edit with no
     /// net effect announces nothing. If the action throws, the changes it already made are kept and announced before the exception propagates.
+    /// If the equality or hash code of an item throws while the net change is worked out, the edit is still committed and announced, with
+    /// empty <see cref="ItemsAdded"/> and <see cref="ItemsRemoved"/>, and the exception propagates.
     /// </remarks>
     public void Edit(Action<IEditableList<T>> editAction)
     {
@@ -308,6 +311,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
 
         var change = default(ListChange<T>);
         var owner = false;
+        Exception? failure = null;
         try
         {
             lock (SynchronizationLock)
@@ -322,7 +326,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
                 finally
                 {
                     _inCallback = false;
-                    owner = PublishEdit(before, out change);
+                    owner = PublishEdit(before, out change, out failure);
                 }
             }
         }
@@ -333,6 +337,8 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
                 Drain(in change);
             }
         }
+
+        RethrowIfFailed(failure);
     }
 
     /// <inheritdoc/>
@@ -799,6 +805,16 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         return -1;
     }
 
+    /// <summary>Throws a captured exception with its original stack trace; does nothing for <see langword="null"/>.</summary>
+    /// <param name="failure">The captured exception, if any.</param>
+    private static void RethrowIfFailed(Exception? failure)
+    {
+        if (failure is not null)
+        {
+            ExceptionDispatchInfo.Capture(failure).Throw();
+        }
+    }
+
     /// <summary>Adds items that the list now owns.</summary>
     /// <param name="itemArray">The items.</param>
     private void AddRangeCore(T[] itemArray)
@@ -1115,60 +1131,71 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
             return [];
         }
 
-        var removed = new T[Math.Min(requested.Length, count)];
-        var removedCount = requested.Length <= SmallRemovalThreshold || HasNull(requested)
-            ? CompactByScan(requested, removed)
-            : CompactByCounts(requested, removed);
-        if (removedCount == removed.Length)
+        // Item equality and hash codes are user code, so every match is decided before the first item moves: a throw leaves the list untouched.
+        var flags = ArrayPool<bool>.Shared.Rent(count);
+        try
         {
+            _inCallback = true;
+            int matches;
+            try
+            {
+                matches = requested.Length <= SmallRemovalThreshold || HasNull(requested)
+                    ? MarkByScan(requested, flags, count)
+                    : MarkByCounts(requested, flags, count);
+            }
+            finally
+            {
+                _inCallback = false;
+            }
+
+            if (matches == 0)
+            {
+                return [];
+            }
+
+            var removed = new T[matches];
+            Compact(flags, count, removed);
             return removed;
         }
-
-        Array.Resize(ref removed, removedCount);
-        return removed;
+        finally
+        {
+            ArrayPool<bool>.Shared.Return(flags);
+        }
     }
 
-    /// <summary>Compacts the list, matching list items against a short pending array.</summary>
+    /// <summary>Flags the list items that match a short pending array, without changing the list.</summary>
     /// <param name="requested">The pending items; matched entries are swapped out.</param>
-    /// <param name="removed">Receives the removed items.</param>
-    /// <returns>The number removed.</returns>
-    private int CompactByScan(T[] requested, T[] removed)
+    /// <param name="flags">Receives one flag per item.</param>
+    /// <param name="count">The number of items.</param>
+    /// <returns>The number of flagged items.</returns>
+    private int MarkByScan(T[] requested, bool[] flags, int count)
     {
         var comparer = EqualityComparer<T>.Default;
         var pending = requested.Length;
-        var write = 0;
-        var removedCount = 0;
-        var count = _internalList.Count;
+        var matches = 0;
         for (var read = 0; read < count; read++)
         {
-            var item = _internalList[read];
-            var match = pending > 0 ? IndexOfPending(requested, pending, item, comparer) : -1;
-            if (match >= 0)
+            var match = pending > 0 ? IndexOfPending(requested, pending, _internalList[read], comparer) : -1;
+            flags[read] = match >= 0;
+            if (match < 0)
             {
-                pending--;
-                requested[match] = requested[pending];
-                removed[removedCount] = item;
-                removedCount++;
                 continue;
             }
 
-            if (write != read)
-            {
-                _internalList[write] = item;
-            }
-
-            write++;
+            pending--;
+            requested[match] = requested[pending];
+            matches++;
         }
 
-        _internalList.RemoveRange(write, count - write);
-        return removedCount;
+        return matches;
     }
 
-    /// <summary>Compacts the list, matching list items against a table of requested counts.</summary>
+    /// <summary>Flags the list items that match a table of requested counts, without changing the list.</summary>
     /// <param name="requested">The requested items.</param>
-    /// <param name="removed">Receives the removed items.</param>
-    /// <returns>The number removed.</returns>
-    private int CompactByCounts(T[] requested, T[] removed)
+    /// <param name="flags">Receives one flag per item.</param>
+    /// <param name="count">The number of items.</param>
+    /// <returns>The number of flagged items.</returns>
+    private int MarkByCounts(T[] requested, bool[] flags, int count)
     {
         var counts = new Dictionary<T, int>(requested.Length);
         for (var i = 0; i < requested.Length; i++)
@@ -1176,45 +1203,64 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
             DictionaryCompat.Increment(counts, requested[i]);
         }
 
-        var write = 0;
-        var removedCount = 0;
-        var count = _internalList.Count;
+        var matches = 0;
         for (var read = 0; read < count; read++)
         {
+            // A null supplied by a caller that did not enforce the type constraint is never matched.
             var item = _internalList[read];
-            if (item is not null && DictionaryCompat.TryConsume(counts, item))
+            var match = item is not null && DictionaryCompat.TryConsume(counts, item);
+            flags[read] = match;
+            if (match)
             {
-                removed[removedCount] = item;
-                removedCount++;
-                continue;
+                matches++;
             }
-
-            if (write != read)
-            {
-                // Keep a null supplied by a caller that did not enforce the type constraint.
-                _internalList[write] = item!;
-            }
-
-            write++;
         }
 
-        _internalList.RemoveRange(write, count - write);
-        return removedCount;
+        return matches;
     }
 
     /// <summary>Computes and publishes the net change of an edit.</summary>
     /// <param name="before">The contents before the edit.</param>
     /// <param name="change">Receives the change.</param>
+    /// <param name="failure">Receives the exception thrown by item equality while the difference was worked out, or <see langword="null"/>.</param>
     /// <returns><see langword="true"/> when the caller must deliver <paramref name="change"/>.</returns>
-    private bool PublishEdit(T[] before, out ListChange<T> change)
+    private bool PublishEdit(T[] before, out ListChange<T> change, out Exception? failure)
     {
         change = default;
-        if (!ListMultisetDifference.Compute(before, _internalList, out var added, out var removed))
+        if (!TryComputeDifference(before, out var added, out var removed, out failure))
         {
             return false;
         }
 
         change = CreateEdited(before, added, removed);
         return Publish(in change);
+    }
+
+    /// <summary>Works out which items were added and removed, running item equality under the lock without letting a throw escape.</summary>
+    /// <param name="before">The contents before the change.</param>
+    /// <param name="added">Receives the added items; empty when the calculation failed.</param>
+    /// <param name="removed">Receives the removed items; empty when the calculation failed.</param>
+    /// <param name="failure">Receives the exception thrown by item equality, or <see langword="null"/>.</param>
+    /// <returns><see langword="true"/> when the contents differ, which is also the answer when the calculation failed, because the change is already applied.</returns>
+    /// <remarks>The caller commits and announces the change and then rethrows <paramref name="failure"/>.</remarks>
+    private bool TryComputeDifference(T[] before, out T[] added, out T[] removed, out Exception? failure)
+    {
+        failure = null;
+        _inCallback = true;
+        try
+        {
+            return ListMultisetDifference.Compute(before, _internalList, out added, out removed);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            failure = ex;
+            added = [];
+            removed = [];
+            return true;
+        }
+        finally
+        {
+            _inCallback = false;
+        }
     }
 }

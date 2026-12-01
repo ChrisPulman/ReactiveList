@@ -435,7 +435,7 @@ namespace ReactiveList.Collections
         public T[] ToArray() { }
     }
     [System.Diagnostics.DebuggerDisplay("Rows = {Count}")]
-    public sealed class Reactive2DList<T> : ReactiveList.Collections.IReactiveList<ReactiveList.Collections.ReactiveList<T>>, ReactiveList.Collections.IReactiveSourceWithOptions where T : notnull
+    public sealed class Reactive2DList<T> : ReactiveList.Collections.IReactiveList<ReactiveList.Collections.ReactiveList<T>>, ReactiveList.Collections.IReactiveSourceWithOptions, ReactiveList.Collections.IVersionedSnapshotSource<ReactiveList.Collections.ReactiveList<T>> where T : notnull
     {
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList() { }
@@ -467,6 +467,7 @@ namespace ReactiveList.Collections
         public object SyncRoot { get; }
         object? this[int index] { get; set; }
         public long Version { get; }
+        public System.IObservable<ReactiveList.Collections.VersionedNotification<ReactiveList.Collections.ReactiveList<T>>> VersionedStream { get; }
         public ReactiveList.Collections.ReactiveList<T> this[int index] { get; set; }
         public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -504,6 +505,8 @@ namespace ReactiveList.Collections
         public void CopyTo(ReactiveList.Collections.ReactiveList<T>[] array, int arrayIndex) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void CopyTo(System.Array array, int index) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ReactiveList.Collections.ReactiveList<T>[] CopyVersioned(out long version) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public ReactiveList.Collections.NotificationDeferral DeferNotifications() { }
         public void Dispose() { }

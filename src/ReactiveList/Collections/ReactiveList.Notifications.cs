@@ -87,6 +87,35 @@ public partial class ReactiveList<T>
         _ => null
     };
 
+    /// <summary>Completes and disposes a stream signal that may already have been completed by a subscriber that raced disposal.</summary>
+    /// <typeparam name="TMessage">The notification type.</typeparam>
+    /// <param name="signal">The signal, if it was created.</param>
+    /// <param name="failure">Receives the first observer exception.</param>
+    private static void CompleteAndDispose<TMessage>(Signal<TMessage>? signal, ref Exception? failure)
+    {
+        if (signal is null)
+        {
+            return;
+        }
+
+        try
+        {
+            signal.OnCompleted();
+        }
+        catch (ObjectDisposedException)
+        {
+            // A subscriber that arrived while disposal began created this signal after the disposed flag was set, and completed and disposed it already.
+        }
+        catch (Exception ex)
+        {
+            failure ??= ex;
+        }
+        finally
+        {
+            signal.Dispose();
+        }
+    }
+
     /// <summary>Handles post-deserialization processing to restore the state that is not serialized.</summary>
     /// <param name="context">The streaming context for the deserialization operation.</param>
     [OnDeserialized]
@@ -332,7 +361,11 @@ public partial class ReactiveList<T>
 
         if (change.Kind == ListChangeKind.Refresh)
         {
-            EmitCurrentItems(in change, ref failure);
+            if (!IsDisposed)
+            {
+                EmitCurrentItems(in change, ref failure);
+            }
+
             return;
         }
 
@@ -447,8 +480,14 @@ public partial class ReactiveList<T>
 
         if (!current.HasObservers)
         {
+            // Mark the snapshot stale first and look for observers again afterwards. A subscriber that attaches after the first check
+            // either appears in the second one and receives this change, or attaches after the mark and sees it when it checks for staleness.
             Volatile.Write(ref _currentStale, true);
-            return;
+            Thread.MemoryBarrier();
+            if (!current.HasObservers)
+            {
+                return;
+            }
         }
 
         try
@@ -475,26 +514,12 @@ public partial class ReactiveList<T>
     /// <param name="failure">Receives the first observer exception.</param>
     private void CompleteObservables(ref Exception? failure)
     {
-        try
-        {
-            var current = Volatile.Read(ref _currentItems);
-            current?.OnCompleted();
-            current?.Dispose();
-            var pipeline = Volatile.Read(ref _streamPipeline);
-            pipeline?.OnCompleted();
-            pipeline?.Dispose();
-        }
-        catch (Exception ex)
-        {
-            failure ??= ex;
-        }
-
-        var versioned = Volatile.Read(ref _versionedPipeline);
-        if (versioned is not null)
+        var current = Volatile.Read(ref _currentItems);
+        if (current is not null)
         {
             try
             {
-                versioned.OnCompleted();
+                current.OnCompleted();
             }
             catch (Exception ex)
             {
@@ -502,9 +527,12 @@ public partial class ReactiveList<T>
             }
             finally
             {
-                versioned.Dispose();
+                current.Dispose();
             }
         }
+
+        CompleteAndDispose(Volatile.Read(ref _streamPipeline), ref failure);
+        CompleteAndDispose(Volatile.Read(ref _versionedPipeline), ref failure);
     }
 
     /// <summary>Raises <see cref="CollectionChanged"/> for a change.</summary>
