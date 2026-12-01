@@ -16,10 +16,11 @@ namespace ReactiveList.Collections;
 /// <typeparam name="T">The type of elements contained in the inner lists. Must be non-nullable.</typeparam>
 /// <remarks>
 /// The outer list is a <see cref="ReactiveList{T}"/> of rows that this type holds and forwards to, so it behaves like that
-/// list for every outer operation. Disposing it also disposes every row it holds at that moment.
+/// list for every outer operation, including the versioned snapshot and stream that views use to start without missing a change.
+/// Disposing it also disposes every row it holds at that moment. Views read <see cref="Options"/> from this list.
 /// </remarks>
 [DebuggerDisplay("Rows = {Count}")]
-public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiveSourceWithOptions
+public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiveSourceWithOptions, IVersionedSnapshotSource<ReactiveList<T>>
     where T : notnull
 {
     /// <summary>The outer list of rows.</summary>
@@ -179,6 +180,9 @@ public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiv
     public long Version => _rows.Version;
 
     /// <inheritdoc/>
+    public IObservable<VersionedNotification<ReactiveList<T>>> VersionedStream => _rows.VersionedStream;
+
+    /// <inheritdoc/>
     object? IList.this[int index]
     {
         get => ((IList)_rows)[index];
@@ -301,6 +305,10 @@ public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiv
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void CopyTo(Array array, int index) => _rows.CopyTo(array, index);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReactiveList<T>[] CopyVersioned(out long version) => _rows.CopyVersioned(out version);
 
     /// <summary>Defers notifications about changes to the rows, not changes inside each row.</summary>
     /// <returns>The token that releases this deferral.</returns>
