@@ -133,7 +133,8 @@ public partial class ReactiveList<T>
     /// <remarks>
     /// This is the primary observable for change notifications. It provides all change information
     /// including single item changes and batch operations. Notifications are delivered one at a time, in the order the
-    /// changes were committed. Batch notifications share an immutable array and need no disposal.
+    /// changes were committed. Batch notifications share an immutable array and need no disposal. Subscribing to a disposed list, to this
+    /// stream or to any other observable of the list, completes the observer immediately.
     /// </remarks>
     public IObservable<CacheNotify<T>> Stream => Volatile.Read(ref _streamObservable) ?? CreateStreamObservable();
 
@@ -144,12 +145,31 @@ public partial class ReactiveList<T>
     /// <summary>Subscribes the specified observer to the CurrentItems.</summary>
     /// <param name="observer">The observer.</param>
     /// <returns>An IDisposable to release the subscription.</returns>
+    /// <remarks>Subscribing to a disposed list completes the observer immediately.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IDisposable Subscribe(IObserver<IEnumerable<T>> observer)
     {
         ArgumentExceptionHelper.ThrowIfNull(observer);
 
-        var subscription = EnsureCurrentSignal().Subscribe(observer);
+        IDisposable? subscription = null;
+        if (!IsDisposed)
+        {
+            try
+            {
+                subscription = EnsureCurrentSignal().Subscribe(observer);
+            }
+            catch (ObjectDisposedException) when (IsDisposed)
+            {
+                // Disposal completed the signal before the subscriber could attach.
+            }
+        }
+
+        if (subscription is null)
+        {
+            observer.OnCompleted();
+            return Scope.Empty;
+        }
+
         RefreshCurrentIfStale();
         return subscription;
     }
@@ -489,9 +509,15 @@ public partial class ReactiveList<T>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private IObservable<CacheNotify<T>> CreateStreamObservable()
     {
-        var created = EnsureStreamPipeline(ref _streamPipeline).AsObservable();
+        var created = Signal.Create<CacheNotify<T>>(SubscribeStream);
         return Interlocked.CompareExchange(ref _streamObservable, created, null) ?? created;
     }
+
+    /// <summary>Attaches a subscriber to the stream signal or completes it when the list has been disposed.</summary>
+    /// <param name="observer">The subscriber.</param>
+    /// <returns>The subscription.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private IDisposable SubscribeStream(IObserver<CacheNotify<T>> observer) => SubscribeOrComplete(ref _streamPipeline, observer);
 
     /// <summary>Creates the observable that attaches subscribers to the versioned signal.</summary>
     /// <returns>The observable.</returns>
@@ -505,13 +531,22 @@ public partial class ReactiveList<T>
     /// <summary>Attaches a subscriber or completes it when the list has been disposed.</summary>
     /// <param name="observer">The subscriber.</param>
     /// <returns>The subscription.</returns>
-    private IDisposable SubscribeVersioned(IObserver<VersionedNotification<T>> observer)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private IDisposable SubscribeVersioned(IObserver<VersionedNotification<T>> observer) =>
+        SubscribeOrComplete(ref _versionedPipeline, observer);
+
+    /// <summary>Attaches a subscriber to a stream signal, or completes it at once when the list has been disposed.</summary>
+    /// <typeparam name="TMessage">The notification type.</typeparam>
+    /// <param name="pipeline">The signal field.</param>
+    /// <param name="observer">The subscriber.</param>
+    /// <returns>The subscription.</returns>
+    private IDisposable SubscribeOrComplete<TMessage>(ref Signal<TMessage>? pipeline, IObserver<TMessage> observer)
     {
         if (!IsDisposed)
         {
             try
             {
-                return EnsureStreamPipeline(ref _versionedPipeline).Subscribe(observer);
+                return EnsureStreamPipeline(ref pipeline).Subscribe(observer);
             }
             catch (ObjectDisposedException) when (IsDisposed)
             {
@@ -545,8 +580,9 @@ public partial class ReactiveList<T>
 
         if (Volatile.Read(ref _disposed) != 0)
         {
-            created.OnCompleted();
-            created.Dispose();
+            // Disposal may have finished completing the other signals before this one existed, or may be about to complete this one too.
+            Exception? ignored = null;
+            CompleteAndDispose(created, ref ignored);
         }
 
         return created;
@@ -651,7 +687,9 @@ public partial class ReactiveList<T>
     /// <summary>Queues a fresh snapshot for the current-items signal when mutations happened while nobody listened.</summary>
     private void RefreshCurrentIfStale()
     {
-        if (!Volatile.Read(ref _currentStale))
+        // Pairs with the barrier in EmitCurrentItems: the new observer is visible to the publisher before this thread reads the flag.
+        Thread.MemoryBarrier();
+        if (!Volatile.Read(ref _currentStale) || IsDisposed)
         {
             return;
         }
@@ -660,7 +698,7 @@ public partial class ReactiveList<T>
         bool owner;
         lock (SynchronizationLock)
         {
-            if (!_currentStale)
+            if (!_currentStale || IsDisposed)
             {
                 return;
             }
