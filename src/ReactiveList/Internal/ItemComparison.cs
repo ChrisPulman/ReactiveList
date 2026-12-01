@@ -38,6 +38,62 @@ internal static class ItemComparison
         return equalIndex;
     }
 
+    /// <summary>Finds the first occurrence in a list, preferring reference identity over value equality, without allocating an enumerator.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="items">The list to search.</param>
+    /// <param name="item">The occurrence to locate.</param>
+    /// <returns>The matching index, or -1.</returns>
+    internal static int FindIndex<T>(IList<T> items, T item)
+    {
+        var equalIndex = -1;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var candidate = items[i];
+            if (!typeof(T).IsValueType && ReferenceEquals(candidate, item))
+            {
+                return i;
+            }
+
+            if (equalIndex < 0 && EqualityComparer<T>.Default.Equals(candidate, item))
+            {
+                equalIndex = i;
+            }
+        }
+
+        return equalIndex;
+    }
+
+    /// <summary>Finds the last occurrence in a list, preferring reference identity over value equality, without allocating an enumerator.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="items">The list to search.</param>
+    /// <param name="item">The occurrence to locate.</param>
+    /// <returns>The matching index, or -1.</returns>
+    internal static int FindLastIndex<T>(IList<T> items, T item)
+    {
+        var equalIndex = -1;
+        for (var i = items.Count - 1; i >= 0; i--)
+        {
+            var candidate = items[i];
+            if (!typeof(T).IsValueType && ReferenceEquals(candidate, item))
+            {
+                return i;
+            }
+
+            if (equalIndex < 0 && EqualityComparer<T>.Default.Equals(candidate, item))
+            {
+                equalIndex = i;
+            }
+        }
+
+        return equalIndex;
+    }
+
+    /// <summary>Gets the comparer that treats two items as the same occurrence the way <see cref="SameItem{T}"/> does.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <returns>The comparer.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static IdentityItemComparer<T> SameItemComparer<T>() => IdentityItemComparer<T>.Instance;
+
     /// <summary>Compares two items by reference for reference types and by value for value types.</summary>
     /// <typeparam name="T">The item type.</typeparam>
     /// <param name="left">The first item.</param>

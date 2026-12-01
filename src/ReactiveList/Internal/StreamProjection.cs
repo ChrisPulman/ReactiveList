@@ -592,6 +592,23 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return _source is not null;
         }
 
+        if (!adding && batch.Count > BatchObservableCollection<T>.ResetThreshold && TryRemoveBatchByCounting(batch, out var countedAnomaly))
+        {
+            _sourceCount -= batch.Count;
+            return countedAnomaly;
+        }
+
+        var anomaly = ApplyBatchItems(batch, adding);
+        _sourceCount += adding ? batch.Count : -batch.Count;
+        return anomaly;
+    }
+
+    /// <summary>Adds or removes each item of a batch one at a time inside one batch scope.</summary>
+    /// <param name="batch">The batch.</param>
+    /// <param name="adding">Whether the items were added.</param>
+    /// <returns>Whether a removed item that belonged in the projection was not there.</returns>
+    private bool ApplyBatchItems(PooledBatch<TSource> batch, bool adding)
+    {
         var anomaly = false;
         Target.BeginBatch(batch.Count);
         try
@@ -617,8 +634,72 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             Target.EndBatch();
         }
 
-        _sourceCount += adding ? batch.Count : -batch.Count;
         return anomaly;
+    }
+
+    /// <summary>
+    /// Removes a large batch in one pass over the projection instead of one search per item, and replaces the projection
+    /// with one reset when many items leave.
+    /// </summary>
+    /// <param name="batch">The removed items.</param>
+    /// <param name="anomaly">Whether a removed item that belonged in the projection was not there.</param>
+    /// <returns><see langword="false"/> when too few of the items belong in the projection for a single pass to pay off.</returns>
+    private bool TryRemoveBatchByCounting(PooledBatch<TSource> batch, out bool anomaly)
+    {
+        var counts = CountMatching(batch, out var wanted);
+        if (wanted <= BatchObservableCollection<T>.ResetThreshold)
+        {
+            anomaly = false;
+            return false;
+        }
+
+        var survivors = new List<T>(Target.Count);
+        var remaining = wanted;
+        for (var i = 0; i < Target.Count; i++)
+        {
+            var item = Target[i];
+            var key = new ItemKey<T>(item);
+            if (remaining > 0 && counts.TryGetValue(key, out var left) && left > 0)
+            {
+                counts[key] = left - 1;
+                remaining--;
+                continue;
+            }
+
+            survivors.Add(item);
+        }
+
+        if (remaining < wanted)
+        {
+            Target.ReplaceAll(survivors);
+        }
+
+        anomaly = remaining > 0 && _source is not null;
+        return true;
+    }
+
+    /// <summary>Counts how many times each projected item of a batch is wanted, ignoring items the rules reject.</summary>
+    /// <param name="batch">The batch.</param>
+    /// <param name="wanted">Receives the total number of counted items.</param>
+    /// <returns>The occurrence count of each item.</returns>
+    private Dictionary<ItemKey<T>, int> CountMatching(PooledBatch<TSource> batch, out int wanted)
+    {
+        var counts = new Dictionary<ItemKey<T>, int>(batch.Count, ItemComparison.SameItemComparer<T>());
+        wanted = 0;
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var item = _select(batch.Items[i]);
+            if (!_rules.Matches(item))
+            {
+                continue;
+            }
+
+            var key = new ItemKey<T>(item);
+            counts[key] = counts.TryGetValue(key, out var seen) ? seen + 1 : 1;
+            wanted++;
+        }
+
+        return counts;
     }
 
     /// <summary>Applies a whole-collection operation, which carries no usable detail when the source is known.</summary>
@@ -667,5 +748,5 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="item">The item to find.</param>
     /// <returns>The index, or -1.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int IndexOf(T item) => ItemComparison.FindIndex(Target, item);
+    private int IndexOf(T item) => ItemComparison.FindLastIndex(Target, item);
 }
