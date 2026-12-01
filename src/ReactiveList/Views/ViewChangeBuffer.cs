@@ -8,7 +8,7 @@ namespace ReactiveList.Reactive.Views;
 namespace ReactiveList.Views;
 #endif
 
-/// <summary>Retains structural changes before dispatch and maintains the consumed source snapshot.</summary>
+/// <summary>Retains source notifications until a view drains them and keeps an ordered mirror of the source.</summary>
 /// <typeparam name="T">The source item type.</typeparam>
 internal sealed class ViewChangeBuffer<T>
     where T : notnull
@@ -16,20 +16,46 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>Synchronizes notification producers with the consuming view.</summary>
     private readonly Lock _gate = new();
 
-    /// <summary>The changes retained independently of coalesced dispatch signals.</summary>
-    private readonly Queue<(ChangeSet<T> Changes, long Version)> _pending = [];
+    /// <summary>The notifications retained until the view drains them.</summary>
+    private readonly Queue<PendingNotification<T>> _pending = [];
+
+    /// <summary>The source mirrored by <see cref="Items"/>.</summary>
+    private readonly IReactiveSource<T> _source;
 
     /// <summary>The source revision already covered by an explicit snapshot.</summary>
     private long _coveredVersion;
 
-    /// <summary>Initializes a new instance of the <see cref="ViewChangeBuffer{T}"/> class.</summary>
-    /// <param name="source">The source to snapshot.</param>
-    internal ViewChangeBuffer(IReactiveSource<T> source) => Reset(source);
+    /// <summary>The source revision of the most recently applied notification or snapshot.</summary>
+    private long _appliedVersion;
 
-    /// <summary>Gets the source items after consumed changes.</summary>
+    /// <summary>Whether a batch notification was applied and the mirror has not been compared with the source since.</summary>
+    private bool _verifyPending;
+
+    /// <summary>Whether more than one batch is unverified, which needs a full comparison instead of a range check.</summary>
+    private bool _verifyFull;
+
+    /// <summary>The first mirror index of the range inserted by the unverified batch.</summary>
+    private int _verifyStart;
+
+    /// <summary>The length of the range inserted by the unverified batch, or zero for a removal.</summary>
+    private int _verifyLength;
+
+    /// <summary>Whether the buffer has been disposed.</summary>
+    private bool _disposed;
+
+    /// <summary>Initializes a new instance of the <see cref="ViewChangeBuffer{T}"/> class.</summary>
+    /// <param name="source">The source to mirror.</param>
+    internal ViewChangeBuffer(IReactiveSource<T> source)
+    {
+        ThrowHelper.ThrowIfNull(source);
+        _source = source;
+        Reset();
+    }
+
+    /// <summary>Gets the source items after the consumed notifications.</summary>
     internal List<T> Items { get; } = [];
 
-    /// <summary>Gets whether dispatch-time changes remain to be consumed.</summary>
+    /// <summary>Gets whether notifications remain to be consumed.</summary>
     internal bool HasPending
     {
         get
@@ -41,167 +67,457 @@ internal sealed class ViewChangeBuffer<T>
         }
     }
 
-    /// <summary>Finds an occurrence, preferring reference identity over value equality.</summary>
-    /// <param name="items">The collection to search.</param>
-    /// <param name="item">The occurrence to locate.</param>
-    /// <returns>The matching index, or -1.</returns>
-    internal static int FindIndex(IEnumerable<T> items, T item)
-    {
-        var index = 0;
-        var equalIndex = -1;
-        foreach (var candidate in items)
-        {
-            if (!typeof(T).IsValueType && ReferenceEquals(candidate, item))
-            {
-                return index;
-            }
-
-            if (equalIndex < 0 && EqualityComparer<T>.Default.Equals(candidate, item))
-            {
-                equalIndex = index;
-            }
-
-            index++;
-        }
-
-        return equalIndex;
-    }
-
-    /// <summary>Retains a stable change set before its dispatch signal is throttled.</summary>
-    /// <param name="changes">The copied structural changes.</param>
-    /// <param name="version">The emitting source revision.</param>
-    /// <returns>A dispatch signal.</returns>
-    internal bool Capture(ChangeSet<T> changes, long version)
+    /// <summary>Retains a notification until the view drains it.</summary>
+    /// <param name="notification">The source notification.</param>
+    /// <param name="version">The source revision that produced the notification.</param>
+    /// <returns><see langword="true"/> when the notification was retained.</returns>
+    internal bool Capture(CacheNotify<T> notification, long version)
     {
         lock (_gate)
         {
-            _pending.Enqueue((changes, version));
+            if (!_disposed)
+            {
+                _pending.Enqueue(new(notification, version));
+                return true;
+            }
+        }
+
+        notification.Batch?.Dispose();
+        return false;
+    }
+
+    /// <summary>Applies the next retained notification that is not already covered by a snapshot.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="sink">The sink that receives the structural changes.</param>
+    /// <returns><see langword="true"/> when a notification was consumed.</returns>
+    internal bool ApplyNext<TSink>(TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (!TryTake(out var pending))
+        {
+            return false;
+        }
+
+        try
+        {
+            Apply(pending, sink);
+        }
+        finally
+        {
+            pending.Notification.Batch?.Dispose();
         }
 
         return true;
     }
 
-    /// <summary>Takes the next changes not already represented by an explicit snapshot.</summary>
-    /// <param name="changes">The retained changes.</param>
-    /// <returns>Whether a change set was available.</returns>
-    internal bool TryTake(out ChangeSet<T> changes)
+    /// <summary>Replaces the mirror with a consistent snapshot of the source and excludes already covered queued notifications.</summary>
+    internal void Reset()
     {
-        lock (_gate)
-        {
-            while (_pending.Count > 0)
-            {
-                var pending = _pending.Dequeue();
-                if (pending.Version <= _coveredVersion)
-                {
-                    continue;
-                }
-
-                changes = pending.Changes;
-                return true;
-            }
-        }
-
-        changes = default;
-        return false;
-    }
-
-    /// <summary>Snapshots an explicit refresh and excludes already-covered queued changes.</summary>
-    /// <param name="source">The source to snapshot.</param>
-    internal void Reset(IReactiveSource<T> source)
-    {
-        var version = source.Version;
-        List<T> snapshot = [.. source];
-        while (version != source.Version)
-        {
-            version = source.Version;
-            snapshot = [.. source];
-        }
+        var (snapshot, version) = ViewSourceRules.ReadVersioned(_source);
 
         lock (_gate)
         {
             _coveredVersion = version;
         }
 
+        _appliedVersion = version;
+        _verifyPending = false;
+        _verifyFull = false;
         Items.Clear();
         Items.AddRange(snapshot);
     }
 
-    /// <summary>Applies a structural change to the logical source order.</summary>
-    /// <param name="change">The change to consume.</param>
-    internal void Apply(Change<T> change)
+    /// <summary>Compares the mirror with the source once every notification has been applied and repairs any difference.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="sink">The sink that is told when the mirror is replaced.</param>
+    internal void VerifyAtHead<TSink>(TSink sink)
+        where TSink : IViewMirrorSink<T>
     {
-        if (change.Reason is ChangeReason.Add)
+        if (!_verifyPending)
         {
-            var index = change.CurrentIndex;
-            Items.Insert(index >= 0 && index <= Items.Count ? index : Items.Count, change.Current);
+            return;
         }
-        else if (change.Reason is ChangeReason.Remove)
+
+        var version = _source.Version;
+        if (version != _appliedVersion)
         {
-            RemoveItem(change);
+            return;
         }
-        else if (change.Reason is ChangeReason.Update)
+
+        if (!_verifyFull && _source is IReadOnlyList<T> list && ConfirmsBatch(list))
         {
-            UpdateItem(change);
+            if (version == _source.Version)
+            {
+                _verifyPending = false;
+            }
+
+            return;
         }
-        else if (change.Reason is ChangeReason.Move)
+
+        var snapshot = ViewSourceRules.ReadSource(_source);
+        if (version != _source.Version)
         {
-            MoveItem(change);
+            return;
         }
-        else if (change.Reason is ChangeReason.Clear)
+
+        _verifyPending = false;
+        _verifyFull = false;
+        if (MatchesMirror(snapshot))
         {
-            Items.Clear();
+            return;
+        }
+
+        ResetFromSource(sink);
+    }
+
+    /// <summary>Drops every retained notification and stops accepting new ones.</summary>
+    internal void Dispose()
+    {
+        lock (_gate)
+        {
+            _disposed = true;
+            while (_pending.Count > 0)
+            {
+                _pending.Dequeue().Notification.Batch?.Dispose();
+            }
         }
     }
 
-    /// <summary>Removes one occurrence from the source mirror.</summary>
-    /// <param name="change">The removal to apply.</param>
-    private void RemoveItem(Change<T> change)
+    /// <summary>Takes the next notification not already represented by an explicit snapshot.</summary>
+    /// <param name="pending">The retained notification.</param>
+    /// <returns>Whether a notification was available.</returns>
+    private bool TryTake(out PendingNotification<T> pending)
     {
-        var index = change.PreviousIndex;
-        if (index < 0 || index >= Items.Count)
+        lock (_gate)
         {
-            index = FindIndex(Items, change.Current);
+            while (_pending.Count > 0)
+            {
+                var candidate = _pending.Dequeue();
+                if (candidate.Version <= _coveredVersion)
+                {
+                    candidate.Notification.Batch?.Dispose();
+                    continue;
+                }
+
+                pending = candidate;
+                return true;
+            }
         }
 
+        pending = default;
+        return false;
+    }
+
+    /// <summary>Applies one notification to the mirror and reports the change to the sink.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="pending">The notification to apply.</param>
+    /// <param name="sink">The sink that receives the structural changes.</param>
+    private void Apply<TSink>(PendingNotification<T> pending, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        var notification = pending.Notification;
+        _appliedVersion = pending.Version;
+        var applied = notification.Action switch
+        {
+            CacheAction.Added => ApplyAdded(notification, sink),
+            CacheAction.Removed => ApplyRemoved(notification, sink),
+            CacheAction.Updated => ApplyUpdated(notification, sink),
+            CacheAction.Moved => ApplyMoved(notification, sink),
+            CacheAction.Refreshed => ApplyRefreshed(notification, sink),
+            CacheAction.Cleared => ApplyCleared(sink),
+            CacheAction.BatchAdded => ApplyBatchAdded(notification, sink),
+            CacheAction.BatchRemoved => ApplyBatchRemoved(notification, sink),
+            _ => false
+        };
+
+        if (!applied)
+        {
+            ResetFromSource(sink);
+        }
+    }
+
+    /// <summary>Applies a single add.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the mirror stayed consistent.</returns>
+    private bool ApplyAdded<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (notification.Item is not { } item)
+        {
+            return false;
+        }
+
+        var index = notification.CurrentIndex;
+        if (index < 0 || index > Items.Count)
+        {
+            index = Items.Count;
+        }
+
+        Items.Insert(index, item);
+        sink.ItemsInserted(index, 1);
+        return true;
+    }
+
+    /// <summary>Applies a single removal.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the mirror stayed consistent.</returns>
+    private bool ApplyRemoved<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (notification.Item is not { } item)
+        {
+            return false;
+        }
+
+        var index = LocateIndex(notification.CurrentIndex, item);
         if (index < 0)
         {
-            return;
+            return false;
         }
 
         Items.RemoveAt(index);
+        sink.ItemRemoved(index, item);
+        return true;
     }
 
-    /// <summary>Replaces an occurrence in the source mirror.</summary>
-    /// <param name="change">The update to apply.</param>
-    private void UpdateItem(Change<T> change)
+    /// <summary>Applies a single replacement.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the mirror stayed consistent.</returns>
+    private bool ApplyUpdated<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
     {
-        var index = change.CurrentIndex;
-        if (index < 0 || index >= Items.Count)
+        if (notification.Item is not { } current || notification.Previous is not { } previous)
         {
-            index = change.Previous is null ? -1 : FindIndex(Items, change.Previous);
+            return false;
         }
 
+        var index = LocateIndex(notification.CurrentIndex, previous);
         if (index < 0)
         {
-            return;
+            return false;
         }
 
-        Items[index] = change.Current;
+        Items[index] = current;
+        sink.ItemReplaced(index, previous, current);
+        return true;
     }
 
-    /// <summary>Moves an occurrence within the source mirror.</summary>
-    /// <param name="change">The move to apply.</param>
-    private void MoveItem(Change<T> change)
+    /// <summary>Applies a single move.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the mirror stayed consistent.</returns>
+    private bool ApplyMoved<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
     {
-        var previous = change.PreviousIndex;
-        var current = change.CurrentIndex;
-        if (previous < 0 || previous >= Items.Count || current < 0 || current >= Items.Count)
+        var oldIndex = notification.PreviousIndex;
+        var newIndex = notification.CurrentIndex;
+        if (oldIndex < 0 || oldIndex >= Items.Count || newIndex < 0 || newIndex >= Items.Count)
         {
-            return;
+            return false;
         }
 
-        var item = Items[previous];
-        Items.RemoveAt(previous);
-        Items.Insert(current, item);
+        var item = Items[oldIndex];
+        Items.RemoveAt(oldIndex);
+        Items.Insert(newIndex, item);
+        sink.ItemMoved(oldIndex, newIndex, item);
+        return true;
+    }
+
+    /// <summary>Applies a single in-place refresh.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the mirror stayed consistent.</returns>
+    private bool ApplyRefreshed<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (notification.Item is not { } item)
+        {
+            return false;
+        }
+
+        var index = LocateIndex(notification.CurrentIndex, item);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        sink.ItemRefreshed(index, item);
+        return true;
+    }
+
+    /// <summary>Applies a clear.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Always <see langword="true"/>.</returns>
+    private bool ApplyCleared<TSink>(TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        Items.Clear();
+        sink.MirrorCleared();
+        return true;
+    }
+
+    /// <summary>Applies a range add.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the batch carried its items.</returns>
+    private bool ApplyBatchAdded<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (notification.Batch is not { } batch)
+        {
+            return false;
+        }
+
+        var index = notification.CurrentIndex;
+        if (index < 0 || index > Items.Count)
+        {
+            index = Items.Count;
+        }
+
+        Items.InsertRange(index, new ArraySegment<T>(batch.Items, 0, batch.Count));
+        MarkUnverified(index, batch.Count);
+        sink.ItemsInserted(index, batch.Count);
+        return true;
+    }
+
+    /// <summary>Applies a range removal by removing each carried item from the mirror.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="sink">The sink.</param>
+    /// <returns>Whether the batch carried its items and the mirror held every one.</returns>
+    private bool ApplyBatchRemoved<TSink>(CacheNotify<T> notification, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (notification.Batch is not { } batch)
+        {
+            return false;
+        }
+
+        var ambiguous = false;
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var item = batch.Items[i];
+            var index = ItemComparison.FindIndex(Items, item);
+            if (index < 0)
+            {
+                return false;
+            }
+
+            // The notification does not say which of several equal items left, so their order needs a full comparison.
+            ambiguous |= HasAnotherOccurrence(index, item);
+            Items.RemoveAt(index);
+            sink.ItemRemoved(index, item);
+        }
+
+        MarkUnverified(0, 0);
+        _verifyFull |= ambiguous;
+        return true;
+    }
+
+    /// <summary>Checks whether an item occurs again after an index.</summary>
+    /// <param name="index">The index of the occurrence already found.</param>
+    /// <param name="item">The item.</param>
+    /// <returns><see langword="true"/> when another occurrence follows.</returns>
+    private bool HasAnotherOccurrence(int index, T item)
+    {
+        for (var i = index + 1; i < Items.Count; i++)
+        {
+            if (ItemComparison.SameItem(Items[i], item))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Records that a batch was applied from a notification whose result has not been compared with the source.</summary>
+    /// <param name="start">The first mirror index the batch inserted.</param>
+    /// <param name="length">The number of items inserted, or zero for a removal.</param>
+    private void MarkUnverified(int start, int length)
+    {
+        _verifyFull = _verifyPending;
+        _verifyPending = true;
+        _verifyStart = start;
+        _verifyLength = length;
+    }
+
+    /// <summary>Checks the mirror size and the most recently inserted range against the source without copying it.</summary>
+    /// <param name="list">The source viewed as a list.</param>
+    /// <returns><see langword="true"/> when the size and the inserted range agree.</returns>
+    private bool ConfirmsBatch(IReadOnlyList<T> list)
+    {
+        try
+        {
+            if (list.Count != Items.Count)
+            {
+                return false;
+            }
+
+            for (var i = _verifyStart; i < _verifyStart + _verifyLength; i++)
+            {
+                if (!ItemComparison.SameItem(list[i], Items[i]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            // The source shrank while it was being read, so the full comparison decides.
+            return false;
+        }
+    }
+
+    /// <summary>Finds the mirror index of an item, trusting the notification index when it still holds the item.</summary>
+    /// <param name="hint">The index carried by the notification.</param>
+    /// <param name="item">The item to locate.</param>
+    /// <returns>The index, or -1 when the item is not in the mirror.</returns>
+    private int LocateIndex(int hint, T item) =>
+        hint >= 0 && hint < Items.Count && ItemComparison.SameItem(Items[hint], item)
+            ? hint
+            : ItemComparison.FindIndex(Items, item);
+
+    /// <summary>Replaces the mirror from the source and tells the sink to rebuild.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="sink">The sink.</param>
+    private void ResetFromSource<TSink>(TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        Reset();
+        sink.MirrorReset();
+    }
+
+    /// <summary>Checks whether the mirror holds exactly the supplied items in order.</summary>
+    /// <param name="snapshot">The source snapshot.</param>
+    /// <returns><see langword="true"/> when the mirror matches.</returns>
+    private bool MatchesMirror(T[] snapshot)
+    {
+        if (snapshot.Length != Items.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < snapshot.Length; i++)
+        {
+            if (!ItemComparison.SameItem(snapshot[i], Items[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

@@ -7,6 +7,7 @@ namespace ReactiveList.Reactive.Views;
 #else
 namespace ReactiveList.Views;
 #endif
+
 /// <summary>
 /// Represents a dynamic, filtered, and observable view over a collection that updates in response to changes from an
 /// observable data stream and supports dynamically changing filter predicates.
@@ -23,26 +24,20 @@ namespace ReactiveList.Views;
 public class DynamicReactiveView<T> : INotifyPropertyChanged, IReactiveView<DynamicReactiveView<T>, T>
 where T : notnull
 {
-    /// <summary>The mutable collection backing the public read-only view.</summary>
-    private readonly ObservableCollection<T> _target = [];
+    /// <summary>The name of the property raised after the view changes.</summary>
+    private const string ItemsPropertyName = "Items";
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
+    private readonly FacadeRelayState _relays = new();
 
     /// <summary>The source whose notifications update this view.</summary>
     private readonly IReactiveSource<T> _source;
 
+    /// <summary>The projection that owns the collection and source subscription.</summary>
+    private readonly StreamProjection<T, T> _projection;
+
     /// <summary>The subscriptions owned by this view.</summary>
     private readonly MultipleDisposable _disposables = [];
-
-    /// <summary>The sequencer used to marshal view updates.</summary>
-    private readonly ISequencer _scheduler;
-
-    /// <summary>The interval over which source notifications are batched.</summary>
-    private readonly TimeSpan _throttle;
-
-    /// <summary>The predicate currently applied to source items.</summary>
-    private Func<T, bool> _currentFilter = static _ => true;
-
-    /// <summary>The active subscription to the source notification stream.</summary>
-    private IDisposable? _streamSubscription;
 
     /// <summary>Indicates whether this view has been disposed.</summary>
     private int _disposedValue;
@@ -72,36 +67,28 @@ where T : notnull
         ThrowHelper.ThrowIfNull(scheduler);
 
         _source = source;
-        _throttle = throttle;
-        _scheduler = scheduler;
-        Items = new(_target);
-
         var initial = ReactiveViewHelpers.ProbeInitialValue(filterObservable);
-        if (initial.HasValue)
-        {
-            _currentFilter = initial.Value ?? (static _ => true);
-        }
+        _projection = new(source, static item => item, RulesFor(source, initial.Value), ItemsPropertyName);
+        Items = _projection.Items;
+        _projection.StartFromSource(source.Stream, throttle, scheduler);
 
-        RebuildView();
-        SubscribeToStream();
-
-        // Subscribe to subsequent filter changes with scheduler observation
         var filterChanges = initial.HasValue ? filterObservable.Skip(1) : filterObservable;
         _ = filterChanges
             .ObserveOn(scheduler)
-            .Subscribe(newFilter =>
-            {
-                _currentFilter = newFilter ?? (static _ => true);
-                RebuildView();
-                SubscribeToStream();
-            }).DisposeWith(_disposables);
+            .Subscribe(OnFilterChanged)
+            .DisposeWith(_disposables);
     }
 
     /// <summary>Occurs when a property value changes.</summary>
     /// <remarks>This event is typically raised by classes that implement the <see
     /// cref="INotifyPropertyChanged"/> interface to notify clients, such as data-binding frameworks, that a property
     /// value has changed.</remarks>
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public event PropertyChangedEventHandler? PropertyChanged
+    {
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _projection.PropertyChanges, value);
+
+        remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
+    }
 
     /// <summary>Gets a read-only, observable collection of items of type T.</summary>
     /// <remarks>The collection reflects changes to the underlying data source and notifies observers of any
@@ -156,114 +143,20 @@ where T : notnull
             return;
         }
 
-        _streamSubscription?.Dispose();
         _disposables.Dispose();
+        _projection.Dispose();
     }
 
-    /// <summary>
-    /// Applies the specified cache change notification to the target collection, updating its contents based on the
-    /// action described.
-    /// </summary>
-    /// <param name="n">A cache notification describing the action to apply and the affected item or batch. Cannot be null.</param>
-    private void ApplyChange(CacheNotify<T> n)
-    {
-        if (n.Action is CacheAction.Added)
-        {
-            ReactiveViewHelpers.AddMatchingItem(_target, n.Item, _currentFilter);
-        }
-        else if (n.Action is CacheAction.Removed)
-        {
-            if (n.Item is not null)
-            {
-                _ = _target.Remove(n.Item);
-            }
-        }
-        else if (n.Action is CacheAction.Updated or CacheAction.Moved or CacheAction.Refreshed)
-        {
-            RebuildView();
-        }
-        else if (n.Action is CacheAction.Cleared)
-        {
-            _target.Clear();
-        }
-        else if (n.Action is CacheAction.BatchAdded)
-        {
-            ReactiveViewHelpers.AddMatchingBatch(_target, n.Batch, _currentFilter);
-        }
-        else if (n.Action is CacheAction.BatchRemoved)
-        {
-            ReactiveViewHelpers.RemoveBatch(_target, n.Batch);
-        }
-    }
+    /// <summary>Builds the projection rules for a filter.</summary>
+    /// <param name="source">The source to filter.</param>
+    /// <param name="filter">The filter, or <see langword="null"/> to include everything.</param>
+    /// <returns>The rules.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ProjectionRules<T> RulesFor(IReactiveSource<T> source, Func<T, bool>? filter) =>
+        ViewSourceRules.Create(source, filter ?? (static _ => true));
 
-    /// <summary>
-    /// Refreshes the view by reapplying the current filter to the source collection and updating the target collection
-    /// accordingly.
-    /// </summary>
-    /// <remarks>Call this method to ensure that the target collection reflects the latest state of the source
-    /// collection and filter. This method also raises the PropertyChanged event for the Items property to notify
-    /// listeners of the update.</remarks>
-    private void RebuildView()
-    {
-        _target.Clear();
-        foreach (var item in _source)
-        {
-            if (_currentFilter(item))
-            {
-                _target.Add(item);
-            }
-        }
-
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Items)));
-    }
-
-    /// <summary>Subscribes to the data stream and updates the collection when new items are received.</summary>
-    /// <remarks>Disposes any existing stream subscription before creating a new one. Updates to the
-    /// collection are batched and processed on the specified scheduler. Raises the PropertyChanged event for the Items
-    /// property after each batch is applied.</remarks>
-    private void SubscribeToStream()
-    {
-        // Dispose previous subscription
-        _streamSubscription?.Dispose();
-
-        // Subscribe to stream with current filter
-        _streamSubscription = _source.Stream
-            .Buffer(_throttle)
-            .Keep(static b => b.Count > 0)
-            .ObserveOn(_scheduler)
-            .Subscribe(batch =>
-            {
-                var requiresRebuild = false;
-                for (var i = 0; i < batch.Count; i++)
-                {
-                    var action = batch[i].Action;
-                    if (action is not (CacheAction.Updated or CacheAction.Moved or CacheAction.Refreshed or CacheAction.BatchOperation))
-                    {
-                        continue;
-                    }
-
-                    requiresRebuild = true;
-                    break;
-                }
-
-                if (requiresRebuild)
-                {
-                    RebuildView();
-                }
-                else
-                {
-                    for (var i = 0; i < batch.Count; i++)
-                    {
-                        ApplyChange(batch[i]);
-                    }
-
-                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Items)));
-                }
-
-                for (var i = 0; i < batch.Count; i++)
-                {
-                    batch[i].Batch?.Dispose();
-                }
-            });
-    }
+    /// <summary>Applies a new filter and rebuilds the view.</summary>
+    /// <param name="filter">The new filter, or <see langword="null"/> to include everything.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void OnFilterChanged(Func<T, bool>? filter) => _projection.SetRules(RulesFor(_source, filter));
 }

@@ -7,6 +7,9 @@ namespace ReactiveList.Tests;
 /// <summary>Verifies structural buffering, snapshot revisions and missing-index fallbacks.</summary>
 public sealed class ViewChangeBufferTests
 {
+    /// <summary>The event the recording sink writes when the mirror is rebuilt.</summary>
+    private const string ResetEvent = "reset";
+
     /// <summary>The first source item.</summary>
     private const string FirstItem = "first";
 
@@ -28,36 +31,50 @@ public sealed class ViewChangeBufferTests
     /// <summary>The source snapshot shared by independent test instances.</summary>
     private static readonly string[] _initialItems = [FirstItem, SecondItem];
 
-    /// <summary>Verifies a missing removal index resolves one item without removing absent values.</summary>
+    /// <summary>Verifies a removal of an absent item repairs the mirror from the source.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Apply_RemoveWithoutIndex_UsesMembership()
+    public async Task ApplyNext_RemoveOfAbsentItem_ResetsFromSource()
     {
         using var source = new ReactiveList<string>(_initialItems);
         var buffer = new ViewChangeBuffer<string>(source);
-        buffer.Apply(Change<string>.CreateRemove(MissingItem));
+        var sink = new RecordingMirrorSink<string>();
+        _ = buffer.Capture(new(CacheAction.Removed, MissingItem), source.Version + 1);
+        await Assert.That(buffer.ApplyNext(sink)).IsTrue();
+        await Assert.That(sink.Events).IsEquivalentTo([ResetEvent]);
         await Assert.That(buffer.Items).IsEquivalentTo(_initialItems, CollectionOrdering.Matching);
-        buffer.Apply(Change<string>.CreateRemove(FirstItem));
-        await Assert.That(buffer.Items.Count).IsEqualTo(1);
-        await Assert.That(buffer.Items[0]).IsEqualTo(SecondItem);
     }
 
-    /// <summary>Verifies updates without usable indexes resolve previous values and ignore missing occurrences.</summary>
+    /// <summary>Verifies a removal without a usable index finds the item by membership.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Apply_UpdateWithoutIndex_UsesPreviousOccurrence()
+    public async Task ApplyNext_RemoveWithoutIndex_UsesMembership()
     {
         using var source = new ReactiveList<string>(_initialItems);
         var buffer = new ViewChangeBuffer<string>(source);
-        buffer.Apply(new(ChangeReason.Update, ReplacementItem));
-        buffer.Apply(Change<string>.CreateUpdate(ReplacementItem, MissingItem, InvalidIndex));
-        await Assert.That(buffer.Items).IsEquivalentTo(_initialItems, CollectionOrdering.Matching);
-        buffer.Apply(Change<string>.CreateUpdate(ReplacementItem, SecondItem));
-        await Assert.That(buffer.Items[0]).IsEqualTo(FirstItem);
-        await Assert.That(buffer.Items[1]).IsEqualTo(ReplacementItem);
+        var sink = new RecordingMirrorSink<string>();
+        _ = buffer.Capture(new(CacheAction.Removed, SecondItem), source.Version + 1);
+        _ = buffer.ApplyNext(sink);
+        await Assert.That(sink.Events).IsEquivalentTo(["remove:1"]);
+        await Assert.That(buffer.Items).IsEquivalentTo([FirstItem], CollectionOrdering.Matching);
     }
 
-    /// <summary>Verifies moves outside the mirror leave its order unchanged.</summary>
+    /// <summary>Verifies updates replace the previous occurrence and updates without it reset the mirror.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ApplyNext_Update_ReplacesPreviousOccurrenceOrResets()
+    {
+        using var source = new ReactiveList<string>(_initialItems);
+        var buffer = new ViewChangeBuffer<string>(source);
+        var sink = new RecordingMirrorSink<string>();
+        _ = buffer.Capture(new(CacheAction.Updated, ReplacementItem, Previous: SecondItem, CurrentIndex: InvalidIndex), source.Version + 1);
+        _ = buffer.ApplyNext(sink);
+        _ = buffer.Capture(new(CacheAction.Updated, ReplacementItem, Previous: MissingItem, CurrentIndex: 0), source.Version + ReplacementValue);
+        _ = buffer.ApplyNext(sink);
+        await Assert.That(sink.Events).IsEquivalentTo(["replace:1", ResetEvent]);
+    }
+
+    /// <summary>Verifies moves outside the mirror reset it from the source.</summary>
     /// <param name="currentIndex">The requested destination.</param>
     /// <param name="previousIndex">The requested origin.</param>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -66,24 +83,31 @@ public sealed class ViewChangeBufferTests
     [Arguments(0, -1)]
     [Arguments(InvalidIndex, 0)]
     [Arguments(0, InvalidIndex)]
-    public async Task Apply_MoveOutsideBounds_PreservesSnapshot(int currentIndex, int previousIndex)
+    public async Task ApplyNext_MoveOutsideBounds_ResetsFromSource(int currentIndex, int previousIndex)
     {
         using var source = new ReactiveList<string>(_initialItems);
         var buffer = new ViewChangeBuffer<string>(source);
-        buffer.Apply(Change<string>.CreateMove(FirstItem, currentIndex, previousIndex));
+        var sink = new RecordingMirrorSink<string>();
+        _ = buffer.Capture(new(CacheAction.Moved, FirstItem, CurrentIndex: currentIndex, PreviousIndex: previousIndex), source.Version + 1);
+        _ = buffer.ApplyNext(sink);
+        await Assert.That(sink.Events).IsEquivalentTo([ResetEvent]);
         await Assert.That(buffer.Items).IsEquivalentTo(_initialItems, CollectionOrdering.Matching);
     }
 
     /// <summary>Verifies refresh preserves membership while clear removes the complete mirror.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Apply_RefreshAndClear_PreserveThenRemoveItems()
+    public async Task ApplyNext_RefreshAndClear_PreserveThenRemoveItems()
     {
         using var source = new ReactiveList<string>(_initialItems);
         var buffer = new ViewChangeBuffer<string>(source);
-        buffer.Apply(Change<string>.CreateRefresh(FirstItem));
+        var sink = new RecordingMirrorSink<string>();
+        _ = buffer.Capture(new(CacheAction.Refreshed, FirstItem), source.Version + 1);
+        _ = buffer.ApplyNext(sink);
         await Assert.That(buffer.Items).IsEquivalentTo(_initialItems, CollectionOrdering.Matching);
-        buffer.Apply(new(ChangeReason.Clear, string.Empty));
+        _ = buffer.Capture(new(CacheAction.Cleared, default), source.Version + ReplacementValue);
+        _ = buffer.ApplyNext(sink);
+        await Assert.That(sink.Events).IsEquivalentTo(["refresh:0", "clear"]);
         await Assert.That(buffer.Items).IsEmpty();
     }
 
@@ -94,20 +118,35 @@ public sealed class ViewChangeBufferTests
     {
         using var source = new ReactiveList<string>(_initialItems);
         var buffer = new ViewChangeBuffer<string>(source);
+        var sink = new RecordingMirrorSink<string>();
         source.Add(MissingItem);
-        using var covered = new ChangeSet<string>(new[] { Change<string>.CreateAdd(MissingItem) });
-        await Assert.That(buffer.Capture(covered, source.Version)).IsTrue();
-        buffer.Reset(source);
+        await Assert.That(buffer.Capture(new(CacheAction.Added, MissingItem, CurrentIndex: 2), source.Version)).IsTrue();
+        buffer.Reset();
         source.Add(ReplacementItem);
-        using var subsequent = new ChangeSet<string>(new[] { Change<string>.CreateAdd(ReplacementItem) });
-        await Assert.That(buffer.Capture(subsequent, source.Version)).IsTrue();
+        await Assert.That(buffer.Capture(new(CacheAction.Added, ReplacementItem, CurrentIndex: 3), source.Version)).IsTrue();
         await Assert.That(buffer.HasPending).IsTrue();
-        await Assert.That(buffer.TryTake(out var changes)).IsTrue();
-        await Assert.That(changes[0].Current).IsEqualTo(ReplacementItem);
-        buffer.Apply(changes[0]);
+        await Assert.That(buffer.ApplyNext(sink)).IsTrue();
+        await Assert.That(sink.Events).IsEquivalentTo(["insert:3:1"]);
         await Assert.That(buffer.Items).IsEquivalentTo(source.ToArray(), CollectionOrdering.Matching);
-        await Assert.That(buffer.TryTake(out _)).IsFalse();
+        await Assert.That(buffer.ApplyNext(sink)).IsFalse();
         await Assert.That(buffer.HasPending).IsFalse();
+    }
+
+    /// <summary>Verifies batch notifications are verified against the source once every notification is applied.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task VerifyAtHead_BatchWithWrongIndex_RepairsMirror()
+    {
+        using var source = new ReactiveList<string>(_initialItems);
+        var buffer = new ViewChangeBuffer<string>(source);
+        var sink = new RecordingMirrorSink<string>();
+        source.AddRange([MissingItem]);
+        using var batch = new PooledBatch<string>([MissingItem], 1, ReturnToPool: false);
+        _ = buffer.Capture(new(CacheAction.BatchAdded, default, batch, CurrentIndex: 0), source.Version);
+        _ = buffer.ApplyNext(sink);
+        buffer.VerifyAtHead(sink);
+        await Assert.That(sink.Events).IsEquivalentTo(["insert:0:1", ResetEvent]);
+        await Assert.That(buffer.Items).IsEquivalentTo(source.ToArray(), CollectionOrdering.Matching);
     }
 
     /// <summary>Verifies a source change during enumeration causes a fresh version-consistent snapshot.</summary>
@@ -153,7 +192,11 @@ public sealed class ViewChangeBufferTests
         public IObservable<CacheNotify<int>> Stream => _source.Stream;
 
         /// <inheritdoc/>
-        public IEnumerator<int> GetEnumerator()
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IEnumerator<int> GetEnumerator() => ((IEnumerable<int>)ToArray()).GetEnumerator();
+
+        /// <inheritdoc/>
+        public int[] ToArray()
         {
             var snapshot = _source.ToArray();
             if (!_mutated)
@@ -162,12 +205,8 @@ public sealed class ViewChangeBufferTests
                 _source[0] = ReplacementValue;
             }
 
-            return ((IEnumerable<int>)snapshot).GetEnumerator();
+            return snapshot;
         }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int[] ToArray() => _source.ToArray();
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
