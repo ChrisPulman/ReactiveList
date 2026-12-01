@@ -818,7 +818,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         var detail = (source.StartsWith("Connect()", StringComparison.Ordinal), action) switch
         {
             (true, _) => "ChangeSet projection",
-            (false, CacheAction.BatchAdded or CacheAction.BatchRemoved) => "Pooled batch notification",
+            (false, CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.Reset) => "Pooled batch notification",
             _ => "Single cache notification"
         };
 
