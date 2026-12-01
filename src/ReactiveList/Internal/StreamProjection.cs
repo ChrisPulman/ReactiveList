@@ -53,6 +53,18 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>The rules waiting to be applied by the next drain.</summary>
     private ProjectionRules<T>? _pendingRules;
 
+    /// <summary>The number of retained notifications, readable without the lock.</summary>
+    private int _pendingCount;
+
+    /// <summary>The notification handed straight to the drain that owns the projection, or <see langword="null"/>. Only the draining thread touches it.</summary>
+    private CacheNotify<TSource>? _inline;
+
+    /// <summary>The version of <see cref="_inline"/>.</summary>
+    private long _inlineVersion;
+
+    /// <summary>Whether notifications are applied on the calling thread at once, so they can skip the queue.</summary>
+    private bool _runsInline;
+
     /// <summary>The number of source items implied by the notifications applied since the last rebuild.</summary>
     private int _sourceCount;
 
@@ -228,20 +240,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 return;
             }
 
-            try
-            {
-                // Dispose closes the gate of the target collection, so a drain that is still running cannot change it or raise from it.
-                if (!IsDisposed && DrainOrStop() && !IsDisposed)
-                {
-                    NotifyChanged();
-                }
-            }
-            finally
-            {
-                Volatile.Write(ref _draining, 0);
-            }
-
-            if (!HasWork())
+            if (!RunOwned())
             {
                 return;
             }
@@ -264,6 +263,36 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             ? stream.Subscribe(onNext)
             : stream.Subscribe(onNext, onError ?? (static error => ExceptionDispatchInfo.Capture(error).Throw()), onCompleted ?? (static () => { }));
 
+    /// <summary>Applies queued work and then gives up ownership of the projection.</summary>
+    /// <returns><see langword="true"/> when more work arrived and the caller must drain again.</returns>
+    private bool RunOwned()
+    {
+        try
+        {
+            // Dispose closes the gate of the target collection, so a drain that is still running cannot change it or raise from it.
+            if (!IsDisposed && DrainOrStop() && !IsDisposed)
+            {
+                NotifyChanged();
+            }
+        }
+        finally
+        {
+            ReleaseInline();
+
+            // The exchange is a full fence, so the work check below cannot read a value older than the release.
+            _ = Interlocked.Exchange(ref _draining, 0);
+        }
+
+        return HasWork();
+    }
+
+    /// <summary>Returns the pooled batch of a notification that was handed to the drain but never applied.</summary>
+    private void ReleaseInline()
+    {
+        _inline?.Batch?.Dispose();
+        _inline = null;
+    }
+
     /// <summary>Subscribes to the stream and prepares the dispatcher.</summary>
     /// <param name="stream">The notification stream for a projection without a source.</param>
     /// <param name="throttle">The coalescing window.</param>
@@ -282,6 +311,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         _dispatcher = new(scheduler, throttle, Drain);
         if (_source is IVersionedSnapshotSource<TSource> versioned)
         {
+            _runsInline = _dispatcher.RunsInline;
             _disposables.Add(SubscribeTo(versioned.VersionedStream, OnVersionedNotification, onError, onCompleted));
             return;
         }
@@ -308,6 +338,52 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="knownVersion">The version the source published with the notification, or <see langword="null"/> to derive it.</param>
     private void Enqueue(CacheNotify<TSource> notification, long? knownVersion)
     {
+        if (knownVersion is { } version && TryApplyInline(notification, version))
+        {
+            return;
+        }
+
+        EnqueueRetained(notification, knownVersion);
+    }
+
+    /// <summary>
+    /// Applies a notification on the calling thread without queueing it, when the view applies changes immediately and nobody
+    /// else is draining. The projection's own queue is skipped, so this costs no lock.
+    /// </summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="version">The version the source published with the notification.</param>
+    /// <returns><see langword="true"/> when the notification was handed to a drain owned by the caller.</returns>
+    private bool TryApplyInline(CacheNotify<TSource> notification, long version)
+    {
+        if (!_runsInline || (_ignoreRefreshes && notification.Action == CacheAction.Refreshed) || Interlocked.CompareExchange(ref _draining, 1, 0) != 0)
+        {
+            return false;
+        }
+
+        // Retained notifications arrived earlier, so this one is queued behind them to keep the delivery order.
+        if (HasWork())
+        {
+            EnqueueRetained(notification, version);
+        }
+        else
+        {
+            _inline = notification;
+            _inlineVersion = version;
+        }
+
+        if (RunOwned())
+        {
+            Drain();
+        }
+
+        return true;
+    }
+
+    /// <summary>Retains a notification and asks for a drain.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="knownVersion">The version the source published with the notification, or <see langword="null"/> to derive it.</param>
+    private void EnqueueRetained(CacheNotify<TSource> notification, long? knownVersion)
+    {
         bool accepted;
         lock (_gate)
         {
@@ -321,6 +397,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 {
                     var version = knownVersion ?? (_source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received);
                     _pending.Enqueue(new(notification, version));
+                    Volatile.Write(ref _pendingCount, _pending.Count);
                 }
             }
         }
@@ -336,17 +413,32 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>Gets whether more work arrived while draining.</summary>
     /// <returns><see langword="true"/> when another drain pass is needed.</returns>
-    private bool HasWork()
+    private bool HasWork() =>
+        Volatile.Read(ref _resyncRequested) != 0
+        || Volatile.Read(ref _pendingRules) is not null
+        || Volatile.Read(ref _pendingCount) != 0;
+
+    /// <summary>Takes the notification handed straight to the drain, or else the next retained one.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns><see langword="true"/> when one was available.</returns>
+    private bool TakeNext(out CacheNotify<TSource> notification)
     {
-        if (Volatile.Read(ref _resyncRequested) != 0 || Volatile.Read(ref _pendingRules) is not null)
+        if (_inline is not { } inline)
+        {
+            return TryTake(out notification);
+        }
+
+        notification = inline;
+        _inline = null;
+        if (_inlineVersion > _covered)
         {
             return true;
         }
 
-        lock (_gate)
-        {
-            return _pending.Count > 0;
-        }
+        // The last source copy already includes this change, but listeners still hear that the source changed.
+        notification.Batch?.Dispose();
+        _droppedCovered = true;
+        return TryTake(out notification);
     }
 
     /// <summary>Takes the next retained notification.</summary>
@@ -357,6 +449,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         while (true)
         {
             PendingNotification<TSource> next;
+            if (Volatile.Read(ref _pendingCount) == 0)
+            {
+                notification = null!;
+                return false;
+            }
+
             lock (_gate)
             {
                 if (_pending.Count == 0)
@@ -366,6 +464,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 }
 
                 next = _pending.Dequeue();
+                Volatile.Write(ref _pendingCount, _pending.Count);
             }
 
             if (next.Version > _covered)
@@ -383,6 +482,11 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>Publishes the change notification, tolerating a disposal that races with the publication.</summary>
     private void NotifyChanged()
     {
+        if (!_propertyChanges.HasObservers)
+        {
+            return;
+        }
+
         // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
         if (!_closeGate.TryEnter())
         {
@@ -439,6 +543,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             {
                 _pending.Dequeue().Notification.Batch?.Dispose();
             }
+
+            Volatile.Write(ref _pendingCount, 0);
         }
     }
 
@@ -449,12 +555,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         var changed = false;
         do
         {
-            if (Interlocked.Exchange(ref _pendingRules, null) is { } rules)
-            {
-                _rules = rules;
-                Volatile.Write(ref _resyncRequested, 1);
-            }
-
+            AdoptPendingRules();
             var anomaly = ApplyPending(ref changed);
             var settle = _settlePending && _appliedSinceCopy;
             if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild() || settle)
@@ -469,13 +570,26 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         return changed;
     }
 
+    /// <summary>Switches to rules queued by <see cref="SetRules"/> and asks for a rebuild with them.</summary>
+    private void AdoptPendingRules()
+    {
+        // The plain read keeps the exchange, which is a full fence, off the path where no rules were queued.
+        if (Volatile.Read(ref _pendingRules) is null || Interlocked.Exchange(ref _pendingRules, null) is not { } rules)
+        {
+            return;
+        }
+
+        _rules = rules;
+        Volatile.Write(ref _resyncRequested, 1);
+    }
+
     /// <summary>Applies the retained notifications in arrival order.</summary>
     /// <param name="changed">Set when a notification was applied.</param>
     /// <returns><see langword="true"/> when a notification could not be applied exactly.</returns>
     private bool ApplyPending(ref bool changed)
     {
         var anomaly = false;
-        while (!IsDisposed && TryTake(out var notification))
+        while (!IsDisposed && TakeNext(out var notification))
         {
             try
             {

@@ -58,6 +58,9 @@ internal sealed class ViewDispatcher
         _onWindowElapsed = OnWindowElapsed;
     }
 
+    /// <summary>Gets a value indicating whether a request drains on the calling thread at once, with no timer and no scheduling.</summary>
+    internal bool RunsInline => _throttle <= TimeSpan.Zero && _immediate;
+
     /// <summary>Requests a drain after new work was captured.</summary>
     internal void Notify()
     {

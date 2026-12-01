@@ -37,6 +37,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
 
+    /// <summary>Whether notifications are applied on the calling thread at once, so they can skip the queue.</summary>
+    private bool _runsInline;
+
     /// <summary>Non-zero while a drain owns the projection.</summary>
     private int _draining;
 
@@ -134,6 +137,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         // The exchange is a full fence, so a request that saw no dispatcher is seen by the work check below.
         var dispatcher = new ViewDispatcher(scheduler, throttle, Drain);
         _ = Interlocked.Exchange(ref _dispatcher, dispatcher);
+
+        // Set after the sink, so a notification applied inline always finds it.
+        Volatile.Write(ref _runsInline, dispatcher.RunsInline && _source is IVersionedSnapshotSource<T>);
         if (_source is IVersionedSnapshotSource<T>)
         {
             // Already subscribed by the constructor; changes and requests that arrived since then are waiting.
@@ -177,29 +183,76 @@ internal sealed class ViewMirrorPump<T> : IDisposable
                 return;
             }
 
-            try
-            {
-                // Dispose closes the gate of the sink collections, so a drain that is still running cannot change them or raise from them.
-                if (!IsStopped && DrainOrStop() && !IsStopped)
-                {
-                    NotifyCountChanged();
-                }
-            }
-            finally
-            {
-                Volatile.Write(ref _draining, 0);
-            }
-
-            if (!HasWork())
+            if (!RunOwned())
             {
                 return;
             }
         }
     }
 
+    /// <summary>Applies queued work and then gives up ownership of the projection.</summary>
+    /// <returns><see langword="true"/> when more work arrived and the caller must drain again.</returns>
+    private bool RunOwned()
+    {
+        try
+        {
+            // Dispose closes the gate of the sink collections, so a drain that is still running cannot change them or raise from them.
+            if (!IsStopped && DrainOrStop() && !IsStopped)
+            {
+                NotifyCountChanged();
+            }
+        }
+        finally
+        {
+            Buffer.ReleaseInline();
+
+            // The exchange is a full fence, so the work check below cannot read a value older than the release.
+            _ = Interlocked.Exchange(ref _draining, 0);
+        }
+
+        return HasWork();
+    }
+
+    /// <summary>
+    /// Applies a notification on the calling thread without queueing it, when the view applies changes immediately and nobody
+    /// else is draining. The buffer's queue is skipped, so this costs no lock.
+    /// </summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="version">The version the source published with the notification.</param>
+    /// <returns><see langword="true"/> when the notification was handed to a drain owned by the caller.</returns>
+    private bool TryApplyInline(CacheNotify<T> notification, long version)
+    {
+        if (!Volatile.Read(ref _runsInline) || Interlocked.CompareExchange(ref _draining, 1, 0) != 0)
+        {
+            return false;
+        }
+
+        // Retained notifications arrived earlier, so this one is queued behind them to keep the delivery order.
+        if (HasWork())
+        {
+            _ = Buffer.Capture(notification, version);
+        }
+        else
+        {
+            Buffer.SetInline(notification, version);
+        }
+
+        if (RunOwned())
+        {
+            Drain();
+        }
+
+        return true;
+    }
+
     /// <summary>Publishes a count change, tolerating a disposal that races with the publication.</summary>
     private void NotifyCountChanged()
     {
+        if (!_propertyChanges.HasObservers)
+        {
+            return;
+        }
+
         // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
         if (!Gate.TryEnter())
         {
@@ -237,6 +290,11 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <param name="versioned">The notification and its version.</param>
     private void OnVersionedNotification(VersionedNotification<T> versioned)
     {
+        if (TryApplyInline(versioned.Notification, versioned.Version))
+        {
+            return;
+        }
+
         if (Buffer.Capture(versioned.Notification, versioned.Version))
         {
             Volatile.Read(ref _dispatcher)?.Notify();
