@@ -17,7 +17,7 @@ internal static class QuaternaryCore
     internal const int FixedShardCount = 4;
 
     /// <summary>Cached property-change arguments for the count.</summary>
-    private static readonly PropertyChangedEventArgs CountPropertyChangedEventArgs = new(nameof(Count));
+    private static readonly PropertyChangedEventArgs CountPropertyChangedEventArgs = new("Count");
 
     /// <summary>Cached property-change arguments for the collection indexer.</summary>
     private static readonly PropertyChangedEventArgs ItemArrayPropertyChangedEventArgs = new("Item[]");
@@ -39,24 +39,8 @@ internal static class QuaternaryCore
                 new ReaderWriterLockSlim(LockRecursionPolicy.NoRecursion)
             ],
             new ShardCounter[FixedShardCount],
-            new(),
             SynchronizationContext.Current,
             objectName);
-
-    /// <summary>Gets the total number of items in all shards.</summary>
-    /// <typeparam name="TItem">The item type.</typeparam>
-    /// <typeparam name="TValue">The secondary index value type.</typeparam>
-    /// <param name="state">The collection state.</param>
-    /// <returns>The sum of the shard counts, exact only while no writer is running.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int Count<TItem, TValue>(QuaternaryState<TItem, TValue> state)
-        where TItem : notnull
-    {
-        // Reading the last element first lets the JIT drop the bounds checks of the other three.
-        var shards = state.Shards;
-        var last = shards[3].Count;
-        return shards[0].Count + shards[1].Count + shards[2].Count + last;
-    }
 
     /// <summary>Gets the change-detection version, which grows with every modification.</summary>
     /// <typeparam name="TItem">The item type.</typeparam>
@@ -114,31 +98,6 @@ internal static class QuaternaryCore
         }
 
         return total;
-    }
-
-    /// <summary>Changes the item count of a shard; call while that shard's write lock is held.</summary>
-    /// <typeparam name="TItem">The item type.</typeparam>
-    /// <typeparam name="TValue">The secondary index value type.</typeparam>
-    /// <param name="state">The collection state.</param>
-    /// <param name="shard">The shard whose count changes.</param>
-    /// <param name="delta">The number of items added, or the negated number removed.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void AddToShardCount<TItem, TValue>(QuaternaryState<TItem, TValue> state, int shard, int delta)
-        where TItem : notnull =>
-        state.Shards[shard].Add(delta);
-
-    /// <summary>Recomputes every shard count from the shard contents; call while every shard write lock is held.</summary>
-    /// <typeparam name="TItem">The item type.</typeparam>
-    /// <typeparam name="TValue">The secondary index value type.</typeparam>
-    /// <param name="state">The collection state.</param>
-    internal static void SyncShardCounts<TItem, TValue>(QuaternaryState<TItem, TValue> state)
-        where TItem : notnull
-    {
-        var quads = state.Quads;
-        for (var i = 0; i < FixedShardCount; i++)
-        {
-            state.Shards[i].Set(quads[i].Count);
-        }
     }
 
     /// <summary>Queues a single-item notification and advances the version; call while the shard lock is held.</summary>
@@ -260,14 +219,42 @@ internal static class QuaternaryCore
     /// <param name="state">The collection state.</param>
     /// <param name="name">The index name.</param>
     /// <param name="index">The populated index.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void RegisterIndex<TItem, TValue>(QuaternaryState<TItem, TValue> state, string name, ISecondaryIndex<TValue> index)
+        where TItem : notnull =>
+        Volatile.Write(ref state.Indexes, QuaternaryIndexTable<TValue>.With(state.Indexes, name, index));
+
+    /// <summary>Gets a value indicating whether any secondary index is registered.</summary>
+    /// <typeparam name="TItem">The item type.</typeparam>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="state">The collection state.</param>
+    /// <returns><see langword="true"/> when at least one index is registered.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool HasIndexes<TItem, TValue>(QuaternaryState<TItem, TValue> state)
+        where TItem : notnull =>
+        state.Indexes is not null;
+
+    /// <summary>Finds a registered index by name without taking a lock.</summary>
+    /// <typeparam name="TItem">The item type.</typeparam>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="state">The collection state.</param>
+    /// <param name="name">The index name.</param>
+    /// <param name="index">Receives the index when one is registered under the name.</param>
+    /// <returns><see langword="true"/> when an index with that name exists.</returns>
+    internal static bool TryGetIndex<TItem, TValue>(
+        QuaternaryState<TItem, TValue> state,
+        string name,
+        [MaybeNullWhen(false)] out ISecondaryIndex<TValue> index)
         where TItem : notnull
     {
-        state.Indices[name] = index;
-        var values = state.Indices.Values;
-        var snapshot = new ISecondaryIndex<TValue>[values.Count];
-        values.CopyTo(snapshot, 0);
-        Volatile.Write(ref state.IndexList, snapshot);
+        var table = Volatile.Read(ref state.Indexes);
+        if (table is null)
+        {
+            index = default;
+            return false;
+        }
+
+        return table.TryGet(name, out index);
     }
 
     /// <summary>Notifies every index of an added value without allocating.</summary>
@@ -281,8 +268,8 @@ internal static class QuaternaryCore
     internal static Exception? IndexAdded<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue item)
         where TItem : notnull
     {
-        var indexes = state.IndexList;
-        return indexes.Length == 0 ? null : IndexAddedSlow(indexes, item);
+        var table = state.Indexes;
+        return table is null ? null : IndexAddedSlow(table.Indexes, item);
     }
 
     /// <summary>Notifies every index of a removed value without allocating.</summary>
@@ -296,8 +283,8 @@ internal static class QuaternaryCore
     internal static Exception? IndexRemoved<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue item)
         where TItem : notnull
     {
-        var indexes = state.IndexList;
-        return indexes.Length == 0 ? null : IndexRemovedSlow(indexes, item);
+        var table = state.Indexes;
+        return table is null ? null : IndexRemovedSlow(table.Indexes, item);
     }
 
     /// <summary>Notifies every index that one value replaced another.</summary>
@@ -311,8 +298,8 @@ internal static class QuaternaryCore
     internal static Exception? IndexReplaced<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue previous, TValue item)
         where TItem : notnull
     {
-        var indexes = state.IndexList;
-        return indexes.Length == 0 ? null : IndexReplacedSlow(indexes, previous, item);
+        var table = state.Indexes;
+        return table is null ? null : IndexReplacedSlow(table.Indexes, previous, item);
     }
 
     /// <summary>Throws a captured exception, keeping its original stack trace; does nothing for <see langword="null"/>.</summary>
@@ -333,7 +320,13 @@ internal static class QuaternaryCore
     internal static void ClearIndices<TItem, TValue>(QuaternaryState<TItem, TValue> state)
         where TItem : notnull
     {
-        var indexes = state.IndexList;
+        var table = state.Indexes;
+        if (table is null)
+        {
+            return;
+        }
+
+        var indexes = table.Indexes;
         for (var i = 0; i < indexes.Length; i++)
         {
             indexes[i].Clear();
@@ -358,7 +351,6 @@ internal static class QuaternaryCore
                 state.Quads[i].Clear();
             }
 
-            SyncShardCounts(state);
             ClearIndices(state);
             PublishLocked(state, 0, CacheAction.Cleared, default);
             return state.DeferralDepth == 0;

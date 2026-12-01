@@ -47,6 +47,13 @@ public sealed class QuadList<T> : IQuad<T>
         get => _count;
     }
 
+    /// <summary>Gets the number of elements for a reader that holds no lock.</summary>
+    internal int VolatileCount
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _count);
+    }
+
     /// <summary>Gets or sets the element at the specified index.</summary>
     /// <param name="index">The zero-based index of the element to get or set.</param>
     /// <returns>The element at the specified index.</returns>

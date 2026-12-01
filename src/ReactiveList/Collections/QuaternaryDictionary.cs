@@ -37,6 +37,18 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <summary>Largest buffer allocated on the stack.</summary>
     private const int StackAllocationThreshold = 1024;
 
+    /// <summary>The first shard, held in its own field so <see cref="Count"/> needs no array access.</summary>
+    private readonly QuadDictionary<TKey, TValue> _first;
+
+    /// <summary>The second shard.</summary>
+    private readonly QuadDictionary<TKey, TValue> _second;
+
+    /// <summary>The third shard.</summary>
+    private readonly QuadDictionary<TKey, TValue> _third;
+
+    /// <summary>The fourth shard.</summary>
+    private readonly QuadDictionary<TKey, TValue> _fourth;
+
     /// <summary>The typed shard containers.</summary>
     private readonly QuadDictionary<TKey, TValue>[] _quads;
 
@@ -51,12 +63,12 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// with the UI thread in WPF or Windows Forms applications. Legacy collection-changed handlers are raised on it.</remarks>
     public QuaternaryDictionary()
     {
-        QuadDictionary<TKey, TValue> first = [];
-        QuadDictionary<TKey, TValue> second = [];
-        QuadDictionary<TKey, TValue> third = [];
-        QuadDictionary<TKey, TValue> fourth = [];
-        _quads = [first, second, third, fourth];
-        _state = QuaternaryCore.CreateState<KeyValuePair<TKey, TValue>, TValue>([first, second, third, fourth], nameof(QuaternaryDictionary<,>));
+        _first = [];
+        _second = [];
+        _third = [];
+        _fourth = [];
+        _quads = [_first, _second, _third, _fourth];
+        _state = QuaternaryCore.CreateState<KeyValuePair<TKey, TValue>, TValue>([_first, _second, _third, _fourth], nameof(QuaternaryDictionary<,>));
         _locks = _state.Locks;
     }
 
@@ -77,7 +89,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     public int Count
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        get => QuaternaryCore.Count(_state);
+        get => _first.VolatileCount + _second.VolatileCount + _third.VolatileCount + _fourth.VolatileCount;
     }
 
     /// <summary>Gets a value indicating whether the collection is read-only.</summary>
@@ -167,8 +179,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             QuaternaryCore.ThrowIfDisposed(_state);
             if (_quads[idx].TryAdd(key, value))
             {
-                QuaternaryCore.AddToShardCount(_state, idx, 1);
-
                 // A throwing key selector must not stop the change from being committed and announced.
                 failure = QuaternaryCore.IndexAdded(_state, value);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, new(key, value));
@@ -214,7 +224,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             else
             {
                 valueRef = value;
-                QuaternaryCore.AddToShardCount(_state, idx, 1);
                 failure = QuaternaryCore.IndexAdded(_state, value);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, new(key, value));
             }
@@ -246,7 +255,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             QuaternaryCore.ThrowIfDisposed(_state);
             if (_quads[idx].Remove(key, out var val))
             {
-                QuaternaryCore.AddToShardCount(_state, idx, -1);
                 failure = QuaternaryCore.IndexRemoved(_state, val);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, new(key, val));
                 removed = true;
@@ -282,7 +290,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 && EqualityComparer<TValue>.Default.Equals(current, item.Value)
                 && _quads[idx].Remove(item.Key, out var val))
             {
-                QuaternaryCore.AddToShardCount(_state, idx, -1);
                 failure = QuaternaryCore.IndexRemoved(_state, val);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, new(item.Key, val));
                 removed = true;
@@ -421,7 +428,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         ArgumentExceptionHelper.ThrowIfNull(indexName);
         QuaternaryCore.ThrowIfDisposed(_state);
 
-        return _state.Indices.TryGetValue(indexName, out var idx) && idx is SecondaryIndex<TValue, TIndexKey> typedIdx ? typedIdx.Lookup(key) : [];
+        return QuaternaryCore.TryGetIndex(_state, indexName, out var idx) && idx is SecondaryIndex<TValue, TIndexKey> typedIdx ? typedIdx.Lookup(key) : [];
     }
 
     /// <summary>Creates a reactive view filtered by a secondary index key.</summary>
@@ -452,7 +459,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         ISequencer scheduler,
         int throttleMs)
         where TIndexKey : notnull =>
-        !_state.Indices.TryGetValue(indexName, out var idx) || idx is not SecondaryIndex<TValue, TIndexKey>
+        !QuaternaryCore.TryGetIndex(_state, indexName, out var idx) || idx is not SecondaryIndex<TValue, TIndexKey>
             ? throw new InvalidOperationException($"Secondary index '{indexName}' does not exist or has incompatible type.")
             : SecondaryIndexReactiveView<TKey, TValue>.Create(
             this,
@@ -469,7 +476,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <returns><see langword="true"/> if the value's indexed property matches the specified key; otherwise, <see langword="false"/>.</returns>
     public bool ValueMatchesSecondaryIndex<TIndexKey>(string indexName, TValue value, TIndexKey key)
         where TIndexKey : notnull =>
-        _state.Indices.TryGetValue(indexName, out var idx)
+        QuaternaryCore.TryGetIndex(_state, indexName, out var idx)
         && (idx is SecondaryIndex<TValue, TIndexKey> typedIdx ? typedIdx.MatchesTypedKey(value, key) : idx.MatchesKey(value, key));
 
     /// <summary>Determines whether the dictionary contains the specified key and value pair.</summary>
@@ -561,7 +568,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 }
                 finally
                 {
-                    QuaternaryCore.SyncShardCounts(_state);
                     QuaternaryCore.PublishMarkerLocked(_state, CacheAction.BatchOperation);
                 }
             }
@@ -829,7 +835,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             finally
             {
                 // Key and value equality run user code, so the loop can stop part-way with entries already removed.
-                QuaternaryCore.AddToShardCount(_state, shardIndex, -removed);
                 PublishRemovedEntries(shardIndex, removedEntries, removed);
                 notify |= removed > 0 && _state.DeferralDepth == 0;
             }
@@ -891,7 +896,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 QuaternaryCore.ThrowIfDisposed(_state);
                 EnsureShardCapacities(shardCounts);
                 var added = AddPreparedItems(itemsSpan, shardIndexes, ref failure);
-                QuaternaryCore.SyncShardCounts(_state);
                 QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, itemsSpan, includesReplacements: added != count);
                 notify = _state.DeferralDepth == 0;
             }
@@ -1004,7 +1008,6 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             finally
             {
                 // Hashing a key runs user code, so the loop can stop part-way with entries already removed.
-                QuaternaryCore.SyncShardCounts(_state);
                 PublishRemovedEntries(0, removedEntries, removed);
                 notify = removed > 0 && _state.DeferralDepth == 0;
             }

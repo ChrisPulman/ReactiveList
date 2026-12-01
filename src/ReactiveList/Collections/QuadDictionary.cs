@@ -99,6 +99,18 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <summary>Gets all values in the dictionary.</summary>
     public IEnumerable<TValue> Values => ProjectEntries(static (_, value) => value);
 
+    /// <summary>Gets the number of key/value pairs for a reader that holds no lock.</summary>
+    internal int VolatileCount
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get
+        {
+            // The entry count is read first: a clear in between can only make the result larger, never negative.
+            var used = Volatile.Read(ref _entryIndex);
+            return used - Volatile.Read(ref _freeCount);
+        }
+    }
+
     /// <summary>Gets or sets the value associated with the specified key.</summary>
     /// <param name="key">The key of the value to get or set.</param>
     /// <returns>The value associated with the specified key.</returns>
@@ -296,9 +308,10 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
             _entries.AsSpan(0, _entryIndex).Clear();
         }
 
-        _entryIndex = 0;
+        // Reset the free count first so a reader that holds no lock never sees a negative count.
         _freeList = -1;
         _freeCount = 0;
+        _entryIndex = 0;
     }
 
     /// <summary>Ensures that the dictionary can hold up to the specified number of entries without resizing.</summary>
