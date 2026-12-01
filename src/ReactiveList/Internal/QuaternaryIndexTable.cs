@@ -8,64 +8,60 @@ namespace ReactiveList.Reactive.Internal;
 namespace ReactiveList.Internal;
 #endif
 
-/// <summary>Holds the secondary indexes a sharded collection has registered, by name.</summary>
-/// <typeparam name="TValue">The secondary index value type.</typeparam>
-/// <param name="Names">The index names, in registration order.</param>
-/// <param name="Indexes">The indexes, in the same order as <paramref name="Names"/>.</param>
-/// <remarks>A table is never changed after it is published. Registering an index builds a new table, so readers that hold one
-/// need no lock and a collection without indexes pays for no table at all.</remarks>
-internal sealed record QuaternaryIndexTable<TValue>(string[] Names, ISecondaryIndex<TValue>[] Indexes)
+/// <summary>Finds and registers the secondary indexes of a sharded collection, which keeps them in one array of named entries.</summary>
+/// <remarks>An array is never changed after it is published. Registering an index builds a new array, so readers that hold one
+/// need no lock and a collection without indexes pays for no array at all.</remarks>
+internal static class QuaternaryIndexTable
 {
-    /// <summary>Creates the table that results from registering an index, replacing an index of the same name.</summary>
-    /// <param name="current">The table before the registration, or <see langword="null"/> when no index exists.</param>
+    /// <summary>Creates the array that results from registering an index, replacing an index of the same name.</summary>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="current">The array before the registration, or <see langword="null"/> when no index exists.</param>
     /// <param name="name">The index name.</param>
     /// <param name="index">The index to register.</param>
-    /// <returns>The new table.</returns>
-    internal static QuaternaryIndexTable<TValue> With(QuaternaryIndexTable<TValue>? current, string name, ISecondaryIndex<TValue> index)
+    /// <returns>The new array.</returns>
+    internal static IndexEntry<TValue>[] With<TValue>(IndexEntry<TValue>[]? current, string name, ISecondaryIndex<TValue> index)
     {
         if (current is null)
         {
-            return new([name], [index]);
+            return [new(name, index)];
         }
 
-        var position = current.IndexOf(name);
-        var length = position >= 0 ? current.Names.Length : current.Names.Length + 1;
-        var names = new string[length];
-        var indexes = new ISecondaryIndex<TValue>[length];
-        current.Names.CopyTo(names, 0);
-        current.Indexes.CopyTo(indexes, 0);
-        var slot = position >= 0 ? position : length - 1;
-        names[slot] = name;
-        indexes[slot] = index;
-        return new(names, indexes);
+        var position = IndexOf(current, name);
+        var entries = new IndexEntry<TValue>[position >= 0 ? current.Length : current.Length + 1];
+        current.CopyTo(entries, 0);
+        entries[position >= 0 ? position : current.Length] = new(name, index);
+        return entries;
     }
 
     /// <summary>Finds the index registered under a name.</summary>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="entries">The registered indexes.</param>
     /// <param name="name">The index name.</param>
     /// <param name="index">Receives the index when one is registered under the name.</param>
     /// <returns><see langword="true"/> when an index with that name exists.</returns>
-    internal bool TryGet(string name, [MaybeNullWhen(false)] out ISecondaryIndex<TValue> index)
+    internal static bool TryGet<TValue>(IndexEntry<TValue>[] entries, string name, [MaybeNullWhen(false)] out ISecondaryIndex<TValue> index)
     {
-        var position = IndexOf(name);
+        var position = IndexOf(entries, name);
         if (position < 0)
         {
             index = default;
             return false;
         }
 
-        index = Indexes[position];
+        index = entries[position].Index;
         return true;
     }
 
     /// <summary>Gets the position of an index name.</summary>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="entries">The registered indexes.</param>
     /// <param name="name">The index name.</param>
     /// <returns>The position, or -1 when the name is not registered.</returns>
-    private int IndexOf(string name)
+    private static int IndexOf<TValue>(IndexEntry<TValue>[] entries, string name)
     {
-        var names = Names;
-        for (var i = 0; i < names.Length; i++)
+        for (var i = 0; i < entries.Length; i++)
         {
-            if (string.Equals(names[i], name, StringComparison.Ordinal))
+            if (string.Equals(entries[i].Name, name, StringComparison.Ordinal))
             {
                 return i;
             }

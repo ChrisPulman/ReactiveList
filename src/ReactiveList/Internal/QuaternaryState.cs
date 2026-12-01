@@ -53,7 +53,7 @@ internal sealed record QuaternaryState<TItem, TValue>(
     private NotifyCollectionChangedEventHandler? _collectionChanged;
 
     /// <summary>The registered indexes, or <see langword="null"/> while the collection has none.</summary>
-    private QuaternaryIndexTable<TValue>? _indexes;
+    private IndexEntry<TValue>[]? _indexes;
 
     /// <summary>Indicates whether the event processor has started.</summary>
     private int _eventProcessorStarted;
@@ -98,7 +98,7 @@ internal sealed record QuaternaryState<TItem, TValue>(
     internal ref NotifyCollectionChangedEventHandler? CollectionChanged => ref _collectionChanged;
 
     /// <summary>Gets a reference to the registered indexes.</summary>
-    internal ref QuaternaryIndexTable<TValue>? Indexes => ref _indexes;
+    internal ref IndexEntry<TValue>[]? Indexes => ref _indexes;
 
     /// <summary>Gets a reference to the flag that says whether the event processor has started.</summary>
     internal ref int EventProcessorStarted => ref _eventProcessorStarted;

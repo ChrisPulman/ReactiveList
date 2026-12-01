@@ -222,7 +222,7 @@ internal static class QuaternaryCore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void RegisterIndex<TItem, TValue>(QuaternaryState<TItem, TValue> state, string name, ISecondaryIndex<TValue> index)
         where TItem : notnull =>
-        Volatile.Write(ref state.Indexes, QuaternaryIndexTable<TValue>.With(state.Indexes, name, index));
+        Volatile.Write(ref state.Indexes, QuaternaryIndexTable.With(state.Indexes, name, index));
 
     /// <summary>Gets a value indicating whether any secondary index is registered.</summary>
     /// <typeparam name="TItem">The item type.</typeparam>
@@ -254,7 +254,7 @@ internal static class QuaternaryCore
             return false;
         }
 
-        return table.TryGet(name, out index);
+        return QuaternaryIndexTable.TryGet(table, name, out index);
     }
 
     /// <summary>Notifies every index of an added value without allocating.</summary>
@@ -269,7 +269,7 @@ internal static class QuaternaryCore
         where TItem : notnull
     {
         var table = state.Indexes;
-        return table is null ? null : IndexAddedSlow(table.Indexes, item);
+        return table is null ? null : IndexAddedSlow(table, item);
     }
 
     /// <summary>Notifies every index of a removed value without allocating.</summary>
@@ -284,7 +284,7 @@ internal static class QuaternaryCore
         where TItem : notnull
     {
         var table = state.Indexes;
-        return table is null ? null : IndexRemovedSlow(table.Indexes, item);
+        return table is null ? null : IndexRemovedSlow(table, item);
     }
 
     /// <summary>Notifies every index that one value replaced another.</summary>
@@ -299,7 +299,7 @@ internal static class QuaternaryCore
         where TItem : notnull
     {
         var table = state.Indexes;
-        return table is null ? null : IndexReplacedSlow(table.Indexes, previous, item);
+        return table is null ? null : IndexReplacedSlow(table, previous, item);
     }
 
     /// <summary>Throws a captured exception, keeping its original stack trace; does nothing for <see langword="null"/>.</summary>
@@ -320,16 +320,15 @@ internal static class QuaternaryCore
     internal static void ClearIndices<TItem, TValue>(QuaternaryState<TItem, TValue> state)
         where TItem : notnull
     {
-        var table = state.Indexes;
-        if (table is null)
+        var indexes = state.Indexes;
+        if (indexes is null)
         {
             return;
         }
 
-        var indexes = table.Indexes;
         for (var i = 0; i < indexes.Length; i++)
         {
-            indexes[i].Clear();
+            indexes[i].Index.Clear();
         }
     }
 
@@ -432,14 +431,14 @@ internal static class QuaternaryCore
     /// <param name="item">The value that was added.</param>
     /// <returns>The first exception thrown, or <see langword="null"/>.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Exception? IndexAddedSlow<TValue>(ISecondaryIndex<TValue>[] indexes, TValue item)
+    private static Exception? IndexAddedSlow<TValue>(IndexEntry<TValue>[] indexes, TValue item)
     {
         Exception? failure = null;
         for (var i = 0; i < indexes.Length; i++)
         {
             try
             {
-                indexes[i].OnAdded(item);
+                indexes[i].Index.OnAdded(item);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -456,14 +455,14 @@ internal static class QuaternaryCore
     /// <param name="item">The value that was removed.</param>
     /// <returns>The first exception thrown, or <see langword="null"/>.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Exception? IndexRemovedSlow<TValue>(ISecondaryIndex<TValue>[] indexes, TValue item)
+    private static Exception? IndexRemovedSlow<TValue>(IndexEntry<TValue>[] indexes, TValue item)
     {
         Exception? failure = null;
         for (var i = 0; i < indexes.Length; i++)
         {
             try
             {
-                indexes[i].OnRemoved(item);
+                indexes[i].Index.OnRemoved(item);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -481,7 +480,7 @@ internal static class QuaternaryCore
     /// <param name="item">The value that replaced it.</param>
     /// <returns>The first exception thrown, or <see langword="null"/>.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static Exception? IndexReplacedSlow<TValue>(ISecondaryIndex<TValue>[] indexes, TValue previous, TValue item)
+    private static Exception? IndexReplacedSlow<TValue>(IndexEntry<TValue>[] indexes, TValue previous, TValue item)
     {
         var removal = IndexRemovedSlow(indexes, previous);
         var addition = IndexAddedSlow(indexes, item);
