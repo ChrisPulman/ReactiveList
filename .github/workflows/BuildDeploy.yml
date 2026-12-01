@@ -194,7 +194,7 @@ jobs:
 
       - name: Stamp version with MinVer
         id: minver
-        uses: reactiveui/actions-common/.github/actions/minver@main
+        uses: reactiveui/actions-common/.github/actions/minver@af603d4a2e933d92681b77919452a8bde4be9e13 # main
         with:
           tag-prefix: v
           minimum-major-minor: ${{ env.minMajorMinorVersion }}
@@ -208,7 +208,7 @@ jobs:
           vs-prerelease: true
 
       - name: Build
-        uses: reactiveui/actions-common/.github/actions/dotnet-build@main
+        uses: reactiveui/actions-common/.github/actions/dotnet-build@af603d4a2e933d92681b77919452a8bde4be9e13 # main
         env:
           MinVerVersionOverride: ${{ steps.minver.outputs.SemVer2 }}
         with:
@@ -345,7 +345,7 @@ jobs:
 
   create-release:
     needs: [release, publish-nuget]
-    uses: reactiveui/actions-common/.github/workflows/workflow-common-create-release.yml@main
+    uses: reactiveui/actions-common/.github/workflows/workflow-common-create-release.yml@af603d4a2e933d92681b77919452a8bde4be9e13 # main
     with:
       version: ${{ needs.release.outputs.semver2 }}
       tag: ${{ needs.release.outputs.tag }}
