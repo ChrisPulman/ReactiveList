@@ -39,6 +39,23 @@ internal static class ListCompat
 #endif
     }
 
+    /// <summary>Appends a span of items to a list without allocating.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="list">The list.</param>
+    /// <param name="items">The items to append.</param>
+    internal static void AddRange<T>(List<T> list, ReadOnlySpan<T> items)
+    {
+#if NETFRAMEWORK
+        EnsureCapacity(list, list.Count + items.Length);
+        for (var i = 0; i < items.Length; i++)
+        {
+            list.Add(items[i]);
+        }
+#else
+        list.AddRange(items);
+#endif
+    }
+
     /// <summary>Gets a span over the items, copying only if the backing storage is not accessible.</summary>
     /// <typeparam name="T">The item type.</typeparam>
     /// <param name="items">The items to read.</param>

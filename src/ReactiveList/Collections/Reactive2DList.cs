@@ -341,10 +341,18 @@ public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiv
     /// there are no items.</returns>
     public IEnumerable<T> Flatten()
     {
-        var result = new List<T>();
-        foreach (var innerList in _rows.ToArray())
+        // The row snapshot is shared and immutable, so reading it needs no copy and no lock.
+        var rows = _rows.AsSpan();
+        var total = 0;
+        for (var i = 0; i < rows.Length; i++)
         {
-            result.AddRange(innerList.ToArray());
+            total += rows[i].Count;
+        }
+
+        var result = new List<T>(total);
+        for (var i = 0; i < rows.Length; i++)
+        {
+            ListCompat.AddRange(result, rows[i].AsSpan());
         }
 
         return result;
@@ -511,10 +519,11 @@ public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiv
     /// <returns>The sum of the counts of all inner lists. Returns 0 if there are no items.</returns>
     public int TotalCount()
     {
+        var rows = _rows.AsSpan();
         var count = 0;
-        foreach (var innerList in _rows.ToArray())
+        for (var i = 0; i < rows.Length; i++)
         {
-            count += innerList.Count;
+            count += rows[i].Count;
         }
 
         return count;
