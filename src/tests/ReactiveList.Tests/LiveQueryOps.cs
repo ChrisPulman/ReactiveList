@@ -1,0 +1,196 @@
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveList.Tests;
+
+/// <summary>Applies generated mutations to each kind of source.</summary>
+internal static class LiveQueryOps
+{
+    /// <summary>The number of distinct tags.</summary>
+    private const int Tags = TestData.TestValueFour;
+
+    /// <summary>The number of distinct ranks.</summary>
+    private const int Ranks = TestData.TestValueThree;
+
+    /// <summary>Inserts an item at an index.</summary>
+    private const int Insert = 1;
+
+    /// <summary>Removes the item at an index.</summary>
+    private const int RemoveAt = TestData.TestValueTwo;
+
+    /// <summary>Clears the source, or adds an item.</summary>
+    private const int ClearOrAdd = TestData.TestValueThree;
+
+    /// <summary>Moves an item.</summary>
+    private const int Move = TestData.TestValueFour;
+
+    /// <summary>Adds two items at once.</summary>
+    private const int AddPair = TestData.TestValueFive;
+
+    /// <summary>Replaces the item at an index.</summary>
+    private const int Replace = TestData.TestValueSix;
+
+    /// <summary>Removes an existing item by value.</summary>
+    private const int RemoveItem = TestData.TestValueSeven;
+
+    /// <summary>Applies a mutation to an ordered list.</summary>
+    /// <param name="list">The list.</param>
+    /// <param name="op">The mutation.</param>
+    /// <param name="nextId">The next unused identity.</param>
+    internal static void Apply(ReactiveList<LiveQueryRow> list, LiveQueryOp op, ref int nextId)
+    {
+        var count = list.Count;
+        switch (op.Kind)
+        {
+            case Insert:
+            {
+                list.Insert(op.A % (count + 1), Row(ref nextId, op));
+                break;
+            }
+
+            case RemoveAt:
+            {
+                if (count > 0)
+                {
+                    list.RemoveAt(op.A % count);
+                }
+
+                break;
+            }
+
+            case ClearOrAdd:
+            {
+                if (op.A == 0)
+                {
+                    list.Clear();
+                }
+                else
+                {
+                    list.Add(Row(ref nextId, op));
+                }
+
+                break;
+            }
+
+            default:
+            {
+                ApplyOther(list, op, ref nextId);
+                break;
+            }
+        }
+    }
+
+    /// <summary>Applies a mutation to a sharded list.</summary>
+    /// <param name="list">The list.</param>
+    /// <param name="op">The mutation.</param>
+    /// <param name="nextId">The next unused identity.</param>
+    internal static void Apply(QuaternaryList<LiveQueryRow> list, LiveQueryOp op, ref int nextId)
+    {
+        switch (op.Kind)
+        {
+            case ClearOrAdd:
+            {
+                _ = list.RemoveMany(r => r.Tag == op.A % Tags);
+                break;
+            }
+
+            case AddPair:
+            {
+                list.AddRange([Row(ref nextId, op), Row(ref nextId, op)]);
+                break;
+            }
+
+            case RemoveAt or RemoveItem:
+            {
+                var snapshot = list.ToArray();
+                if (snapshot.Length > 0)
+                {
+                    _ = list.Remove(snapshot[op.A % snapshot.Length]);
+                }
+
+                break;
+            }
+
+            default:
+            {
+                list.Add(Row(ref nextId, op));
+                break;
+            }
+        }
+    }
+
+    /// <summary>Applies a mutation to a sharded dictionary.</summary>
+    /// <param name="dictionary">The dictionary.</param>
+    /// <param name="op">The mutation.</param>
+    /// <param name="nextId">The next unused identity.</param>
+    internal static void Apply(QuaternaryDictionary<int, LiveQueryRow> dictionary, LiveQueryOp op, ref int nextId)
+    {
+        switch (op.Kind)
+        {
+            case RemoveAt or RemoveItem:
+            {
+                _ = dictionary.Remove(op.A);
+                break;
+            }
+
+            case ClearOrAdd:
+            {
+                _ = dictionary.RemoveMany(kv => kv.Value.Tag == op.A % Tags);
+                break;
+            }
+
+            case AddPair:
+            {
+                dictionary.AddRange([new(op.A, Row(ref nextId, op)), new(op.B, Row(ref nextId, op))]);
+                break;
+            }
+
+            default:
+            {
+                dictionary.AddOrUpdate(op.A, Row(ref nextId, op));
+                break;
+            }
+        }
+    }
+
+    /// <summary>Applies a move, bulk add, replacement or removal by value to an ordered list.</summary>
+    /// <param name="list">The list.</param>
+    /// <param name="op">The mutation.</param>
+    /// <param name="nextId">The next unused identity.</param>
+    private static void ApplyOther(ReactiveList<LiveQueryRow> list, LiveQueryOp op, ref int nextId)
+    {
+        var count = list.Count;
+        if (op.Kind == AddPair)
+        {
+            list.AddRange([Row(ref nextId, op), Row(ref nextId, op)]);
+        }
+        else if (count == 0 || op.Kind is not (Move or Replace or RemoveItem))
+        {
+            list.Add(Row(ref nextId, op));
+        }
+        else if (op.Kind == Move)
+        {
+            list.Move(op.A % count, op.B % count);
+        }
+        else if (op.Kind == Replace)
+        {
+            list[op.A % count] = Row(ref nextId, op);
+        }
+        else
+        {
+            _ = list.Remove(list[op.A % count]);
+        }
+    }
+
+    /// <summary>Creates an item from a mutation.</summary>
+    /// <param name="nextId">The next unused identity.</param>
+    /// <param name="op">The mutation.</param>
+    /// <returns>The item.</returns>
+    private static LiveQueryRow Row(ref int nextId, LiveQueryOp op)
+    {
+        var id = nextId;
+        nextId = id + 1;
+        return new(id, op.A % Tags, op.B % Ranks);
+    }
+}

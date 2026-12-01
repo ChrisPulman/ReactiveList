@@ -43,18 +43,9 @@ internal static class LivePlanner
         where T : notnull
     {
         var list = feed.Source as IReactiveList<TRaw>;
-        if (feed.Plain && !shape.Window.IsSet)
+        if (feed.Plain && !shape.Window.IsSet && shape.Order is null)
         {
-            if (shape.Order is null)
-            {
-                return (ILiveViewCore<T>)(object)CreatePlainFiltered(feed, list, scheduler, throttle);
-            }
-
-            if (list is not null && !feed.HasFilter)
-            {
-                var sorted = new SortedReactiveView<TRaw>(list, (IComparer<TRaw>)(object)shape.Order, scheduler, throttle);
-                return (ILiveViewCore<T>)(object)new LiveWrappedViewCore<TRaw>(sorted.Items, sorted, sorted, sorted.Refresh, sorted);
-            }
+            return (ILiveViewCore<T>)(object)CreatePlainFiltered(feed, list, scheduler, throttle);
         }
 
         var binding = new LiveBinding<TRaw, T>(feed.Map, feed.Comparer, feed.SameRaw);
@@ -88,12 +79,6 @@ internal static class LivePlanner
         where T : notnull
         where TKey : notnull
     {
-        if (feed.Plain && !feed.HasFilter && order is null && feed.Source is IReactiveList<TRaw> list)
-        {
-            var grouped = new GroupedReactiveView<TRaw, TKey>(list, (Func<TRaw, TKey>)(object)keySelector, scheduler, throttle);
-            return (ILiveGroupCore<TKey, T>)(object)new LiveWrappedGroupCore<TKey, TRaw>(grouped);
-        }
-
         LiveShape<T> shape = new(order, LiveWindow.None);
         var flat = CreateView(feed, in shape, scheduler, throttle);
         return new LiveFusedGroupCore<TKey, T>(flat, keySelector);

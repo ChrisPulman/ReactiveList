@@ -1,0 +1,217 @@
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+namespace ReactiveList.Tests;
+
+/// <summary>Model-based tests that check every operator combination converges to the LINQ result for each source type.</summary>
+public class LiveQueryModelTests
+{
+    /// <summary>Views over an ordered list keep order and break ties in source order, whether created before or during the mutations.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OrderedList_QueriesMatchLinqIncludingTieOrder()
+    {
+        foreach (var script in LiveQueryModelCheck.SampleScripts())
+        {
+            foreach (var query in LiveQueryCases.Rows)
+            {
+                using var list = new ReactiveList<LiveQueryRow>();
+                var nextId = 0;
+                using var early = query.Build(list.Live);
+                var half = script.Length / TestData.TestValueTwo;
+                for (var i = 0; i < half; i++)
+                {
+                    LiveQueryOps.Apply(list, script[i], ref nextId);
+                }
+
+                using var late = query.Build(list.Live);
+                for (var i = half; i < script.Length; i++)
+                {
+                    LiveQueryOps.Apply(list, script[i], ref nextId);
+                }
+
+                await LiveQueryModelCheck.AssertConvergedAsync(early, query, list.ToArray, true, script);
+                await LiveQueryModelCheck.AssertConvergedAsync(late, query, list.ToArray, true, script);
+            }
+        }
+    }
+
+    /// <summary>Views over a sharded list agree with LINQ on content and on the sort key sequence.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task QuaternaryList_QueriesMatchLinq()
+    {
+        foreach (var script in LiveQueryModelCheck.SampleScripts())
+        {
+            foreach (var query in LiveQueryCases.Rows)
+            {
+                using var list = new QuaternaryList<LiveQueryRow>();
+                var nextId = 0;
+                using var early = query.Build(list.Live);
+                var half = script.Length / TestData.TestValueTwo;
+                for (var i = 0; i < half; i++)
+                {
+                    LiveQueryOps.Apply(list, script[i], ref nextId);
+                }
+
+                using var late = query.Build(list.Live);
+                for (var i = half; i < script.Length; i++)
+                {
+                    LiveQueryOps.Apply(list, script[i], ref nextId);
+                }
+
+                await LiveQueryModelCheck.AssertConvergedAsync(early, query, list.ToArray, false, script);
+                await LiveQueryModelCheck.AssertConvergedAsync(late, query, list.ToArray, false, script);
+            }
+        }
+    }
+
+    /// <summary>Views over a sharded dictionary agree with LINQ on content and on the sort key sequence.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task QuaternaryDictionary_QueriesMatchLinq()
+    {
+        foreach (var script in LiveQueryModelCheck.SampleScripts())
+        {
+            foreach (var query in LiveQueryCases.Entries)
+            {
+                using var dictionary = new QuaternaryDictionary<int, LiveQueryRow>();
+                var nextId = 0;
+                using var early = query.Build(dictionary.Live);
+                var half = script.Length / TestData.TestValueTwo;
+                for (var i = 0; i < half; i++)
+                {
+                    LiveQueryOps.Apply(dictionary, script[i], ref nextId);
+                }
+
+                using var late = query.Build(dictionary.Live);
+                for (var i = half; i < script.Length; i++)
+                {
+                    LiveQueryOps.Apply(dictionary, script[i], ref nextId);
+                }
+
+                await LiveQueryModelCheck.AssertConvergedAsync(early, query, dictionary.ToArray, false, script);
+                await LiveQueryModelCheck.AssertConvergedAsync(late, query, dictionary.ToArray, false, script);
+            }
+        }
+    }
+
+    /// <summary>Grouped views over an ordered list hold the LINQ groups with members in query order.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OrderedList_GroupsMatchLinq()
+    {
+        foreach (var script in LiveQueryModelCheck.SampleScripts())
+        {
+            using var list = new ReactiveList<LiveQueryRow>();
+            var nextId = 0;
+            using var plain = list.Live.GroupBy(static r => r.Tag).ToView(Sequencer.Immediate, 0);
+            using var ordered = list.Live.Where(static r => r.Tag != TestData.TestValueThree).OrderBy(static r => r.Rank).GroupBy(static r => r.Tag).ToView(Sequencer.Immediate, 0);
+            foreach (var op in script)
+            {
+                LiveQueryOps.Apply(list, op, ref nextId);
+            }
+
+            await AssertGroupsAsync(plain, () => list.ToArray().GroupBy(static r => r.Tag).ToDictionary(static g => g.Key, static g => g.ToArray()));
+            await AssertGroupsAsync(
+                ordered,
+                () => list.ToArray()
+                    .Where(static r => r.Tag != TestData.TestValueThree)
+                    .OrderBy(static r => r.Rank)
+                    .GroupBy(static r => r.Tag)
+                    .ToDictionary(static g => g.Key, static g => g.ToArray()));
+        }
+    }
+
+    /// <summary>Grouped views over a sharded list hold the LINQ groups, with members compared as sets.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task QuaternaryList_GroupsMatchLinq()
+    {
+        foreach (var script in LiveQueryModelCheck.SampleScripts())
+        {
+            using var list = new QuaternaryList<LiveQueryRow>();
+            var nextId = 0;
+            using var grouped = list.Live.GroupBy(static r => r.Tag).ToView(Sequencer.Immediate, 0);
+            foreach (var op in script)
+            {
+                LiveQueryOps.Apply(list, op, ref nextId);
+            }
+
+            await TestWaitHelpers.WaitUntilAsync(() => GroupsMatch(grouped, list.ToArray().GroupBy(static r => r.Tag).ToDictionary(static g => g.Key, static g => g.ToArray()), false));
+        }
+    }
+
+    /// <summary>A take count that arrives later opens the window as it changes, and the view follows the LINQ slice.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DynamicWindow_FollowsTheObservableCounts()
+    {
+        LiveQueryRow[] rows = [new(1, 0, 0), new(TestData.TestValueTwo, 0, 1), new(TestData.TestValueThree, 0, TestData.TestValueTwo), new(TestData.TestValueFour, 0, TestData.TestValueThree)];
+        using var list = new ReactiveList<LiveQueryRow>(rows);
+        using var quaternary = new QuaternaryList<LiveQueryRow>();
+        quaternary.AddRange(rows);
+        var take = new Signal<int>();
+        var skip = new Signal<int>();
+        using var fromList = list.Live.OrderBy(static r => r.Rank).Skip(skip).Take(take).ToView(Sequencer.Immediate, 0);
+        using var fromQuaternary = quaternary.Live.OrderBy(static r => r.Rank).Skip(skip).Take(take).ToView(Sequencer.Immediate, 0);
+
+        await Assert.That(fromList.Count).IsEqualTo(0);
+        take.OnNext(TestData.TestValueTwo);
+        skip.OnNext(1);
+        await WaitForIdsAsync(fromList, fromQuaternary, [TestData.TestValueTwo, TestData.TestValueThree]);
+        take.OnNext(TestData.TestValueThree);
+        await WaitForIdsAsync(fromList, fromQuaternary, [TestData.TestValueTwo, TestData.TestValueThree, TestData.TestValueFour]);
+        skip.OnNext(0);
+        await WaitForIdsAsync(fromList, fromQuaternary, [1, TestData.TestValueTwo, TestData.TestValueThree]);
+    }
+
+    /// <summary>Waits until both views hold the expected identities in order.</summary>
+    /// <param name="first">The first view.</param>
+    /// <param name="second">The second view.</param>
+    /// <param name="ids">The expected identities.</param>
+    /// <returns>A task that completes when both agree.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Task WaitForIdsAsync(LiveView<LiveQueryRow> first, LiveView<LiveQueryRow> second, int[] ids) =>
+        TestWaitHelpers.WaitUntilAsync(() => first.Select(static r => r.Id).SequenceEqual(ids) && second.Select(static r => r.Id).SequenceEqual(ids));
+
+    /// <summary>Waits until a grouped view holds the expected groups in order.</summary>
+    /// <param name="view">The grouped view.</param>
+    /// <param name="expected">Computes the expected groups.</param>
+    /// <returns>A task that completes when the view agrees.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Task AssertGroupsAsync(LiveGroupView<int, LiveQueryRow> view, Func<Dictionary<int, LiveQueryRow[]>> expected) =>
+        TestWaitHelpers.WaitUntilAsync(() => GroupsMatch(view, expected(), true));
+
+    /// <summary>Tells whether a grouped view holds the expected groups.</summary>
+    /// <param name="view">The grouped view.</param>
+    /// <param name="expected">The expected groups.</param>
+    /// <param name="strict">Whether members must be in the expected order.</param>
+    /// <returns><see langword="true"/> when the groups agree.</returns>
+    private static bool GroupsMatch(LiveGroupView<int, LiveQueryRow> view, Dictionary<int, LiveQueryRow[]> expected, bool strict)
+    {
+        if (view.Count != expected.Count)
+        {
+            return false;
+        }
+
+        foreach (var (key, members) in expected)
+        {
+            if (!view.TryGetValue(key, out var actual))
+            {
+                return false;
+            }
+
+            var agrees = strict
+                ? actual.SequenceEqual(members)
+                : actual.Select(static r => r.Id).Order().SequenceEqual(members.Select(static r => r.Id).Order());
+            if (!agrees)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+}

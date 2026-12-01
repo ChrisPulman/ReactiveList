@@ -30,6 +30,7 @@
     <Using Include="ReactiveList.Reactive.Collections" />
     <Using Include="ReactiveList.Reactive.Core" />
     <Using Include="ReactiveList.Reactive.Internal" />
+    <Using Include="ReactiveList.Reactive.Queries" />
     <Using Include="ReactiveList.Reactive.Views" />
     <Using Include="ReactiveUI.Primitives.Disposables" />
     <Using Include="ReactiveUI.Primitives.Signals" />
@@ -94,6 +95,13 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListNotificationComplianceTests.cs" Link="Shared\ReactiveListNotificationComplianceTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveViewTests.cs" Link="Shared\ReactiveViewTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewToPropertyTests.cs" Link="Shared\ViewToPropertyTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryRow.cs" Link="Shared\LiveQueryRow.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryOp.cs" Link="Shared\LiveQueryOp.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryCase.cs" Link="Shared\LiveQueryCase.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryCases.cs" Link="Shared\LiveQueryCases.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryOps.cs" Link="Shared\LiveQueryOps.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryModelCheck.cs" Link="Shared\LiveQueryModelCheck.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryModelTests.cs" Link="Shared\LiveQueryModelTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewCoverageTests.cs" Link="Shared\ViewCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ExtensionCoverageTests.cs" Link="Shared\ExtensionCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryExtensionsTests.cs" Link="Shared\QuaternaryExtensionsTests.cs" />
