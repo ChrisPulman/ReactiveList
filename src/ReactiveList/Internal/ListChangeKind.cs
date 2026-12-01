@@ -52,4 +52,7 @@ internal enum ListChangeKind
 
     /// <summary>The list was disposed and its streams must complete.</summary>
     Complete = 13,
+
+    /// <summary>Changes committed during a notification deferral.</summary>
+    Deferred = 14,
 }

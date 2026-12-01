@@ -385,6 +385,8 @@ The view uses one subscription to the source for filtering, sorting and the wind
 On views that expose `BatchResetLimit`, set it to raise one reset for batches larger than the limit instead of reporting each item separately.
 If a source's items never change in place, initialize it with `Options = new() { ItemsAreImmutable = true }`. Views can then ignore refresh notifications. Replacements are still applied.
 
+Use `DeferNotifications()` on a reactive list or sharded collection to group several writes. Reads see each write as soon as it commits. When the last nested scope closes, the collection publishes one reset whose batch contains the final snapshot. Empty scopes publish nothing.
+
 ## Extension methods
 
 ### `CacheNotifyExtensions`

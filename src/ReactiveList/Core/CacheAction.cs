@@ -42,4 +42,7 @@ public enum CacheAction
 
     /// <summary>Represents a batch removal operation where multiple items are removed at once.</summary>
     BatchRemoved = 8,
+
+    /// <summary>Replaces all contents with the snapshot in the batch, which may be empty.</summary>
+    Reset = 9,
 }

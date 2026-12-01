@@ -159,6 +159,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     {
         var idx = GetShard(key);
         var added = false;
+        var notify = false;
         _locks[idx].EnterWriteLock();
         try
         {
@@ -169,6 +170,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 QuaternaryCore.AddToShardCount(_state, idx, 1);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, new(key, value));
                 added = true;
+                notify = _state.DeferralDepth == 0;
             }
         }
         finally
@@ -176,10 +178,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             _locks[idx].ExitWriteLock();
         }
 
-        if (added)
-        {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
 
         return added;
     }
@@ -191,6 +190,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     public void AddOrUpdate(TKey key, TValue value)
     {
         var idx = GetShard(key);
+        bool notify;
         _locks[idx].EnterWriteLock();
         try
         {
@@ -213,13 +213,15 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 QuaternaryCore.AddToShardCount(_state, idx, 1);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, new(key, value));
             }
+
+            notify = _state.DeferralDepth == 0;
         }
         finally
         {
             _locks[idx].ExitWriteLock();
         }
 
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
 
     /// <summary>Removes the value with the specified key from the collection.</summary>
@@ -230,6 +232,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     {
         var idx = GetShard(key);
         var removed = false;
+        var notify = false;
         _locks[idx].EnterWriteLock();
         try
         {
@@ -240,6 +243,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 QuaternaryCore.AddToShardCount(_state, idx, -1);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, new(key, val));
                 removed = true;
+                notify = _state.DeferralDepth == 0;
             }
         }
         finally
@@ -247,10 +251,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             _locks[idx].ExitWriteLock();
         }
 
-        if (removed)
-        {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
 
         return removed;
     }
@@ -263,6 +264,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     {
         var idx = GetShard(item.Key);
         var removed = false;
+        var notify = false;
         _locks[idx].EnterWriteLock();
         try
         {
@@ -275,6 +277,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 QuaternaryCore.AddToShardCount(_state, idx, -1);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, new(item.Key, val));
                 removed = true;
+                notify = _state.DeferralDepth == 0;
             }
         }
         finally
@@ -282,10 +285,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             _locks[idx].ExitWriteLock();
         }
 
-        if (removed)
-        {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
 
         return removed;
     }
@@ -294,9 +294,17 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <exception cref="ObjectDisposedException">The collection is disposed.</exception>
     public void Clear()
     {
-        QuaternaryCore.Clear(_state);
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
+        var notify = QuaternaryCore.Clear(_state);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
+
+    /// <summary>Defers change notifications until the last active deferral is disposed.</summary>
+    /// <returns>The token that releases this deferral.</returns>
+    /// <exception cref="ObjectDisposedException">The dictionary is disposed.</exception>
+    /// <remarks>Writes are immediately visible to readers. If the dictionary changed, it publishes one reset when notifications resume.
+    /// Open and release deferrals outside callbacks that run under a shard lock.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public NotificationDeferral DeferNotifications() => QuaternaryDeferrals.Begin(_state, ResumeNotifications);
 
     /// <summary>Releases all resources used by the current instance.</summary>
     /// <remarks>Disposal is idempotent and safe to call from several threads. The shards are released under their write locks,
@@ -499,15 +507,13 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         var totalRemoved = 0;
+        var notify = false;
         for (var shard = 0; shard < QuaternaryCore.FixedShardCount; shard++)
         {
-            totalRemoved += RemoveManyFromShard(shard, predicate);
+            totalRemoved += RemoveManyFromShard(shard, predicate, ref notify);
         }
 
-        if (totalRemoved > 0)
-        {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
 
         return totalRemoved;
     }
@@ -521,14 +527,14 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     {
         ArgumentExceptionHelper.ThrowIfNull(editAction);
 
-        var edited = false;
+        var notify = false;
         try
         {
             QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
             try
             {
                 QuaternaryCore.ThrowIfDisposed(_state);
-                edited = true;
+                notify = _state.DeferralDepth == 0;
                 try
                 {
                     editAction(new QuaternaryDictEditWrapper(this));
@@ -546,10 +552,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
         finally
         {
-            if (edited)
-            {
-                QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-            }
+            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
         }
     }
 
@@ -598,15 +601,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         {
             QuaternaryCore.ThrowIfDisposed(_state);
             version = Interlocked.Read(ref _state.Version);
-            var total = QuaternaryCore.SumShardCounts(_state);
-            if (total == 0)
-            {
-                return [];
-            }
-
-            var result = new KeyValuePair<TKey, TValue>[total];
-            FillLocked(result, 0);
-            return result;
+            return CopyLocked();
         }
         finally
         {
@@ -657,6 +652,29 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetEntryShard(KeyValuePair<TKey, TValue> entry) => ShardHash.GetShardIndex4(entry.Key);
 
+    /// <summary>Copies the dictionary while all shard locks are held.</summary>
+    /// <returns>The entries in shard order.</returns>
+    private KeyValuePair<TKey, TValue>[] CopyLocked()
+    {
+        var total = QuaternaryCore.SumShardCounts(_state);
+        if (total == 0)
+        {
+            return [];
+        }
+
+        var result = new KeyValuePair<TKey, TValue>[total];
+        FillLocked(result, 0);
+        return result;
+    }
+
+    /// <summary>Releases the token and reports any deferred property changes outside the shard locks.</summary>
+    /// <param name="release">The shared token state.</param>
+    private void ResumeNotifications(NotificationDeferralState release)
+    {
+        var notify = QuaternaryDeferrals.End(_state, release, CopyLocked);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+    }
+
     /// <summary>Collects a projection of every shard while holding all read locks.</summary>
     /// <typeparam name="TResult">The projected element type.</typeparam>
     /// <param name="copyShard">Copies projected items from one shard into the destination list.</param>
@@ -693,8 +711,9 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <summary>Removes the entries of one shard that match a predicate evaluated outside the lock.</summary>
     /// <param name="shardIndex">The shard to process.</param>
     /// <param name="predicate">The predicate selecting entries to remove.</param>
+    /// <param name="notify">Records whether a removal committed outside a deferral.</param>
     /// <returns>The number of removed entries.</returns>
-    private int RemoveManyFromShard(int shardIndex, Func<KeyValuePair<TKey, TValue>, bool> predicate)
+    private int RemoveManyFromShard(int shardIndex, Func<KeyValuePair<TKey, TValue>, bool> predicate, ref bool notify)
     {
         var copy = RentShardCopy(shardIndex, out var copied);
         KeyValuePair<TKey, TValue>[]? matches = null;
@@ -709,7 +728,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 }
             }
 
-            return matchCount == 0 ? 0 : RemoveMatchedEntries(shardIndex, matches!, matchCount);
+            return matchCount == 0 ? 0 : RemoveMatchedEntries(shardIndex, matches!, matchCount, ref notify);
         }
         finally
         {
@@ -753,8 +772,9 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
     /// <param name="shardIndex">The shard to update.</param>
     /// <param name="matches">The entries chosen by the predicate.</param>
     /// <param name="matchCount">The number of valid entries in <paramref name="matches"/>.</param>
+    /// <param name="notify">Records whether a removal committed outside a deferral.</param>
     /// <returns>The number of removed entries.</returns>
-    private int RemoveMatchedEntries(int shardIndex, KeyValuePair<TKey, TValue>[] matches, int matchCount)
+    private int RemoveMatchedEntries(int shardIndex, KeyValuePair<TKey, TValue>[] matches, int matchCount, ref bool notify)
     {
         _locks[shardIndex].EnterWriteLock();
         try
@@ -783,6 +803,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
 
             QuaternaryCore.AddToShardCount(_state, shardIndex, -removed);
             PublishRemovedEntries(shardIndex, removedEntries, removed);
+            notify |= removed > 0 && _state.DeferralDepth == 0;
             return removed;
         }
         finally
@@ -821,6 +842,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             return;
         }
 
+        bool notify;
         var rentedShardIndexes = (int[]?)null;
         var shardIndexes = count <= StackAllocationThreshold
             ? stackalloc int[count]
@@ -840,6 +862,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
                 var added = AddPreparedItems(itemsSpan, shardIndexes);
                 QuaternaryCore.SyncShardCounts(_state);
                 QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, itemsSpan, includesReplacements: added != count);
+                notify = _state.DeferralDepth == 0;
             }
             finally
             {
@@ -854,7 +877,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
             }
         }
 
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
 
     /// <summary>Ensures each shard can accept its prepared additions without resizing.</summary>
@@ -916,6 +939,7 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
         }
 
         var removed = 0;
+        bool notify;
         QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
         try
         {
@@ -941,16 +965,14 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
 
             QuaternaryCore.SyncShardCounts(_state);
             PublishRemovedEntries(0, removedEntries, removed);
+            notify = removed > 0 && _state.DeferralDepth == 0;
         }
         finally
         {
             QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
         }
 
-        if (removed > 0)
-        {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
 
     /// <summary>Internal wrapper for Edit operations that bypasses locking and notifications.</summary>

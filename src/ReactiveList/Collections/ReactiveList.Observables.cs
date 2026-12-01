@@ -169,7 +169,7 @@ public partial class ReactiveList<T>
     private static T[] AddedItems(in ListChange<T> change) => change.Kind switch
     {
         ListChangeKind.Added => [change.Item!],
-        ListChangeKind.AddedRange or ListChangeKind.Replaced or ListChangeKind.Edited => change.Added ?? [],
+        ListChangeKind.AddedRange or ListChangeKind.Replaced or ListChangeKind.Edited or ListChangeKind.Deferred => change.Added ?? [],
         _ => []
     };
 
@@ -179,7 +179,7 @@ public partial class ReactiveList<T>
     private static T[] RemovedItems(in ListChange<T> change) => change.Kind switch
     {
         ListChangeKind.Removed => [change.Item!],
-        ListChangeKind.RemovedRange or ListChangeKind.Cleared or ListChangeKind.Replaced or ListChangeKind.Edited => change.Removed ?? [],
+        ListChangeKind.RemovedRange or ListChangeKind.Cleared or ListChangeKind.Replaced or ListChangeKind.Edited or ListChangeKind.Deferred => change.Removed ?? [],
         _ => []
     };
 
@@ -189,7 +189,7 @@ public partial class ReactiveList<T>
     private static T[] ChangedItems(in ListChange<T> change) => change.Kind switch
     {
         ListChangeKind.Added or ListChangeKind.Removed or ListChangeKind.Updated or ListChangeKind.Moved => [change.Item!],
-        ListChangeKind.Edited => [.. change.Added ?? [], .. change.Removed ?? []],
+        ListChangeKind.Edited or ListChangeKind.Deferred => [.. change.Added ?? [], .. change.Removed ?? []],
         _ => RangeChangedItems(in change)
     };
 
@@ -294,7 +294,7 @@ public partial class ReactiveList<T>
                 break;
             }
 
-            case ListChangeKind.RemovedRange or ListChangeKind.Replaced or ListChangeKind.Edited:
+            case ListChangeKind.RemovedRange or ListChangeKind.Replaced or ListChangeKind.Edited or ListChangeKind.Deferred:
             {
                 mirror.ReplaceAll(change.Snapshot!);
                 break;
@@ -347,6 +347,12 @@ public partial class ReactiveList<T>
             case ListChangeKind.Edited when change.Before is not null && change.Snapshot is not null:
             {
                 EmitRewrite(pipeline, change.Before, change.Snapshot);
+                break;
+            }
+
+            case ListChangeKind.Deferred when change.Snapshot is { } snapshot:
+            {
+                pipeline.OnNext(new(CacheAction.Reset, default, new(snapshot, snapshot.Length, ReturnToPool: false)));
                 break;
             }
 

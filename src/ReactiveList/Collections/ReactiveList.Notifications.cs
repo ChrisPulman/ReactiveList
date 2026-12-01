@@ -82,7 +82,7 @@ public partial class ReactiveList<T>
         ListChangeKind.Removed => new(NotifyCollectionChangedAction.Remove, change.Item, change.Index),
         ListChangeKind.Updated => new(NotifyCollectionChangedAction.Replace, change.Item, change.Previous, change.Index),
         ListChangeKind.Moved => new(NotifyCollectionChangedAction.Move, change.Item, change.Index, change.PreviousIndex),
-        ListChangeKind.AddedRange or ListChangeKind.RemovedRange or ListChangeKind.Cleared or ListChangeKind.Edited => ResetCollectionChangedEventArgs,
+        ListChangeKind.AddedRange or ListChangeKind.RemovedRange or ListChangeKind.Cleared or ListChangeKind.Edited or ListChangeKind.Deferred => ResetCollectionChangedEventArgs,
         ListChangeKind.Replaced when change.Added!.Length > 0 || change.Removed!.Length > 0 => ResetCollectionChangedEventArgs,
         _ => null
     };
@@ -148,7 +148,7 @@ public partial class ReactiveList<T>
 
     /// <summary>Gets the contents after a change when an items mirror needs them to apply a reset.</summary>
     /// <returns>The snapshot, or <see langword="null"/> when there is no mirror.</returns>
-    private T[]? MirrorSnapshot() => Volatile.Read(ref _itemsMirror) is null ? null : SnapshotLocked();
+    private T[]? MirrorSnapshot() => _deferralDepth != 0 || Volatile.Read(ref _itemsMirror) is null ? null : SnapshotLocked();
 
     /// <summary>Describes an added item.</summary>
     /// <param name="item">The item.</param>
@@ -222,13 +222,19 @@ public partial class ReactiveList<T>
 
     /// <summary>Tests whether a mirror or stream observer needs the whole contents of an edit; call with the list lock held.</summary>
     /// <returns><see langword="true"/> when the contents must be captured.</returns>
-    private bool NeedsContentsSnapshot() => Volatile.Read(ref _itemsMirror) is not null || Volatile.Read(ref _streamPipeline)?.HasObservers == true;
+    private bool NeedsContentsSnapshot() => _deferralDepth == 0
+        && (Volatile.Read(ref _itemsMirror) is not null || Volatile.Read(ref _streamPipeline)?.HasObservers == true);
 
     /// <summary>Records a committed change and decides who delivers it; call with the list lock held.</summary>
     /// <param name="change">The change.</param>
     /// <returns><see langword="true"/> when the caller must now call <see cref="Drain"/> with <paramref name="change"/>.</returns>
     private bool Publish(in ListChange<T> change)
     {
+        if (_deferralDepth != 0)
+        {
+            return false;
+        }
+
         if (change.AffectsAddedAndRemoved)
         {
             _historyAddedRemoved = change.WithoutSnapshots();

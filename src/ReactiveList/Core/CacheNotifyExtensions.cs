@@ -243,6 +243,11 @@ public static class CacheNotifyExtensions
 
             return source.Map(static notification =>
             {
+                if (notification.Action == CacheAction.Reset && notification.Batch is { } snapshot)
+                {
+                    return ToResetChanges(snapshot);
+                }
+
                 if (notification.Batch is { Count: > 0 })
                 {
                     var changes = new Change<T>[notification.Batch.Count];
@@ -284,5 +289,21 @@ public static class CacheNotifyExtensions
                 return change.HasValue ? new ChangeSet<T>(change.Value) : ChangeSet<T>.Empty;
             }).Where(static cs => cs.Count > 0);
         }
+    }
+
+    /// <summary>Converts a reset to one change set that clears and repopulates the downstream collection.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="snapshot">The replacement contents.</param>
+    /// <returns>The reset changes in application order.</returns>
+    private static ChangeSet<T> ToResetChanges<T>(PooledBatch<T> snapshot)
+    {
+        var changes = new Change<T>[snapshot.Count + 1];
+        changes[0] = new(ChangeReason.Clear, default!);
+        for (var i = 0; i < snapshot.Count; i++)
+        {
+            changes[i + 1] = Change<T>.CreateAdd(snapshot.Items[i], i);
+        }
+
+        return new(changes);
     }
 }

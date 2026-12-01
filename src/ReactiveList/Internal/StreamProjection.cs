@@ -499,6 +499,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             CacheAction.Updated => ApplyUpdated(notification),
             CacheAction.Refreshed => ApplyRefreshed(notification),
             CacheAction.Cleared => ApplyCleared(),
+            CacheAction.Reset => ApplyReset(notification.Batch),
             CacheAction.BatchAdded => ApplyBatch(notification, adding: true),
             CacheAction.BatchRemoved => ApplyBatch(notification, adding: false),
             CacheAction.BatchOperation => ApplyBatchOperation(notification),
@@ -798,6 +799,31 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             }
         }
 
+        return false;
+    }
+
+    /// <summary>Replaces the projection with the contents of a reset batch.</summary>
+    /// <param name="batch">The source snapshot.</param>
+    /// <returns>Whether the source must be read again.</returns>
+    private bool ApplyReset(PooledBatch<TSource>? batch)
+    {
+        if (batch is null)
+        {
+            return _source is not null;
+        }
+
+        _sourceCount = batch.Count;
+        List<T> items = [with(batch.Count)];
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var item = _select(batch.Items[i]);
+            if (_rules.Matches(item))
+            {
+                items.Add(item);
+            }
+        }
+
+        Target.ReplaceAll(items);
         return false;
     }
 

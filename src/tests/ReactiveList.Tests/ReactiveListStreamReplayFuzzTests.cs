@@ -91,29 +91,36 @@ public class ReactiveListStreamReplayFuzzTests
         static (initial, operations, copyAt) => new Scenario(initial, operations, copyAt));
 
     /// <summary>A replica copied from the list at any point and then fed the stream ends equal to the list.</summary>
+    /// <param name="defer">Whether the changes are deferred.</param>
     /// <returns>A completed task.</returns>
     [Test]
-    public Task Replay_FromAnySnapshot_EndsEqualToTheList()
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task Replay_FromAnySnapshot_EndsEqualToTheList(bool defer)
     {
         Scenarios.Sample(
-            static scenario =>
+            scenario =>
             {
                 using var list = new ReactiveList<int>(scenario.Initial);
                 var replica = new Replica();
                 IDisposable? subscription = null;
                 try
                 {
-                    for (var i = 0; i < scenario.Operations.Length; i++)
+                    using (defer ? list.DeferNotifications() : default)
                     {
-                        if (i == scenario.CopyAt)
+                        for (var i = 0; i < scenario.Operations.Length; i++)
                         {
-                            subscription = Attach(list, replica);
+                            if (i == scenario.CopyAt)
+                            {
+                                subscription = Attach(list, replica);
+                            }
+
+                            Apply(list, scenario.Operations[i]);
                         }
 
-                        Apply(list, scenario.Operations[i]);
+                        subscription ??= Attach(list, replica);
                     }
 
-                    subscription ??= Attach(list, replica);
                     return replica.Items.SequenceEqual(list.ToArray());
                 }
                 finally
@@ -234,6 +241,13 @@ public class ReactiveListStreamReplayFuzzTests
                 case CacheAction.BatchRemoved:
                 {
                     RemoveBatch(notification);
+                    break;
+                }
+
+                case CacheAction.Reset:
+                {
+                    Items.Clear();
+                    InsertBatch(notification);
                     break;
                 }
 

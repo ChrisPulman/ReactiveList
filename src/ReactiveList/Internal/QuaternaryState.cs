@@ -69,6 +69,12 @@ internal sealed record QuaternaryState<TItem, TValue>(
     /// <summary>The version incremented by each change that someone observes.</summary>
     private long _version;
 
+    /// <summary>The number of notification deferrals currently open.</summary>
+    private int _deferralDepth;
+
+    /// <summary>The version recorded when the first deferral started.</summary>
+    private long _deferralVersion;
+
     /// <summary>Gets a reference to the collection that owns this state.</summary>
     internal ref object? Owner => ref _owner;
 
@@ -107,4 +113,10 @@ internal sealed record QuaternaryState<TItem, TValue>(
 
     /// <summary>Gets a reference to the version incremented by each change that someone observes.</summary>
     internal ref long Version => ref _version;
+
+    /// <summary>Gets the number of active deferrals, written only while every shard lock is held.</summary>
+    internal ref int DeferralDepth => ref _deferralDepth;
+
+    /// <summary>Gets the collection version at the start of the first active deferral.</summary>
+    internal ref long DeferralVersion => ref _deferralVersion;
 }

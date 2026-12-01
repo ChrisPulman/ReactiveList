@@ -30,8 +30,11 @@ public class CacheActionTests
     /// <summary>The batch removed action value.</summary>
     private const int BatchRemovedActionValue = 8;
 
+    /// <summary>The reset action value.</summary>
+    private const int ResetActionValue = 9;
+
     /// <summary>The defined action count.</summary>
-    private const int DefinedActionCount = 9;
+    private const int DefinedActionCount = 10;
 
     /// <summary>CacheAction should have correct values.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
@@ -46,7 +49,7 @@ public class CacheActionTests
 #endif
         var values = Array.ConvertAll(actions, static action => (int)action);
         await Assert.That(values).IsEquivalentTo(
-            [0, 1, UpdatedActionValue, MovedActionValue, RefreshedActionValue, ClearedActionValue, BatchOperationActionValue, BatchAddedActionValue, BatchRemovedActionValue],
+            [0, 1, UpdatedActionValue, MovedActionValue, RefreshedActionValue, ClearedActionValue, BatchOperationActionValue, BatchAddedActionValue, BatchRemovedActionValue, ResetActionValue],
             CollectionOrdering.Matching);
     }
 
@@ -72,6 +75,7 @@ public class CacheActionTests
         await Assert.That(values).Contains(CacheAction.BatchOperation);
         await Assert.That(values).Contains(CacheAction.BatchAdded);
         await Assert.That(values).Contains(CacheAction.BatchRemoved);
+        await Assert.That(values).Contains(CacheAction.Reset);
     }
 
 #if NETFRAMEWORK

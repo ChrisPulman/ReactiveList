@@ -238,6 +238,7 @@ internal sealed class ViewChangeBuffer<T>
             CacheAction.Moved => ApplyMoved(notification, sink),
             CacheAction.Refreshed => _ignoreRefreshes || ApplyRefreshed(notification, sink),
             CacheAction.Cleared => ApplyCleared(sink),
+            CacheAction.Reset => ApplyReset(notification.Batch, sink),
             CacheAction.BatchAdded => ApplyBatchAdded(notification, sink),
             CacheAction.BatchRemoved => ApplyBatchRemoved(notification, sink),
             _ => false
@@ -247,6 +248,29 @@ internal sealed class ViewChangeBuffer<T>
         {
             ResetFromSource(sink);
         }
+    }
+
+    /// <summary>Replaces the mirror with the exact contents of a reset batch.</summary>
+    /// <typeparam name="TSink">The sink type.</typeparam>
+    /// <param name="batch">The source snapshot.</param>
+    /// <param name="sink">The sink that receives structural changes.</param>
+    /// <returns>Whether the reset carried a snapshot.</returns>
+    private bool ApplyReset<TSink>(PooledBatch<T>? batch, TSink sink)
+        where TSink : IViewMirrorSink<T>
+    {
+        if (batch is null)
+        {
+            return false;
+        }
+
+        Items.Clear();
+        for (var i = 0; i < batch.Count; i++)
+        {
+            Items.Add(batch.Items[i]);
+        }
+
+        sink.MirrorReset();
+        return true;
     }
 
     /// <summary>Applies a single add.</summary>

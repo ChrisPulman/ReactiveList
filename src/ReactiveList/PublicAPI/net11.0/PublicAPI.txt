@@ -234,6 +234,12 @@ namespace ReactiveList.Collections
         System.IObservable<ReactiveList.Collections.VersionedNotification<T>> VersionedStream { get; }
         T[] CopyVersioned(out long version) { }
     }
+    [System.Diagnostics.DebuggerDisplay("Notification deferral")]
+    public readonly record struct NotificationDeferral : System.IDisposable, System.IEquatable<ReactiveList.Collections.NotificationDeferral>
+    {
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public readonly void Dispose() { }
+    }
     [System.Diagnostics.DebuggerDisplay("QuadDictionary: {Count}")]
     [System.Runtime.CompilerServices.SkipLocalsInit]
     public sealed class QuadDictionary<TKey, TValue> : ReactiveList.Collections.IQuad<System.Collections.Generic.KeyValuePair<TKey, TValue>>
@@ -368,6 +374,8 @@ namespace ReactiveList.Collections
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public ReactiveList.Views.SecondaryIndexReactiveView<TKey, TValue> CreateViewBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key, ReactiveUI.Primitives.Concurrency.ISequencer scheduler) where TIndexKey : notnull { }
         public ReactiveList.Views.SecondaryIndexReactiveView<TKey, TValue> CreateViewBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key, ReactiveUI.Primitives.Concurrency.ISequencer scheduler, int throttleMs) where TIndexKey : notnull { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ReactiveList.Collections.NotificationDeferral DeferNotifications() { }
         public void Dispose() { }
         public void Edit(System.Action<System.Collections.Generic.IDictionary<TKey, TValue>> editAction) { }
         public System.Collections.Generic.IEnumerator<System.Collections.Generic.KeyValuePair<TKey, TValue>> GetEnumerator() { }
@@ -412,6 +420,8 @@ namespace ReactiveList.Collections
         public bool Contains(T item) { }
         public void CopyTo(T[] array, int arrayIndex) { }
         public T[] CopyVersioned(out long version) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ReactiveList.Collections.NotificationDeferral DeferNotifications() { }
         public void Dispose() { }
         public void Edit(System.Action<System.Collections.Generic.ICollection<T>> editAction) { }
         public System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
@@ -498,6 +508,8 @@ namespace ReactiveList.Collections
         public void CopyTo(ReactiveList.Collections.ReactiveList<T>[] array, int arrayIndex) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void CopyTo(System.Array array, int index) { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ReactiveList.Collections.NotificationDeferral DeferNotifications() { }
         public void Dispose() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Edit(System.Action<ReactiveList.Core.IEditableList<ReactiveList.Collections.ReactiveList<T>>> editAction) { }
@@ -595,6 +607,7 @@ namespace ReactiveList.Collections
         public void CopyTo(System.Span<T> destination) { }
         public void CopyTo(System.Array array, int index) { }
         public void CopyTo(T[] array, int arrayIndex) { }
+        public ReactiveList.Collections.NotificationDeferral DeferNotifications() { }
         public void Dispose() { }
         public void Edit(System.Action<ReactiveList.Core.IEditableList<T>> editAction) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -662,6 +675,7 @@ namespace ReactiveList.Core
         BatchOperation = 6,
         BatchAdded = 7,
         BatchRemoved = 8,
+        Reset = 9,
     }
     [System.Diagnostics.DebuggerDisplay("CacheNotify: {ToString(),nq}")]
     public record CacheNotify<T> : System.IEquatable<ReactiveList.Core.CacheNotify<T>>

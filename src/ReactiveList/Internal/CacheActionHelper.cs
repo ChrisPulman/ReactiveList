@@ -15,5 +15,5 @@ internal static class CacheActionHelper
     /// <param name="action">The cache action to inspect.</param>
     /// <returns>Whether the projection must be rebuilt from its source.</returns>
     internal static bool RequiresIndexRebuild(CacheAction action) =>
-        action is CacheAction.Moved or CacheAction.Refreshed or CacheAction.BatchOperation or CacheAction.BatchAdded or CacheAction.BatchRemoved;
+        action is CacheAction.Moved or CacheAction.Refreshed or CacheAction.BatchOperation or CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.Reset;
 }

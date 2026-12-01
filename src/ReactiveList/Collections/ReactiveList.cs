@@ -678,6 +678,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         {
             // Changes that were committed but not yet delivered are discarded: nothing is announced once disposal has begun.
             _pending?.Clear();
+            _deferralStart = default;
             owner = BeginDrainOrQueue(in change);
         }
 

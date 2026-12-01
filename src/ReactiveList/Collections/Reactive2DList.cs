@@ -302,6 +302,11 @@ public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiv
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void CopyTo(Array array, int index) => _rows.CopyTo(array, index);
 
+    /// <summary>Defers notifications about changes to the rows, not changes inside each row.</summary>
+    /// <returns>The token that releases this deferral.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public NotificationDeferral DeferNotifications() => _rows.DeferNotifications();
+
     /// <summary>Disposes every row and then the outer list; calling it more than once, or from several threads, is safe.</summary>
     public void Dispose()
     {

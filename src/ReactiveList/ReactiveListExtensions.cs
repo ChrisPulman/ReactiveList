@@ -89,7 +89,7 @@ public static class ReactiveListExtensions
 
                 return isSingleItemAction && notification.Item is not null
                     ? predicate(notification.Item)
-                    : notification.Action is CacheAction.Cleared or
+                    : notification.Action is CacheAction.Cleared or CacheAction.Reset or
                       CacheAction.BatchOperation or
                       CacheAction.BatchAdded or
                       CacheAction.BatchRemoved;
@@ -907,7 +907,7 @@ public static class ReactiveListExtensions
             CacheAction.Added or CacheAction.Moved or CacheAction.Refreshed =>
                 notification.Item is not null && filter(notification.Item) ? notification : null,
             CacheAction.Updated => FilterUpdate(notification, filter),
-            CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
+            CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation or CacheAction.Reset when notification.Batch is not null =>
                 NarrowBatch(notification, filter),
             _ => null
         };
@@ -937,7 +937,7 @@ public static class ReactiveListExtensions
             written++;
         }
 
-        if (written == 0)
+        if (written == 0 && notification.Action != CacheAction.Reset)
         {
             return null;
         }

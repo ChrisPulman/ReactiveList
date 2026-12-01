@@ -36,6 +36,7 @@ public interface IReactiveSource<T> : IEnumerable<T>, INotifyCollectionChanged, 
     /// <list type="bullet">
     /// <item><description>Single item changes (Added, Removed, Updated, Moved, Refreshed)</description></item>
     /// <item><description>Batch operations (BatchAdded, BatchRemoved, BatchOperation)</description></item>
+    /// <item><description>Full replacement snapshots (Reset)</description></item>
     /// <item><description>Clear operations (Cleared)</description></item>
     /// </list>
     /// The Stream uses a channel-based pipeline for efficient, low-allocation event delivery.

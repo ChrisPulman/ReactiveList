@@ -127,6 +127,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     {
         var idx = GetShardIndex(item);
         var shardLock = _locks[idx];
+        bool notify;
         shardLock.EnterWriteLock();
         try
         {
@@ -135,13 +136,14 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             QuaternaryCore.AddToShardCount(_state, idx, 1);
             QuaternaryCore.IndexAdded(_state, item);
             QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, item);
+            notify = _state.DeferralDepth == 0;
         }
         finally
         {
             shardLock.ExitWriteLock();
         }
 
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
 
     /// <summary>Removes the specified item from the collection.</summary>
@@ -153,6 +155,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         var idx = GetShardIndex(item);
         var shardLock = _locks[idx];
         bool removed;
+        var notify = false;
         shardLock.EnterWriteLock();
         try
         {
@@ -163,6 +166,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
                 QuaternaryCore.AddToShardCount(_state, idx, -1);
                 QuaternaryCore.IndexRemoved(_state, item);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, item);
+                notify = _state.DeferralDepth == 0;
             }
         }
         finally
@@ -170,10 +174,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             shardLock.ExitWriteLock();
         }
 
-        if (removed)
-        {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
 
         return removed;
     }
@@ -182,9 +183,17 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     /// <exception cref="ObjectDisposedException">The collection is disposed.</exception>
     public void Clear()
     {
-        QuaternaryCore.Clear(_state);
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
+        var notify = QuaternaryCore.Clear(_state);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
+
+    /// <summary>Defers change notifications until the last active deferral is disposed.</summary>
+    /// <returns>The token that releases this deferral.</returns>
+    /// <exception cref="ObjectDisposedException">The list is disposed.</exception>
+    /// <remarks>Writes are immediately visible to readers. If the list changed, it publishes one reset when notifications resume.
+    /// Open and release deferrals outside callbacks that run under a shard lock.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public NotificationDeferral DeferNotifications() => QuaternaryDeferrals.Begin(_state, ResumeNotifications);
 
     /// <summary>Releases all resources used by the current instance.</summary>
     /// <remarks>Disposal is idempotent and safe to call from several threads. The shards are released under their write locks,
@@ -257,14 +266,14 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     {
         ArgumentExceptionHelper.ThrowIfNull(editAction);
 
-        var edited = false;
+        var notify = false;
         try
         {
             QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
             try
             {
                 QuaternaryCore.ThrowIfDisposed(_state);
-                edited = true;
+                notify = _state.DeferralDepth == 0;
                 try
                 {
                     editAction(new QuaternaryEditWrapper(this));
@@ -282,10 +291,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         }
         finally
         {
-            if (edited)
-            {
-                QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-            }
+            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
         }
     }
 
@@ -431,21 +437,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         {
             QuaternaryCore.ThrowIfDisposed(_state);
             version = Interlocked.Read(ref _state.Version);
-            var total = QuaternaryCore.SumShardCounts(_state);
-            if (total == 0)
-            {
-                return [];
-            }
-
-            var result = new T[total];
-            var offset = 0;
-            for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
-            {
-                _quads[i].CopyTo(result, offset);
-                offset += _quads[i].Count;
-            }
-
-            return result;
+            return CopyLocked();
         }
         finally
         {
@@ -490,6 +482,35 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     /// <returns>An integer representing the zero-based index of the shard to which the item is assigned.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(T? item) => ShardHash.GetShardIndex4(item);
+
+    /// <summary>Copies the list while all shard locks are held.</summary>
+    /// <returns>The contents in shard order.</returns>
+    private T[] CopyLocked()
+    {
+        var total = QuaternaryCore.SumShardCounts(_state);
+        if (total == 0)
+        {
+            return [];
+        }
+
+        var result = new T[total];
+        var offset = 0;
+        for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
+        {
+            _quads[i].CopyTo(result, offset);
+            offset += _quads[i].Count;
+        }
+
+        return result;
+    }
+
+    /// <summary>Releases the token and reports any deferred property changes outside the shard locks.</summary>
+    /// <param name="release">The shared token state.</param>
+    private void ResumeNotifications(NotificationDeferralState release)
+    {
+        var notify = QuaternaryDeferrals.End(_state, release, CopyLocked);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+    }
 
     /// <summary>Retrieves the element at the specified global index across all shards.</summary>
     /// <param name="index">The zero-based global index of the element to retrieve. Must be greater than or equal to 0 and less than the
@@ -563,6 +584,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             return;
         }
 
+        bool notify;
         var rentedShardIndexes = (int[]?)null;
         var shardIndexes = count <= StackAllocationThreshold
             ? stackalloc int[count]
@@ -598,6 +620,8 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
                 {
                     QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, items);
                 }
+
+                notify = _state.DeferralDepth == 0;
             }
             finally
             {
@@ -612,7 +636,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             }
         }
 
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
 
     /// <summary>Clears every shard, the count, and the indexes while all shard locks are held.</summary>
@@ -669,21 +693,20 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         }
 
         int removed;
+        bool notify;
         QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
         try
         {
             QuaternaryCore.ThrowIfDisposed(_state);
             removed = RemoveCountedItemsLocked(counts, items.Length);
+            notify = removed > 0 && _state.DeferralDepth == 0;
         }
         finally
         {
             QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
         }
 
-        if (removed > 0)
-        {
-            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
 
         return removed;
     }

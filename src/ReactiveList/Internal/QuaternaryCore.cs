@@ -95,7 +95,8 @@ internal static class QuaternaryCore
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool HasChangeObservers<TItem, TValue>(QuaternaryState<TItem, TValue> state)
         where TItem : notnull =>
-        Volatile.Read(ref state.SubscriberCount) != 0 || Volatile.Read(ref state.CollectionChanged) is not null;
+        state.DeferralDepth == 0
+        && (Volatile.Read(ref state.SubscriberCount) != 0 || Volatile.Read(ref state.CollectionChanged) is not null);
 
     /// <summary>Sums the item counts of every shard; call while the shard locks are held.</summary>
     /// <typeparam name="TItem">The item type.</typeparam>
@@ -240,10 +241,11 @@ internal static class QuaternaryCore
     /// <summary>Raises the property change events for the count and the indexer; call after releasing locks.</summary>
     /// <param name="handler">The collection's property-changed handlers.</param>
     /// <param name="sender">The collection raising the events.</param>
+    /// <param name="notify">Whether the mutation committed outside a deferral.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void RaisePropertyChanged(PropertyChangedEventHandler? handler, object sender)
+    internal static void RaisePropertyChanged(PropertyChangedEventHandler? handler, object sender, bool notify)
     {
-        if (handler is null)
+        if (!notify || handler is null)
         {
             return;
         }
@@ -318,7 +320,8 @@ internal static class QuaternaryCore
     /// <typeparam name="TItem">The item type.</typeparam>
     /// <typeparam name="TValue">The secondary index value type.</typeparam>
     /// <param name="state">The collection state.</param>
-    internal static void Clear<TItem, TValue>(QuaternaryState<TItem, TValue> state)
+    /// <returns>Whether to raise property changes for the clear.</returns>
+    internal static bool Clear<TItem, TValue>(QuaternaryState<TItem, TValue> state)
         where TItem : notnull
     {
         var locks = state.Locks;
@@ -334,6 +337,7 @@ internal static class QuaternaryCore
             SyncShardCounts(state);
             ClearIndices(state);
             PublishLocked(state, 0, CacheAction.Cleared, default);
+            return state.DeferralDepth == 0;
         }
         finally
         {
