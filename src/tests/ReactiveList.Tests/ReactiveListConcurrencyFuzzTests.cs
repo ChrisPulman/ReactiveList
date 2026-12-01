@@ -318,6 +318,21 @@ public class ReactiveListConcurrencyFuzzTests
         return counts.Values.All(static count => count % Second == 0);
     }
 
+    /// <summary>Copies the list through a single enumerator.</summary>
+    /// <param name="list">The shared list.</param>
+    /// <returns>The items one enumerator produced.</returns>
+    private static string[] EnumerateOnce(ReactiveList<string> list)
+    {
+        // A spread or LINQ copy reads Count and then enumerates, which is two separate reads under concurrent writers.
+        var items = new List<string>();
+        foreach (var item in list)
+        {
+            items.Add(item);
+        }
+
+        return [.. items];
+    }
+
     /// <summary>Applies pair-preserving mutations.</summary>
     /// <param name="list">The shared list.</param>
     /// <param name="failures">Receives unexpected failures.</param>
@@ -353,7 +368,7 @@ public class ReactiveListConcurrencyFuzzTests
         {
             for (var i = 0; i < ReaderOperations; i++)
             {
-                if (!HasEvenMultiplicities(list.ToArray()) || !HasEvenMultiplicities([.. list]))
+                if (!HasEvenMultiplicities(list.ToArray()) || !HasEvenMultiplicities(EnumerateOnce(list)))
                 {
                     failures.Enqueue("a snapshot had an odd multiplicity");
                 }
