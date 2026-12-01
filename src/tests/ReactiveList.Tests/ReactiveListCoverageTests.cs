@@ -86,8 +86,8 @@ public class ReactiveListCoverageTests
             ((ICollection)invalidFixture).CopyTo(new string[1], 0);
         };
 
-        await Assert.That(addWrongType).Throws<InvalidCastException>();
-        await Assert.That(insertWrongType).Throws<InvalidCastException>();
+        await Assert.That(addWrongType).Throws<ArgumentException>();
+        await Assert.That(insertWrongType).Throws<ArgumentException>();
         await Assert.That(copyNull).Throws<ArgumentNullException>().WithParameterName(TestData.ArrayParameterName);
         await Assert.That(copyMultiDimensional).Throws<ArgumentException>().WithParameterName(TestData.ArrayParameterName);
         await Assert.That(copyNonZeroLowerBound).Throws<ArgumentException>().WithParameterName(TestData.ArrayParameterName);

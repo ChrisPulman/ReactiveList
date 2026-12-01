@@ -13,6 +13,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="CsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
     <Using Include="System.Buffers" />
     <Using Include="System.Collections" />
     <Using Include="System.Collections.ObjectModel" />
@@ -55,6 +59,8 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListRemoveTests.cs" Link="Shared\ReactiveListRemoveTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListSerializationTests.cs" Link="Shared\ReactiveListSerializationTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListVersionTests.cs" Link="Shared\ReactiveListVersionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListFuzzTests.cs" Link="Shared\ReactiveListFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListConcurrencyFuzzTests.cs" Link="Shared\ReactiveListConcurrencyFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\SecondaryIndexTests.cs" Link="Shared\SecondaryIndexTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListConnectTests.cs" Link="Shared\ReactiveListConnectTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListCoverageTests.cs" Link="Shared\ReactiveListCoverageTests.cs" />
