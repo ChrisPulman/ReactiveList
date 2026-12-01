@@ -42,6 +42,9 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
     /// <summary>Reads the reported value straight from the source, or <see langword="null"/> when items are counted.</summary>
     private readonly Func<TOut>? _read;
 
+    /// <summary>Lets disposal wait for a pump on another thread and stops later pumps.</summary>
+    private readonly DisposalGate _disposalGate = new();
+
     /// <summary>The number of signals not yet handled.</summary>
     private int _signals;
 
@@ -116,6 +119,7 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
         }
 
         _disposables.Dispose();
+        _disposalGate.Close();
         lock (_gate)
         {
             while (_pending.Count > 0)
@@ -234,19 +238,27 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
     /// <summary>Brings the count up to date, reports a changed value and ends the sequence when the source ended.</summary>
     private void Pump()
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        // Disposal closes the gate and waits for a pump on another thread, so nothing is reported after it returns.
+        if (Volatile.Read(ref _disposed) != 0 || !_disposalGate.TryEnter())
         {
             return;
         }
 
-        if (!_source.IsDisposed && TryReadValue(out var value))
+        try
         {
-            Report(value);
-        }
+            if (!_source.IsDisposed && TryReadValue(out var value))
+            {
+                Report(value);
+            }
 
-        if (Volatile.Read(ref _completed) != 0)
+            if (Volatile.Read(ref _completed) != 0)
+            {
+                Terminate();
+            }
+        }
+        finally
         {
-            Terminate();
+            _disposalGate.Exit();
         }
     }
 

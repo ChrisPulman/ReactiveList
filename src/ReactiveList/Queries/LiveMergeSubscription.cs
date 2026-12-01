@@ -40,6 +40,9 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
     /// <summary>The included entries in the order the projection holds them.</summary>
     private readonly List<LiveEntry<TRaw, T>> _mirror = [];
 
+    /// <summary>Lets disposal wait for a change running on another thread and stops later changes.</summary>
+    private readonly DisposalGate _gate = new();
+
     /// <summary>Non-zero while a change or a disposal owns the mirror.</summary>
     private int _mirrorOwner;
 
@@ -82,6 +85,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         _projection.Target.CollectionChanged -= OnTargetChanged;
         _projection.Dispose();
         _output.Stop();
+        _gate.Close();
         SweepMirror();
     }
 
@@ -191,6 +195,26 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
     /// <param name="sender">The projection's collection.</param>
     /// <param name="e">The change.</param>
     private void OnTargetChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // Disposal closes the gate and waits for a change running on another thread, so no subscription is made or released after it returns.
+        if (!_gate.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            ApplyOwnedChange(e);
+        }
+        finally
+        {
+            _gate.Exit();
+        }
+    }
+
+    /// <summary>Applies a change while owning the mirror, and releases the subscriptions if the merge was disposed meanwhile.</summary>
+    /// <param name="e">The change.</param>
+    private void ApplyOwnedChange(NotifyCollectionChangedEventArgs e)
     {
         if (Interlocked.CompareExchange(ref _mirrorOwner, 1, 0) != 0)
         {

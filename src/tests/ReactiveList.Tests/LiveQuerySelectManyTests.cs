@@ -306,6 +306,47 @@ public class LiveQuerySelectManyTests
         await Assert.That(counter.Subscribed).IsEqualTo(counter.Unsubscribed);
     }
 
+    /// <summary>Once disposal returns, a drain that was subscribing on another thread has finished and every subscription is released.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Dispose_WhileADrainIsSubscribing_ReturnsOnlyWhenBalanced()
+    {
+        using var list = new QuaternaryList<LiveQueryRow>();
+        list.AddRange([new(0, 0, 0), new(1, 0, 0)]);
+        var counter = new LiveQuerySubscriptionCounter();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var subscription = list.Live.SelectMany(r => counter.ObserveWith(r, row =>
+        {
+            if (row.Id != TestData.TestValueTwo)
+            {
+                return;
+            }
+
+            entered.Set();
+
+            // A bounded wait, so the drain finishes even if disposal never waits for it.
+            _ = release.Wait(TimeSpan.FromSeconds(TestData.TestValueTwo));
+        })).Subscribe(new LiveQueryRecorder<int>());
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueTwo);
+
+        list.Add(new(TestData.TestValueTwo, 0, 0));
+        await TestWaitHelpers.WaitUntilAsync(() => entered.IsSet);
+        var balancedAtReturn = false;
+        var disposal = Task.Run(() =>
+        {
+            subscription.Dispose();
+            balancedAtReturn = counter.Subscribed == counter.Unsubscribed;
+        });
+
+        // Disposal waits for the drain, so it is still running until the drain is released. A short bounded wait covers the case where it does not.
+        _ = SpinWait.SpinUntil(() => disposal.IsCompleted, TimeSpan.FromMilliseconds(TestData.TestValueTen * TestData.TestValueTen));
+        release.Set();
+        await disposal;
+
+        await Assert.That(balancedAtReturn).IsTrue();
+    }
+
     /// <summary>The result selector form combines each value with its item.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
