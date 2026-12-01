@@ -15,4 +15,28 @@ internal sealed class FixedTimeProvider : TimeProvider
 
     /// <inheritdoc/>
     public override DateTimeOffset GetUtcNow() => Timestamp;
+
+    /// <inheritdoc/>
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+        new InertTimer();
+
+    /// <summary>Represents a non-firing timer for fixed-clock tests where time never advances.</summary>
+    private sealed class InertTimer : ITimer
+    {
+        /// <summary>Tracks whether the timer has been disposed.</summary>
+        private int _disposed;
+
+        /// <inheritdoc/>
+        public bool Change(TimeSpan dueTime, TimeSpan period) => Volatile.Read(ref _disposed) == 0;
+
+        /// <inheritdoc/>
+        public void Dispose() => _ = Interlocked.Exchange(ref _disposed, 1);
+
+        /// <inheritdoc/>
+        public ValueTask DisposeAsync()
+        {
+            Dispose();
+            return default;
+        }
+    }
 }

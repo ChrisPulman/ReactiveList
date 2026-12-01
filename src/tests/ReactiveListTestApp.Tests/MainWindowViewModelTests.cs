@@ -221,6 +221,7 @@ public sealed class MainWindowViewModelTests
     {
         using var model = CreatePausedModel();
         model.StepCommand.Execute(null);
+        WaitForMarketProjections(model);
         DrainDispatcher();
         model.SearchText = search;
         model.SearchText = search;
@@ -244,6 +245,7 @@ public sealed class MainWindowViewModelTests
     {
         using var model = CreatePausedModel();
         model.StepCommand.Execute(null);
+        WaitForMarketProjections(model);
         DrainDispatcher();
         var notifications = 0;
         model.PropertyChanged += (_, args) =>
@@ -294,8 +296,10 @@ public sealed class MainWindowViewModelTests
     {
         using var model = CreatePausedModel();
         model.StepCommand.Execute(null);
+        WaitForMarketProjections(model);
         DrainDispatcher();
         model.ResetCommand.Execute(null);
+        WaitForClearedProjections(model);
         DrainDispatcher();
         await Assert.That(model.LiveTape.Count).IsEqualTo(0);
         await Assert.That(model.SearchResults.Count).IsEqualTo(0);
@@ -452,6 +456,75 @@ public sealed class MainWindowViewModelTests
         }
 
         throw new TimeoutException("Market projections did not reach the dispatcher within 10 seconds.");
+    }
+
+    /// <summary>Waits for background reset and clear notifications to reach the dispatcher.</summary>
+    /// <param name="model">The view model whose projections are being cleared.</param>
+    /// <exception cref="TimeoutException">Thrown when projections do not clear within the timeout.</exception>
+    private static void WaitForClearedProjections(MainWindowViewModel model)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(ProjectionTimeoutSeconds) };
+        bool IsCleared() =>
+            model.LiveTape.Count == 0
+            && model.SearchResults.Count == 0
+            && model.Alerts.Count == 0
+            && model.SlowestUpdates.Count == 0
+            && model.SectorGroups.Count == 0
+            && model.IndexedVenueSnapshots.Count == 0
+            && model.IndexedVenueDictionary.Count == 0;
+
+        NotifyCollectionChangedEventHandler onChanged = (_, _) =>
+        {
+            if (!IsCleared())
+            {
+                return;
+            }
+
+            frame.Continue = false;
+        };
+        EventHandler onTimeout = (_, _) => frame.Continue = false;
+
+        INotifyCollectionChanged[] collections =
+        [
+            model.LiveTape,
+            model.SearchResults,
+            model.Alerts,
+            model.SlowestUpdates,
+            model.SectorGroups,
+            model.IndexedVenueSnapshots,
+            model.IndexedVenueDictionary,
+        ];
+        foreach (var collection in collections)
+        {
+            collection.CollectionChanged += onChanged;
+        }
+
+        timer.Tick += onTimeout;
+        try
+        {
+            if (!IsCleared())
+            {
+                timer.Start();
+                Dispatcher.PushFrame(frame);
+            }
+        }
+        finally
+        {
+            timer.Stop();
+            timer.Tick -= onTimeout;
+            foreach (var collection in collections)
+            {
+                collection.CollectionChanged -= onChanged;
+            }
+        }
+
+        if (IsCleared())
+        {
+            return;
+        }
+
+        throw new TimeoutException("Cleared projections did not reach the dispatcher within 10 seconds.");
     }
 
     /// <summary>Copies a UI-facing non-generic sequence for stable assertions.</summary>

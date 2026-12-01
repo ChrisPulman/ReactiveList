@@ -145,6 +145,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>The next sequence number assigned to a stream entry.</summary>
     private long _streamSequence;
 
+    /// <summary>Monotonic epoch incremented on each reset to ignore stale queued UI frames.</summary>
+    private long _resetGeneration;
+
     /// <summary>Indicates whether continuous production is active.</summary>
     private bool _isRunning = true;
 
@@ -617,11 +620,24 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     /// <summary>Clears all showcase state while retaining pooled storage.</summary>
     private void Reset()
     {
+        _ = Interlocked.Increment(ref _resetGeneration);
         _engine.Reset();
         _tape.ClearWithoutDeallocation();
         _indexedSnapshots.Clear();
         _latestByInstrument.Clear();
         _streamEvents.ClearWithoutDeallocation();
+        if (_dispatcher.CheckAccess())
+        {
+            _allView.Refresh();
+            _alertsView.Refresh();
+            _searchView.Refresh();
+            _latencyView.Refresh();
+            _sectorView.Refresh();
+            _indexedVenueView.Refresh();
+            _dictionaryVenueView.Refresh();
+            _streamView.Refresh();
+        }
+
         for (var row = 0; row < MatrixRowCount; row++)
         {
             for (var column = 0; column < MatrixColumnCount; column++)
@@ -688,17 +704,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
             _latestByInstrument.AddOrUpdate(snapshot.InstrumentId, snapshot);
         }
 
+        var generation = Volatile.Read(ref _resetGeneration);
         _ = Interlocked.Add(ref _windowEvents, frame.EventCount);
         _ = _dispatcher.BeginInvoke(
             DispatcherPriority.Background,
-            () => ApplyUiFrame(frame));
+            () => ApplyUiFrame(frame, generation));
     }
 
     /// <summary>Updates dispatcher-owned collections and sampled scalar metrics.</summary>
     /// <param name="frame">The generated frame.</param>
-    private void ApplyUiFrame(MarketFrame frame)
+    /// <param name="generation">The reset generation captured when the frame was produced.</param>
+    private void ApplyUiFrame(MarketFrame frame, long generation)
     {
-        if (Volatile.Read(ref _disposed) != 0)
+        if (Volatile.Read(ref _disposed) != 0 || Volatile.Read(ref _resetGeneration) != generation)
         {
             return;
         }
