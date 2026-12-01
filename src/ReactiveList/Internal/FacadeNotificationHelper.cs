@@ -17,7 +17,7 @@ internal static class FacadeNotificationHelper
     /// <returns>An observable sequence of collection-change event arguments.</returns>
     internal static IObservable<NotifyCollectionChangedEventArgs> ObserveCollectionChanges<T>(ObservableCollection<T> collection)
     {
-        ThrowHelper.ThrowIfNull(collection);
+        ArgumentExceptionHelper.ThrowIfNull(collection);
 
         return Signal.Create<NotifyCollectionChangedEventArgs>(observer =>
         {
@@ -35,7 +35,7 @@ internal static class FacadeNotificationHelper
     /// <returns>An observable sequence of property-change event arguments.</returns>
     internal static IObservable<PropertyChangedEventArgs> ObserveCollectionPropertyChanges<T>(ObservableCollection<T> collection)
     {
-        ThrowHelper.ThrowIfNull(collection);
+        ArgumentExceptionHelper.ThrowIfNull(collection);
 
         return Signal.Create<PropertyChangedEventArgs>(observer =>
         {
@@ -63,7 +63,7 @@ internal static class FacadeNotificationHelper
         IObservable<NotifyCollectionChangedEventArgs> source,
         NotifyCollectionChangedEventHandler? handler)
     {
-        ThrowHelper.ThrowIfNull(state);
+        ArgumentExceptionHelper.ThrowIfNull(state);
         state.AddCollectionHandler(facade, source, handler);
     }
 
@@ -75,7 +75,7 @@ internal static class FacadeNotificationHelper
         FacadeRelayState state,
         NotifyCollectionChangedEventHandler? handler)
     {
-        ThrowHelper.ThrowIfNull(state);
+        ArgumentExceptionHelper.ThrowIfNull(state);
         state.RemoveCollectionHandler(handler);
     }
 
@@ -91,7 +91,7 @@ internal static class FacadeNotificationHelper
         IObservable<PropertyChangedEventArgs> source,
         PropertyChangedEventHandler? handler)
     {
-        ThrowHelper.ThrowIfNull(state);
+        ArgumentExceptionHelper.ThrowIfNull(state);
         state.AddPropertyHandler(facade, source, handler);
     }
 
@@ -103,7 +103,7 @@ internal static class FacadeNotificationHelper
         FacadeRelayState state,
         PropertyChangedEventHandler? handler)
     {
-        ThrowHelper.ThrowIfNull(state);
+        ArgumentExceptionHelper.ThrowIfNull(state);
         state.RemovePropertyHandler(handler);
     }
 

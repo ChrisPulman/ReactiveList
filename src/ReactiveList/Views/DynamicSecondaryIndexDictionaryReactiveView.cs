@@ -7,6 +7,7 @@ namespace ReactiveList.Reactive.Views;
 #else
 namespace ReactiveList.Views;
 #endif
+
 /// <summary>
 /// Provides a reactive view over a <see cref="QuaternaryDictionary{TKey, TValue}"/> filtered by secondary index keys
 /// that can change dynamically. The view rebuilds when the key observable emits new keys.
@@ -22,65 +23,66 @@ public sealed class DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue> :
     IReactiveView<DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue>, KeyValuePair<TKey, TValue>>
 where TKey : notnull
 {
+    /// <summary>The name of the property raised after the view changes.</summary>
+    private const string CountPropertyName = "Count";
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
+    private readonly FacadeRelayState _relays = new();
+
     /// <summary>The indexed dictionary whose changes feed this view.</summary>
     private readonly QuaternaryDictionary<TKey, TValue> _source;
 
     /// <summary>The name of the secondary index queried by this view.</summary>
     private readonly string _indexName;
 
-    /// <summary>Retrieves values for a boxed secondary-index key.</summary>
-    private readonly Func<QuaternaryDictionary<TKey, TValue>, string, object, IEnumerable<TValue>> _getValuesByIndex;
-
-    /// <summary>Validates current membership when an indexed value is mutable.</summary>
+    /// <summary>Validates current membership for a boxed secondary-index key.</summary>
     private readonly Func<QuaternaryDictionary<TKey, TValue>, string, TValue, object, bool> _valueMatchesIndex;
 
-    /// <summary>The mutable collection backing the public read-only view.</summary>
-    private readonly ObservableCollection<KeyValuePair<TKey, TValue>> _filteredItems;
+    /// <summary>The projection that owns the collection and source subscription.</summary>
+    private readonly StreamProjection<KeyValuePair<TKey, TValue>, KeyValuePair<TKey, TValue>> _projection;
 
     /// <summary>The subscriptions owned by this view.</summary>
     private readonly MultipleDisposable _disposables = [];
 
-    /// <summary>Serializes key changes and collection updates.</summary>
-    private readonly Lock _lock = new();
-
-    /// <summary>The secondary-index keys currently included in the view.</summary>
-    private HashSet<object> _currentKeys = [];
-
-    /// <summary>Indicates that reconciliation is delivering collection notifications.</summary>
-    private bool _rebuilding;
-
-    /// <summary>Defers reentrant requests until the current reconciliation completes.</summary>
-    private bool _rebuildRequested;
-
     /// <summary>Initializes a new instance of the <see cref="DynamicSecondaryIndexDictionaryReactiveView{TKey, TValue}"/> class.</summary>
     /// <param name="source">The source dictionary to filter.</param>
     /// <param name="indexName">The name of the secondary index.</param>
-    /// <param name="getValuesByIndex">The delegate used to retrieve values for a boxed secondary index key.</param>
     /// <param name="valueMatchesIndex">The delegate used to validate current secondary-index membership.</param>
     /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
     private DynamicSecondaryIndexDictionaryReactiveView(
         QuaternaryDictionary<TKey, TValue> source,
         string indexName,
-        Func<QuaternaryDictionary<TKey, TValue>, string, object, IEnumerable<TValue>> getValuesByIndex,
         Func<QuaternaryDictionary<TKey, TValue>, string, TValue, object, bool> valueMatchesIndex)
     {
-        _source = source ?? throw new ArgumentNullException(nameof(source));
-        _indexName = indexName ?? throw new ArgumentNullException(nameof(indexName));
-        _getValuesByIndex = getValuesByIndex ?? throw new ArgumentNullException(nameof(getValuesByIndex));
-        _valueMatchesIndex = valueMatchesIndex ?? throw new ArgumentNullException(nameof(valueMatchesIndex));
+        ArgumentExceptionHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
+        ArgumentExceptionHelper.ThrowIfNull(valueMatchesIndex);
 
-        _filteredItems = [];
-        Items = new(_filteredItems);
+        _source = source;
+        _indexName = indexName;
+        _valueMatchesIndex = valueMatchesIndex;
+        _projection = new(source, static entry => entry, RulesFor([]), CountPropertyName);
+        Items = _projection.Items;
     }
 
     /// <inheritdoc/>
-    public event NotifyCollectionChangedEventHandler? CollectionChanged;
+    public event NotifyCollectionChangedEventHandler? CollectionChanged
+    {
+        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _projection.CollectionChanges, value);
+
+        remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
+    }
 
     /// <inheritdoc/>
-    public event PropertyChangedEventHandler? PropertyChanged;
+    public event PropertyChangedEventHandler? PropertyChanged
+    {
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _projection.PropertyChanges, value);
+
+        remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
+    }
 
     /// <summary>Gets the number of items in the filtered view.</summary>
-    public int Count => _filteredItems.Count;
+    public int Count => _projection.Target.Count;
 
     /// <summary>Gets the underlying read-only observable collection for UI binding.</summary>
     public ReadOnlyObservableCollection<KeyValuePair<TKey, TValue>> Items { get; }
@@ -88,7 +90,7 @@ where TKey : notnull
     /// <summary>Gets the item at the specified index.</summary>
     /// <param name="index">The zero-based index of the item to get.</param>
     /// <returns>The item at the specified index.</returns>
-    public KeyValuePair<TKey, TValue> this[int index] => _filteredItems[index];
+    public KeyValuePair<TKey, TValue> this[int index] => _projection.Target[index];
 
     /// <summary>Creates a typed instance of <see cref="DynamicSecondaryIndexDictionaryReactiveView{TKey, TValue}"/> for dynamic secondary index keys.</summary>
     /// <typeparam name="TIndexKey">The type of the secondary index key.</typeparam>
@@ -106,6 +108,9 @@ where TKey : notnull
         TimeSpan throttle)
         where TIndexKey : notnull
     {
+        ArgumentExceptionHelper.ThrowIfNull(keysObservable);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
+
         var typedKeys = keysObservable.Select(static keys =>
         {
             var boxedKeys = new object[keys.Length];
@@ -119,7 +124,6 @@ where TKey : notnull
         var view = new DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue>(
             source,
             indexName,
-            static (dict, name, key) => dict.GetValuesBySecondaryIndex(name, (TIndexKey)key),
             static (dict, name, value, key) => dict.ValueMatchesSecondaryIndex(name, value, (TIndexKey)key));
         view.Start(typedKeys, scheduler, throttle);
         return view;
@@ -127,7 +131,7 @@ where TKey : notnull
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() => _filteredItems.GetEnumerator();
+    public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() => _projection.Target.GetEnumerator();
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -136,10 +140,8 @@ where TKey : notnull
     /// <summary>Forces a rebuild of the filtered view from the source.</summary>
     public void Refresh()
     {
-        lock (_lock)
-        {
-            RebuildView();
-        }
+        _projection.RequestResync();
+        _projection.Drain();
     }
 
     /// <summary>Assigns the current collection of items to a property using the specified setter action.</summary>
@@ -165,154 +167,61 @@ where TKey : notnull
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _disposables.Dispose();
+    public void Dispose()
+    {
+        _disposables.Dispose();
+        _projection.Dispose();
+    }
 
-    /// <summary>Initializes the view contents and activates its subscriptions.</summary>
+    /// <summary>Builds the projection rules for a set of boxed keys.</summary>
+    /// <param name="keys">The keys to include.</param>
+    /// <returns>The rules.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ProjectionRules<KeyValuePair<TKey, TValue>> RulesFor(object[] keys) =>
+        ViewSourceRules.Create(
+            _source,
+            entry => entry.Value is not null && MatchesAny(entry.Value, keys),
+            static (left, right) => EqualityComparer<TKey>.Default.Equals(left.Key, right.Key));
+
+    /// <summary>Determines whether a value matches any of the keys.</summary>
+    /// <param name="value">The value to test.</param>
+    /// <param name="keys">The boxed keys.</param>
+    /// <returns><see langword="true"/> when the value matches one of the keys.</returns>
+    private bool MatchesAny(TValue value, object[] keys)
+    {
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (_valueMatchesIndex(_source, _indexName, value, keys[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Applies the first key set, starts observing the source and follows later key changes.</summary>
     /// <param name="keysObservable">An observable of key arrays to filter by.</param>
     /// <param name="scheduler">The scheduler for dispatching updates.</param>
     /// <param name="throttle">The throttle duration for updates.</param>
     private void Start(IObservable<object[]> keysObservable, ISequencer scheduler, TimeSpan throttle)
     {
-        ThrowHelper.ThrowIfNull(keysObservable);
-
         var initial = ReactiveViewHelpers.ProbeInitialValue(keysObservable);
-        _currentKeys = initial.Value?.ToHashSet() ?? [];
-        RebuildView();
+        if (initial.HasValue)
+        {
+            _projection.SetRules(RulesFor(initial.Value ?? []));
+        }
 
-        // Subscribe to key changes (skip the first since we already processed it)
+        _projection.StartFromSource(_source.Stream, throttle, scheduler);
+
         var keyChanges = initial.HasValue ? keysObservable.Skip(1) : keysObservable;
         _ = keyChanges
-            .Subscribe(keys =>
-            {
-                lock (_lock)
-                {
-                    _currentKeys = keys is null ? [] : new HashSet<object>(keys);
-                    RebuildView();
-                }
-
-                OnPropertyChanged(nameof(Count));
-            })
+            .Subscribe(OnKeysChanged)
             .DisposeWith(_disposables);
-
-        // Subscribe to source changes
-        var updates = _source.Stream.Map(static notification => notification.Action);
-        if (throttle > TimeSpan.Zero)
-        {
-            updates = updates.Throttle(throttle);
-        }
-
-        _ = updates
-            .ObserveOn(scheduler)
-            .Subscribe(_ => OnSourceChanged())
-            .DisposeWith(_disposables);
-
-        // Forward collection changed events
-        _filteredItems.CollectionChanged += (_, e) => CollectionChanged?.Invoke(this, e);
     }
 
-    /// <summary>Handles source change notifications.</summary>
+    /// <summary>Applies a new set of keys and rebuilds the view.</summary>
+    /// <param name="keys">The keys now included in the view.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnSourceChanged()
-    {
-        lock (_lock)
-        {
-            RebuildView();
-        }
-
-        OnPropertyChanged(nameof(Count));
-    }
-
-    /// <summary>Rebuilds the view from the current source state.</summary>
-    private void RebuildView()
-    {
-        if (_rebuilding)
-        {
-            _rebuildRequested = true;
-            return;
-        }
-
-        _rebuilding = true;
-        try
-        {
-            do
-            {
-                _rebuildRequested = false;
-                ReconcileSnapshot();
-            }
-            while (_rebuildRequested);
-        }
-        finally
-        {
-            _rebuilding = false;
-        }
-    }
-
-    /// <summary>Reconciles current indexed entries, preserving primary-key uniqueness and value identity.</summary>
-    private void ReconcileSnapshot()
-    {
-        var snapshot = CreateSnapshot();
-        for (var index = 0; index < snapshot.Count; index++)
-        {
-            var item = snapshot[index];
-            if (index == _filteredItems.Count)
-            {
-                _filteredItems.Add(item);
-            }
-            else if (!EqualityComparer<TKey>.Default.Equals(_filteredItems[index].Key, item.Key)
-                || (typeof(TValue).IsValueType
-                    ? !EqualityComparer<TValue>.Default.Equals(_filteredItems[index].Value, item.Value)
-                    : !ReferenceEquals(_filteredItems[index].Value, item.Value)))
-            {
-                _filteredItems[index] = item;
-            }
-        }
-
-        while (_filteredItems.Count > snapshot.Count)
-        {
-            _filteredItems.RemoveAt(_filteredItems.Count - 1);
-        }
-    }
-
-    /// <summary>Snapshots all matching indexed entries once per primary key.</summary>
-    /// <returns>The current matching dictionary entries.</returns>
-    private List<KeyValuePair<TKey, TValue>> CreateSnapshot()
-    {
-        List<KeyValuePair<TKey, TValue>> snapshot = [];
-        HashSet<TKey> addedKeys = [];
-        foreach (var indexKey in _currentKeys)
-        {
-            foreach (var value in _getValuesByIndex(_source, _indexName, indexKey))
-            {
-                if (value is null || !_valueMatchesIndex(_source, _indexName, value, indexKey))
-                {
-                    continue;
-                }
-
-                AppendMatchingEntries(value, addedKeys, snapshot);
-            }
-        }
-
-        return snapshot;
-    }
-
-    /// <summary>Adds dictionary entries associated with one indexed value.</summary>
-    /// <param name="value">The indexed value.</param>
-    /// <param name="addedKeys">The primary keys already included.</param>
-    /// <param name="snapshot">The matching entries.</param>
-    private void AppendMatchingEntries(TValue value, HashSet<TKey> addedKeys, List<KeyValuePair<TKey, TValue>> snapshot)
-    {
-        foreach (var item in _source)
-        {
-            if (EqualityComparer<TValue>.Default.Equals(item.Value, value) && addedKeys.Add(item.Key))
-            {
-                snapshot.Add(item);
-            }
-        }
-    }
-
-    /// <summary>Handles property change notifications.</summary>
-    /// <param name="propertyName">The propertyName value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnPropertyChanged(string propertyName) =>
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+    private void OnKeysChanged(object[]? keys) => _projection.SetRules(RulesFor(keys ?? []));
 }

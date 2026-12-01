@@ -35,7 +35,7 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
     /// <param name="changes">The changes array, which is copied.</param>
     public ChangeSet(Change<T>[] changes)
     {
-        ThrowHelper.ThrowIfNull(changes);
+        ArgumentExceptionHelper.ThrowIfNull(changes);
 
         _changes = new Change<T>[changes.Length];
         changes.CopyTo(_changes, 0);

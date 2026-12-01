@@ -54,7 +54,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<CacheNotify<T>> WhereAction(CacheAction action)
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source.Keep(n => n.Action == action);
         }
@@ -64,7 +64,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<CacheNotify<T>> WhereAdded()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source.Keep(static n => n.Action is CacheAction.Added or CacheAction.BatchAdded);
         }
@@ -74,7 +74,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<CacheNotify<T>> WhereRemoved()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source.Keep(static n => n.Action is CacheAction.Removed or CacheAction.BatchRemoved);
         }
@@ -84,7 +84,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<T> SelectItems()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source
                 .Keep(static n => n.Item is not null)
@@ -96,7 +96,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<T> SelectAllItems()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source.FlatMap(static n =>
             {
@@ -131,7 +131,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<(T Item, int OldIndex, int NewIndex)> OnItemMoved()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source
                 .WhereAction(CacheAction.Moved)
@@ -150,7 +150,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<IList<CacheNotify<T>>> BufferNotifications(TimeSpan bufferTime)
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source
                 .Buffer(bufferTime)
@@ -163,7 +163,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<CacheNotify<T>> ThrottleNotifications(TimeSpan throttleTime)
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return throttleTime == TimeSpan.Zero ? source : source.Throttle(throttleTime);
         }
@@ -174,8 +174,8 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<CacheNotify<T>> ObserveOnScheduler(ISequencer scheduler)
         {
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(scheduler);
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
             return source.ObserveOn(scheduler);
         }
@@ -187,8 +187,8 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<TResult> TransformItems<TResult>(Func<T, TResult> selector)
         {
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(selector);
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(selector);
 
             return source.SelectAllItems().Map(selector);
         }
@@ -199,8 +199,8 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<T> FilterItems(Func<T, bool> predicate)
         {
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(predicate);
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(predicate);
 
             return source.SelectAllItems().Keep(predicate);
         }
@@ -210,7 +210,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<CacheNotify<T>> AutoDisposeBatches()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source.Tap(static n => n.Batch?.Dispose());
         }
@@ -220,7 +220,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<(CacheAction Action, int Count)> CountByAction()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source.Map(static n =>
             {
@@ -239,7 +239,7 @@ public static class CacheNotifyExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IObservable<ChangeSet<T>> ToChangeSets()
         {
-            ThrowHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(source);
 
             return source.Map(static notification =>
             {

@@ -33,7 +33,7 @@ internal static class QuaternaryShardHelpers
     /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
     internal static void EnterAllWriteLocks(ReaderWriterLockSlim[] locks)
     {
-        ThrowHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
 
         var acquired = 0;
         try
@@ -55,7 +55,7 @@ internal static class QuaternaryShardHelpers
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void ExitAllWriteLocks(ReaderWriterLockSlim[] locks)
     {
-        ThrowHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
 
         ExitWriteLocks(locks, locks.Length);
     }
@@ -65,7 +65,7 @@ internal static class QuaternaryShardHelpers
     /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
     internal static void EnterAllReadLocks(ReaderWriterLockSlim[] locks)
     {
-        ThrowHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
 
         var acquired = 0;
         try
@@ -87,7 +87,7 @@ internal static class QuaternaryShardHelpers
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void ExitAllReadLocks(ReaderWriterLockSlim[] locks)
     {
-        ThrowHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
 
         ExitReadLocks(locks, locks.Length);
     }
@@ -125,7 +125,7 @@ internal static class QuaternaryShardHelpers
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void GrowPooledBuffer<T>(ref T[] buffer, int activeCount, int growthFactor)
     {
-        ThrowHelper.ThrowIfNull(buffer);
+        ArgumentExceptionHelper.ThrowIfNull(buffer);
 
         var nextCapacity = Math.Max(1, buffer.Length * growthFactor);
         var expanded = ArrayPool<T>.Shared.Rent(nextCapacity);
@@ -148,9 +148,9 @@ internal static class QuaternaryShardHelpers
         int initialCapacity,
         Action<TShard, List<TResult>> copyShard)
     {
-        ThrowHelper.ThrowIfNull(locks);
-        ThrowHelper.ThrowIfNull(shards);
-        ThrowHelper.ThrowIfNull(copyShard);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(shards);
+        ArgumentExceptionHelper.ThrowIfNull(copyShard);
 
         var result = new List<TResult>(Math.Max(0, initialCapacity));
         for (var i = 0; i < shards.Length; i++)
@@ -181,8 +181,8 @@ internal static class QuaternaryShardHelpers
         int initialCapacity,
         Action<TShard, List<TResult>> copyShard)
     {
-        ThrowHelper.ThrowIfNull(shards);
-        ThrowHelper.ThrowIfNull(copyShard);
+        ArgumentExceptionHelper.ThrowIfNull(shards);
+        ArgumentExceptionHelper.ThrowIfNull(copyShard);
 
         var result = new List<TResult>(Math.Max(0, initialCapacity));
         for (var i = 0; i < shards.Length; i++)
@@ -206,7 +206,7 @@ internal static class QuaternaryShardHelpers
         Span<int> shardCounts,
         Func<T, int> getShard)
     {
-        ThrowHelper.ThrowIfNull(getShard);
+        ArgumentExceptionHelper.ThrowIfNull(getShard);
 
         shardCounts.Clear();
         var mask = 0;
@@ -236,8 +236,8 @@ internal static class QuaternaryShardHelpers
         Span<int> shardCounts,
         Func<T, int> getShard)
     {
-        ThrowHelper.ThrowIfNull(items);
-        ThrowHelper.ThrowIfNull(getShard);
+        ArgumentExceptionHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(getShard);
 
         shardCounts.Clear();
         var mask = 0;

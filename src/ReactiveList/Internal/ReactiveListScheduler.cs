@@ -19,6 +19,15 @@ internal static class ReactiveListScheduler
         Sequencer.CurrentThread;
 #endif
 
+    /// <summary>Gets the scheduler that runs work inline on the calling thread.</summary>
+    /// <returns>The immediate scheduler.</returns>
+    internal static ISequencer Immediate =>
+#if REACTIVELIST_REACTIVE
+        System.Reactive.Concurrency.ImmediateScheduler.Instance;
+#else
+        Sequencer.Immediate;
+#endif
+
     /// <summary>Gets the default scheduler.</summary>
     internal static ISequencer Default =>
 #if REACTIVELIST_REACTIVE
@@ -34,8 +43,8 @@ internal static class ReactiveListScheduler
     /// <returns>The scheduled action disposable.</returns>
     internal static IDisposable Schedule(ISequencer scheduler, TimeSpan dueTime, Action action)
     {
-        ThrowHelper.ThrowIfNull(scheduler);
-        ThrowHelper.ThrowIfNull(action);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(action);
 
 #if REACTIVELIST_REACTIVE
         return System.Reactive.Concurrency.Scheduler.Schedule(scheduler, dueTime, action);
