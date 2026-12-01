@@ -495,6 +495,21 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(T? item) => ShardHash.GetShardIndex4(item);
 
+    /// <summary>Routes each item to its shard and counts the items per shard, without a delegate call per item.</summary>
+    /// <param name="items">The items to route.</param>
+    /// <param name="shardIndexes">Receives the shard of each item.</param>
+    /// <param name="shardCounts">Receives the number of items routed to each shard.</param>
+    private static void PartitionItems(ReadOnlySpan<T> items, Span<int> shardIndexes, Span<int> shardCounts)
+    {
+        shardCounts.Clear();
+        for (var i = 0; i < items.Length; i++)
+        {
+            var shardIndex = GetShardIndex(items[i]);
+            shardIndexes[i] = shardIndex;
+            shardCounts[shardIndex]++;
+        }
+    }
+
     /// <summary>Copies the list while all shard locks are held.</summary>
     /// <returns>The contents in shard order.</returns>
     private T[] CopyLocked()
@@ -611,7 +626,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         try
         {
             Span<int> shardCounts = stackalloc int[QuaternaryCore.FixedShardCount];
-            _ = QuaternaryShardHelpers.PartitionSpan(items, shardIndexes, shardCounts, GetShardIndex);
+            PartitionItems(items, shardIndexes, shardCounts);
 
             QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
             try
