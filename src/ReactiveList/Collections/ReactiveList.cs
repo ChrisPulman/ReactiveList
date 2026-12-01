@@ -129,7 +129,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
     {
         // An existing snapshot is immutable and already describes the latest committed contents, so copying it needs no lock.
         var snapshot = Volatile.Read(ref _snapshot);
-        return snapshot is null ? ToArraySlow() : (T[])snapshot.Clone();
+        return snapshot is null ? ToArraySlow() : snapshot.AsSpan().ToArray();
     }
 
     /// <inheritdoc/>
@@ -343,7 +343,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)(Volatile.Read(ref _snapshot) ?? SnapshotSlow())).GetEnumerator();
+    public IEnumerator<T> GetEnumerator() => new SnapshotArrayEnumerator<T>(Volatile.Read(ref _snapshot) ?? SnapshotSlow());
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

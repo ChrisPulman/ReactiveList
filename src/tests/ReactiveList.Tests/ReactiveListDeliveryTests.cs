@@ -31,6 +31,12 @@ public class ReactiveListDeliveryTests
     /// <summary>The number of items added by each writer.</summary>
     private const int ItemsPerWriter = 250;
 
+    /// <summary>The number of lists the handover test creates.</summary>
+    private const int HandoverRounds = 200;
+
+    /// <summary>The number of items each writer adds in the handover test.</summary>
+    private const int HandoverItemsPerWriter = 50;
+
     /// <summary>The first item of the reentrancy tests.</summary>
     private const int First = 1;
 
@@ -106,6 +112,43 @@ public class ReactiveListDeliveryTests
         await Assert.That(streamed).IsEquivalentTo(list.ToArray(), CollectionOrdering.Matching);
         await Assert.That(indexes).IsEquivalentTo(Enumerable.Range(0, TotalItems), CollectionOrdering.Matching);
         await Assert.That(propertyChanges).IsGreaterThanOrEqualTo(TotalItems);
+    }
+
+    /// <summary>Writers that keep handing delivery to each other never leave a committed change undelivered.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ConcurrentWriters_HandingOverDelivery_LoseNoNotification()
+    {
+        for (var round = 0; round < HandoverRounds; round++)
+        {
+            using var list = new ReactiveList<int>();
+            var streamed = 0;
+            var lastVersion = 0L;
+            var inOrder = true;
+            using var subscription = list.VersionedStream.Subscribe(notification =>
+            {
+                streamed++;
+                inOrder &= notification.Version > lastVersion;
+                lastVersion = notification.Version;
+            });
+
+            var tasks = new Task[WriterCount];
+            for (var writer = 0; writer < tasks.Length; writer++)
+            {
+                tasks[writer] = Task.Run(() =>
+                {
+                    for (var i = 0; i < HandoverItemsPerWriter; i++)
+                    {
+                        list.Add(i);
+                    }
+                });
+            }
+
+            await Task.WhenAll(tasks);
+
+            await Assert.That(streamed).IsEqualTo(WriterCount * HandoverItemsPerWriter).Because($"round {round}");
+            await Assert.That(inOrder).IsTrue().Because($"round {round}");
+        }
     }
 
     /// <summary>A handler that mutates the list has its nested notifications delivered after the current one, to every observer, in order.</summary>
