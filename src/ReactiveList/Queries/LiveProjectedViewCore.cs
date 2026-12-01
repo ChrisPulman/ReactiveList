@@ -58,6 +58,17 @@ internal sealed class LiveProjectedViewCore<T, TOut> : ILiveViewCore<TOut>
     public BatchObservableCollection<TOut> Storage => _target;
 
     /// <inheritdoc/>
+    public int ResetLimit
+    {
+        get => _target.ResetLimit;
+        set
+        {
+            _target.ResetLimit = value;
+            _inner.ResetLimit = value;
+        }
+    }
+
+    /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 
     /// <inheritdoc/>

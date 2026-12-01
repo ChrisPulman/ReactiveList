@@ -19,6 +19,9 @@ internal interface ILiveViewCore<T> : IDisposable
     /// <summary>Gets the output collection with synchronized storage reads.</summary>
     BatchObservableCollection<T> Storage { get; }
 
+    /// <summary>Gets or sets the number of changes above which one operation raises a single reset instead of one notification per change.</summary>
+    int ResetLimit { get; set; }
+
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
     IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 

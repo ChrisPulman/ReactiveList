@@ -49,6 +49,13 @@ internal sealed class LiveWrappedViewCore<T> : ILiveViewCore<T>
     public BatchObservableCollection<T> Storage { get; }
 
     /// <inheritdoc/>
+    public int ResetLimit
+    {
+        get => Storage.ResetLimit;
+        set => Storage.ResetLimit = value;
+    }
+
+    /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 
     /// <inheritdoc/>

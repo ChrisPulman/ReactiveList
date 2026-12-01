@@ -75,6 +75,13 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
     public BatchObservableCollection<T> Storage => _sequence.Target;
 
     /// <inheritdoc/>
+    public int ResetLimit
+    {
+        get => _sequence.Target.ResetLimit;
+        set => _sequence.Target.ResetLimit = value;
+    }
+
+    /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges =>
         FacadeNotificationHelper.ObserveCollectionChanges(_sequence.Target);
 

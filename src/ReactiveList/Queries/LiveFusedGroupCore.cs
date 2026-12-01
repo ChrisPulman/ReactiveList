@@ -93,6 +93,13 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
     }
 
     /// <inheritdoc/>
+    public int ResetLimit
+    {
+        get => _flat.ResetLimit;
+        set => _flat.ResetLimit = value;
+    }
+
+    /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 
     /// <inheritdoc/>

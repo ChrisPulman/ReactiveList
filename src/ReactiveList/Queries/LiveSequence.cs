@@ -442,7 +442,7 @@ internal sealed class LiveSequence<TRaw, T>
         var removedBack = oldEnd - sharedEnd;
         var addedFront = sharedStart - newStart;
         var addedBack = newEnd - sharedEnd;
-        if (removedFront + removedBack + addedFront + addedBack > BatchObservableCollection<T>.ResetThreshold)
+        if (removedFront + removedBack + addedFront + addedBack > Math.Min(BatchObservableCollection<T>.ResetThreshold, Target.ResetLimit))
         {
             return false;
         }

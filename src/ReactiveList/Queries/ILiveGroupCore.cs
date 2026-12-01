@@ -21,6 +21,9 @@ internal interface ILiveGroupCore<TKey, T> : IDisposable
     /// <summary>Gets the number of groups.</summary>
     int Count { get; }
 
+    /// <summary>Gets or sets the number of changes above which one operation raises a single reset instead of one notification per change.</summary>
+    int ResetLimit { get; set; }
+
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
     IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 

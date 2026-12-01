@@ -924,6 +924,7 @@ namespace ReactiveList.Queries
     [System.Diagnostics.DebuggerDisplay("LiveGroupView: {Count}")]
     public sealed class LiveGroupView<TKey, T> : ReactiveList.Views.IReactiveView<ReactiveList.Queries.LiveGroupView<TKey, T>, ReactiveList.Core.ReactiveGroup<TKey, T>>, System.Collections.Generic.IReadOnlyDictionary<TKey, System.Collections.Generic.IReadOnlyList<T>>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where TKey : notnull where T : notnull
     {
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Core.ReactiveGroup<TKey, T>> Groups { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Core.ReactiveGroup<TKey, T>> Items { get; }
@@ -1006,6 +1007,7 @@ namespace ReactiveList.Queries
     [System.Diagnostics.DebuggerDisplay("LiveView: {Count}")]
     public sealed class LiveView<T> : ReactiveList.Views.IReactiveView<ReactiveList.Queries.LiveView<T>, T>, System.Collections.Generic.IReadOnlyList<T>, System.Collections.Specialized.INotifyCollectionChanged, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
+        public int BatchResetLimit { get; set; }
         public int Count { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> Items { get; }
         public T this[int index] { get; }

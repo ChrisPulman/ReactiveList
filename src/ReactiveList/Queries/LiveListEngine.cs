@@ -70,6 +70,13 @@ internal sealed class LiveListEngine<TRaw, T> : IViewMirrorSink<TRaw>, ILiveView
     public BatchObservableCollection<T> Storage => _sequence.Target;
 
     /// <inheritdoc/>
+    public int ResetLimit
+    {
+        get => _sequence.Target.ResetLimit;
+        set => _sequence.Target.ResetLimit = value;
+    }
+
+    /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 
     /// <inheritdoc/>
