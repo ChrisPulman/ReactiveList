@@ -46,17 +46,12 @@ public static class ReactiveListExtensions
             }
 #endif
 
-            return filterObservable
-                .Lead(static _ => true) // Default to include all items
-                .Map(filter => stream.Map(notification => notification.Action switch
-                {
-                    CacheAction.Added or CacheAction.Removed or CacheAction.Cleared
-                        when notification.Action != CacheAction.Added || filter(notification.Item) => notification,
-                    CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
-                        FilterBatchByPredicate(notification, filter),
-                    _ => null
-                }).Where(static n => n is not null).Map(static n => n!))
-                .SwitchTo();
+            return Signal.Create<CacheNotify<KeyValuePair<TKey, TValue>>>(observer =>
+            {
+                var subscription = new DynamicFilterSubscription<KeyValuePair<TKey, TValue>>(observer);
+                subscription.Connect(stream, filterObservable);
+                return subscription;
+            });
         }
     }
 
@@ -92,19 +87,12 @@ public static class ReactiveListExtensions
             }
 #endif
 
-            return filterObservable
-                .Lead(static _ => true) // Default to include all items
-                .Map(filter => stream.Map(notification => notification.Action switch
-                {
-                    CacheAction.Added or CacheAction.Removed or CacheAction.Cleared
-                        when notification.Action == CacheAction.Cleared
-                             || (notification.Item is not null
-                                 && (notification.Action == CacheAction.Removed || filter(notification.Item))) => notification,
-                    CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
-                        FilterBatchByPredicate(notification, filter),
-                    _ => null
-                }).Where(static n => n is not null).Map(static n => n!))
-                .SwitchTo();
+            return Signal.Create<CacheNotify<T>>(observer =>
+            {
+                var subscription = new DynamicFilterSubscription<T>(observer);
+                subscription.Connect(stream, filterObservable);
+                return subscription;
+            });
         }
 
         /// <summary>Filters the items in each cache notification emitted by the stream observable according to the specified predicate.</summary>
@@ -486,39 +474,23 @@ public static class ReactiveListExtensions
     extension<T>(IObservable<ChangeSet<T>> source)
         where T : INotifyPropertyChanged
     {
-        /// <summary>Automatically refreshes items when the specified property changes (via INotifyPropertyChanged).</summary>
+        /// <summary>Emits the source change sets plus a refresh whenever a watched item raises <see cref="INotifyPropertyChanged.PropertyChanged"/>.</summary>
         /// <param name="propertyName">The name of the property to watch for changes. If null or empty, watches all properties.</param>
         /// <returns>An observable that includes refresh notifications when property changes occur.</returns>
+        /// <remarks>
+        /// An item is watched from the time it is added or swapped in until it is removed, replaced or cleared, the source ends, or the subscription is
+        /// disposed; a handler is detached at that moment. An item that appears several times is watched once and stays watched until its last
+        /// occurrence leaves. Items already in the source before the subscription are not watched. Notifications reach the observer one at a time.
+        /// </remarks>
         public IObservable<ChangeSet<T>> AutoRefresh(string? propertyName)
         {
             ThrowHelper.ThrowIfNull(source);
 
-            var watchAllProperties = string.IsNullOrEmpty(propertyName);
-
-            return source.FlatMap(changeSet =>
+            return Signal.Create<ChangeSet<T>>(observer =>
             {
-                var results = new List<IObservable<ChangeSet<T>>> { Signal.Emit(changeSet) };
-
-                for (var i = 0; i < changeSet.Count; i++)
-                {
-                    var change = changeSet[i];
-                    if (change.Reason is not (ChangeReason.Add or ChangeReason.Update))
-                    {
-                        continue;
-                    }
-
-                    var item = change.Current;
-                    var index = change.CurrentIndex;
-                    var refreshObservable = Observable.FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
-                        h => item.PropertyChanged += h,
-                        h => item.PropertyChanged -= h)
-                        .Keep(e => watchAllProperties || e.EventArgs.PropertyName == propertyName || string.IsNullOrEmpty(e.EventArgs.PropertyName))
-                        .Map(_ => new ChangeSet<T>([Change<T>.CreateRefresh(item, index)]));
-
-                    results.Add(refreshObservable);
-                }
-
-                return results.Blend();
+                var subscription = new AutoRefreshSubscription<T>(observer, propertyName);
+                subscription.Connect(source);
+                return subscription;
             });
         }
 
@@ -1019,19 +991,14 @@ public static class ReactiveListExtensions
             });
         }
 
-        /// <summary>
-        /// Creates an observable sequence that emits a refresh change set whenever the specified property of any item in
-        /// the source changes.
-        /// </summary>
-        /// <param name="property">An expression specifying the property of each item to observe for changes. Must refer to a property of type
-        /// <typeparamref name="T"/>.</param>
-        /// <returns>An observable sequence that produces a refresh notification each time the specified property changes on any item
-        /// in the source.</returns>
+        /// <summary>Validates a property expression and returns the source's change stream.</summary>
+        /// <param name="property">An expression specifying a property of <typeparamref name="T"/>.</param>
+        /// <returns>The source's <see cref="IReactiveSource{T}.Stream"/>.</returns>
         /// <exception cref="ArgumentException">Thrown if <paramref name="property"/> does not refer to a property.</exception>
         /// <exception cref="ArgumentNullException">Thrown when <c>source is null</c>.</exception>
-        /// <remarks>The returned observable emits a refresh change set for the entire source whenever the observed
-        /// property changes on any item. This is useful for scenarios where downstream consumers need to be notified of
-        /// property changes that may affect filtering, sorting, or other derived views.</remarks>
+        /// <remarks>This overload only validates that <paramref name="property"/> names a property and then returns the source's own
+        /// <see cref="IReactiveSource{T}.Stream"/> unchanged. It does not watch items for property changes. To receive refreshes, connect the source
+        /// with <see cref="Connect{T}(IReactiveSource{T})"/> and use the change-set <c>AutoRefresh</c> overload.</remarks>
         public IObservable<CacheNotify<T>> AutoRefresh(Expression<Func<T, object>> property)
         {
 #if NET8_0_OR_GREATER
@@ -1056,6 +1023,88 @@ public static class ReactiveListExtensions
             // The caller can subscribe and handle refresh logic based on item property changes
             return source.Stream;
         }
+    }
+
+    /// <summary>Applies a dynamic filter to one notification.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="notification">The notification.</param>
+    /// <param name="filter">The current filter.</param>
+    /// <returns>The notification to forward, or <see langword="null"/> when the filter drops it.</returns>
+    /// <remarks>
+    /// Additions, moves and refreshes pass when the item matches. Removals and clears always pass so downstream collections can drop items that
+    /// matched an earlier filter. An update becomes an update, an addition, a removal or nothing depending on whether the old and new items match.
+    /// </remarks>
+    internal static CacheNotify<T>? FilterNotification<T>(CacheNotify<T> notification, Func<T, bool> filter)
+        where T : notnull =>
+        notification.Action switch
+        {
+            CacheAction.Cleared or CacheAction.Removed => notification,
+            CacheAction.Added or CacheAction.Moved or CacheAction.Refreshed =>
+                notification.Item is not null && filter(notification.Item) ? notification : null,
+            CacheAction.Updated => FilterUpdate(notification, filter),
+            CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
+                NarrowBatch(notification, filter),
+            _ => null
+        };
+
+    /// <summary>Keeps the matching items of a batch notification and its action.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="notification">The batch notification.</param>
+    /// <param name="filter">The predicate.</param>
+    /// <returns>The original notification when every item matches, a narrowed copy when some do, or <see langword="null"/> when none do.</returns>
+    /// <remarks>The narrowed batch is a new array that the pipeline never returns to a pool.</remarks>
+    internal static CacheNotify<T>? NarrowBatch<T>(CacheNotify<T> notification, Func<T, bool> filter)
+        where T : notnull
+    {
+        // The predicate runs once per item, so an unstable or side-effecting predicate cannot disagree with itself.
+        var batch = notification.Batch!;
+        var kept = new T[batch.Count];
+        var written = 0;
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var item = batch.Items[i];
+            if (!filter(item))
+            {
+                continue;
+            }
+
+            kept[written] = item;
+            written++;
+        }
+
+        if (written == 0)
+        {
+            return null;
+        }
+
+        return written == batch.Count
+            ? notification
+            : new(notification.Action, default, new PooledBatch<T>(kept, written, ReturnToPool: false));
+    }
+
+    /// <summary>Applies a dynamic filter to an update notification.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="notification">The update notification.</param>
+    /// <param name="filter">The current filter.</param>
+    /// <returns>The notification to forward, or <see langword="null"/> when neither the old nor the new item matches.</returns>
+    internal static CacheNotify<T>? FilterUpdate<T>(CacheNotify<T> notification, Func<T, bool> filter)
+        where T : notnull
+    {
+        var current = notification.Item;
+        var previous = notification.Previous;
+        var currentMatches = current is not null && filter(current);
+        var previousMatches = previous is not null && filter(previous);
+        if (currentMatches && previousMatches)
+        {
+            return notification;
+        }
+
+        if (currentMatches)
+        {
+            return new(CacheAction.Added, current, null, notification.CurrentIndex);
+        }
+
+        return previousMatches ? new(CacheAction.Removed, previous, null, notification.CurrentIndex) : null;
     }
 
     /// <summary>Filters the items in a batch notification based on a specified predicate.</summary>

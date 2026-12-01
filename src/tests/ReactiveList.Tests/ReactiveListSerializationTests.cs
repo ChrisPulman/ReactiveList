@@ -10,6 +10,15 @@ namespace ReactiveList.Tests;
 /// <summary>Tests for ReactiveList serialization.</summary>
 public class ReactiveListSerializationTests
 {
+    /// <summary>The number of writer threads in the lock test.</summary>
+    private const int WriterCount = 4;
+
+    /// <summary>The number of items added by each writer.</summary>
+    private const int ItemsPerWriter = 200;
+
+    /// <summary>The number of indexer reads that earns a snapshot.</summary>
+    private const int SnapshotReads = 5;
+
     /// <summary>ReactiveList should be serializable.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -108,6 +117,103 @@ public class ReactiveListSerializationTests
         await Assert.That(deserialized[0].Age).IsEqualTo(TestValueThirty);
         await Assert.That(deserialized[1].Name).IsEqualTo("Bob");
         await Assert.That(deserialized[1].Age).IsEqualTo(TestValueTwentyFive);
+    }
+
+    /// <summary>A deserialized list has a working lock, so concurrent writers lose no items.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DeserializedReactiveList_LockSerializesConcurrentWriters()
+    {
+        var deserialized = RoundTrip(CreateSource(TestValueThree));
+
+        var tasks = new Task[WriterCount];
+        for (var writer = 0; writer < tasks.Length; writer++)
+        {
+            tasks[writer] = Task.Run(() =>
+            {
+                for (var i = 0; i < ItemsPerWriter; i++)
+                {
+                    deserialized.Add(i);
+                }
+            });
+        }
+
+        await Task.WhenAll(tasks);
+
+        await Assert.That(deserialized.Count).IsEqualTo(TestValueThree + (WriterCount * ItemsPerWriter));
+        await Assert.That(deserialized.ToArray().Length).IsEqualTo(deserialized.Count);
+    }
+
+    /// <summary>A deserialized list is not disposed, even when the source list was disposed before serialization.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DeserializedReactiveList_IsNotDisposed()
+    {
+        var source = CreateSource(TestValueThree);
+        source.Dispose();
+
+        var deserialized = RoundTrip(source);
+
+        await Assert.That(deserialized.IsDisposed).IsFalse();
+        deserialized.Add(TestValueFour);
+        await Assert.That(deserialized.Count).IsEqualTo(TestValueFour);
+        deserialized.Dispose();
+        _ = Assert.Throws<ObjectDisposedException>(() => deserialized.Add(TestValueFive));
+    }
+
+    /// <summary>The lazily created mirror collections of a deserialized list are built from its contents and follow later changes.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DeserializedReactiveList_MirrorsReflectContentsAndFollowChanges()
+    {
+        var source = CreateSource(TestValueThree);
+        _ = source.Items;
+
+        var deserialized = RoundTrip(source);
+
+        await Assert.That(deserialized.Items).IsEquivalentTo([1, TestValueTwo, TestValueThree], CollectionOrdering.Matching);
+        deserialized.Add(TestValueFour);
+        await Assert.That(deserialized.Items).IsEquivalentTo([1, TestValueTwo, TestValueThree, TestValueFour], CollectionOrdering.Matching);
+        await Assert.That(deserialized.Added).IsNotNull();
+        await Assert.That(deserialized.CurrentItems).IsNotNull();
+    }
+
+    /// <summary>The snapshot used by lock-free reads of a deserialized list is valid and is replaced after each mutation.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DeserializedReactiveList_SnapshotIsValidAndRefreshes()
+    {
+        var deserialized = RoundTrip(CreateSource(TestValueThree));
+
+        // Repeated reads build the snapshot that lock-free reads use.
+        for (var i = 0; i < SnapshotReads; i++)
+        {
+            await Assert.That(deserialized[0]).IsEqualTo(1);
+        }
+
+        var before = deserialized.AsMemory();
+        await Assert.That(before.ToArray()).IsEquivalentTo([1, TestValueTwo, TestValueThree], CollectionOrdering.Matching);
+        await Assert.That(deserialized.ToArray()).IsEquivalentTo([1, TestValueTwo, TestValueThree], CollectionOrdering.Matching);
+
+        deserialized.Add(TestValueFour);
+
+        await Assert.That(before.ToArray()).IsEquivalentTo([1, TestValueTwo, TestValueThree], CollectionOrdering.Matching);
+        await Assert.That(deserialized.AsMemory().ToArray()).IsEquivalentTo([1, TestValueTwo, TestValueThree, TestValueFour], CollectionOrdering.Matching);
+        await Assert.That(deserialized.Count).IsEqualTo(TestValueFour);
+    }
+
+    /// <summary>Creates a list of the first <paramref name="count"/> positive integers.</summary>
+    /// <param name="count">The number of items.</param>
+    /// <returns>The list.</returns>
+    private static ReactiveList<int> CreateSource(int count)
+    {
+        var list = new ReactiveList<int>();
+        for (var i = 1; i <= count; i++)
+        {
+            list.Add(i);
+        }
+
+        return list;
     }
 
     /// <summary>Round-trips a value through the .NET Framework serializer.</summary>

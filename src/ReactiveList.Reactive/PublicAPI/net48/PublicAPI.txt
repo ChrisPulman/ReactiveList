@@ -497,6 +497,7 @@ namespace ReactiveList.Reactive.Collections
         public System.ReadOnlyMemory<T> AsMemory() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public System.ReadOnlySpan<T> AsSpan() { }
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Clear() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void ClearWithoutDeallocation() { }
