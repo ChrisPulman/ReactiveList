@@ -244,7 +244,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         lock (SynchronizationLock)
         {
             EnterMutation();
-            if (_internalList.Count == 0 && !notifyChange)
+            if (_internalList.Count == 0 && (!notifyChange || CanSkipHistoryReset()))
             {
                 return;
             }
@@ -1001,6 +1001,14 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         _internalList.Clear();
         return notify ? CreateCleared(removed!) : CreateClearedSilent();
     }
+
+    /// <summary>Tests whether an empty clear would change the history or raise property notifications.</summary>
+    /// <returns>Whether the clear would have no observable effect.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool CanSkipHistoryReset() =>
+        PropertyChanged is null
+        && _historyAddedRemoved.Kind is ListChangeKind.None or ListChangeKind.HistoryReset
+        && _historyChanged.Kind is ListChangeKind.None or ListChangeKind.HistoryReset;
 
     /// <summary>Removes the items matching a predicate in one pass.</summary>
     /// <param name="predicate">The predicate.</param>
