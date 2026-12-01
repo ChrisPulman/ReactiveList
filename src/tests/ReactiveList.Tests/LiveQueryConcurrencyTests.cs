@@ -18,6 +18,47 @@ public class LiveQueryConcurrencyTests
     /// <summary>The number of identities each writer owns.</summary>
     private const int IdSpace = 10_000;
 
+    /// <summary>Enumeration keeps a stable snapshot even when the view applies another write.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Enumerate_WhileItemsAreAdded_KeepsTheCapturedContents()
+    {
+        using ReactiveList<int> list = [1];
+        using var view = list.Live.OrderBy(static item => item).ToView(Sequencer.Immediate);
+        using var snapshot = view.GetEnumerator();
+        list.Add(TestData.TestValueTwo);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Count == TestData.TestValueTwo);
+
+        await Assert.That(snapshot.MoveNext()).IsTrue();
+        await Assert.That(snapshot.Current).IsEqualTo(1);
+        await Assert.That(snapshot.MoveNext()).IsFalse();
+    }
+
+    /// <summary>A view created during delivery never reapplies the mutation its initial snapshot already contains.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OrderedViewCreatedDuringDelivery_DoesNotReplayItsSnapshot()
+    {
+        using var list = new ReactiveList<int>();
+        LiveView<int>? view = null;
+
+        list.CollectionChanged += (_, _) =>
+        {
+            if (view is not null)
+            {
+                return;
+            }
+
+            view = list.Live.OrderBy(static item => item).ToView(Sequencer.Immediate, 0);
+            list.Add(TestData.TestValueTwo);
+        };
+
+        list.Add(1);
+
+        using var result = view!;
+        await Assert.That(result.ToArray()).IsEquivalentTo([1, TestData.TestValueTwo]);
+    }
+
     /// <summary>Queries created while writers run on an ordered list converge to the LINQ result.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -36,9 +77,6 @@ public class LiveQueryConcurrencyTests
         await Task.WhenAll(writers);
         for (var i = 0; i < views.Count; i++)
         {
-            // A notification stamped with a later source version than its own can be applied twice when the view was created
-            // mid-write, and ordered-list views only repair that on Refresh, so the writers are quiet before it is called.
-            views[i].Refresh();
             await LiveQueryModelCheck.AssertConvergedAsync(views[i], LiveQueryCases.Rows[i], list.ToArray, true, []);
             views[i].Dispose();
         }

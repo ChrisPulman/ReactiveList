@@ -16,6 +16,9 @@ internal interface ILiveViewCore<T> : IDisposable
     /// <summary>Gets the read-only items.</summary>
     ReadOnlyObservableCollection<T> Items { get; }
 
+    /// <summary>Gets the output collection with synchronized storage reads.</summary>
+    BatchObservableCollection<T> Storage { get; }
+
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
     IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 

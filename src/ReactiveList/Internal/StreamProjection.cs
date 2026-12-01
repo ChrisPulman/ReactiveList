@@ -91,11 +91,13 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="select">Converts a notification item to a projected element.</param>
     /// <param name="rules">The initial rules.</param>
     /// <param name="changedProperty">The property name raised after each applied drain.</param>
+    /// <param name="synchronizeReads">Whether the facade reads the collection independently of the dispatcher.</param>
     internal StreamProjection(
         IReactiveSource<TSource>? source,
         Func<TSource, T> select,
         ProjectionRules<T> rules,
-        string changedProperty)
+        string changedProperty,
+        bool synchronizeReads = false)
     {
         ArgumentExceptionHelper.ThrowIfNull(select);
         ArgumentExceptionHelper.ThrowIfNull(rules);
@@ -105,7 +107,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         _select = select;
         _rules = rules;
         _changedArgs = new(changedProperty);
-        Target = [];
+        Target = new(synchronizeReads);
         Items = new(Target);
         CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Target);
     }

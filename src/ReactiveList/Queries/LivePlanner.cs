@@ -111,7 +111,7 @@ internal static class LivePlanner
         where T : notnull
     {
         Func<TRaw, bool> filter = feed.HasFilter ? new LiveMatcher<TRaw, T>(feed.Map, null).Matches : static _ => true;
-        var view = new ReactiveView<TRaw>(feed.Source, filter, throttle, scheduler, feed.SameRaw);
-        return new(view.Items, view.Items, view, null, view);
+        var view = new ReactiveView<TRaw>(feed.Source, filter, throttle, scheduler, feed.SameRaw, synchronizeReads: true);
+        return new(view.Items, view.Storage, view.Items, view, null, view);
     }
 }

@@ -41,19 +41,21 @@ public sealed class LiveView<T> : IReadOnlyList<T>, INotifyCollectionChanged, IN
     }
 
     /// <summary>Gets the number of items in the view.</summary>
-    public int Count => _core.Items.Count;
+    public int Count => _core.Storage.ReadCount();
 
     /// <summary>Gets the read-only observable collection for UI binding.</summary>
+    /// <remarks>Access the binding collection on the view's scheduler. Enumerate the view itself for a snapshot from any thread.</remarks>
     public ReadOnlyObservableCollection<T> Items => _core.Items;
 
     /// <summary>Gets the item at the specified index.</summary>
     /// <param name="index">The zero-based index of the item to get.</param>
     /// <returns>The item at the specified index.</returns>
-    public T this[int index] => _core.Items[index];
+    public T this[int index] => _core.Storage.ReadAt(index);
 
-    /// <inheritdoc/>
+    /// <summary>Enumerates a snapshot of the view's items.</summary>
+    /// <returns>An enumerator over the captured contents.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IEnumerator<T> GetEnumerator() => _core.Items.GetEnumerator();
+    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)_core.Storage.CopySnapshot()).GetEnumerator();
 
     /// <summary>Forces a rebuild of the view from the source.</summary>
     /// <remarks>Views over sharded collections repair themselves, so this has no effect for them.</remarks>

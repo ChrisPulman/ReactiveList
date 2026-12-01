@@ -51,7 +51,7 @@ internal sealed class LiveSequence<TRaw, T>
         _skip = skip;
         _take = take;
         _mirror = mirror;
-        Target = [];
+        Target = new(synchronizeReads: true);
         Items = new(Target);
     }
 

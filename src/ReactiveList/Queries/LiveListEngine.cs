@@ -64,6 +64,9 @@ internal sealed class LiveListEngine<TRaw, T> : IViewMirrorSink<TRaw>, ILiveView
     public ReadOnlyObservableCollection<T> Items => _sequence.Items;
 
     /// <inheritdoc/>
+    public BatchObservableCollection<T> Storage => _sequence.Target;
+
+    /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 
     /// <inheritdoc/>
@@ -192,14 +195,9 @@ internal sealed class LiveListEngine<TRaw, T> : IViewMirrorSink<TRaw>, ILiveView
     /// <summary>Starts observing the source.</summary>
     /// <param name="throttle">The coalescing window.</param>
     /// <param name="scheduler">The scheduler that applies changes.</param>
-    internal void Start(TimeSpan throttle, ISequencer scheduler)
-    {
-        _pump.Start(this, throttle, scheduler, ApplyQueued, HasQueued);
-
-        // The constructor copied the source before subscribing, so changes made in between would be lost; copying again now that the
-        // subscription exists closes that gap, and queued notifications the copy already covers are skipped by version.
-        _pump.Refresh();
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Start(TimeSpan throttle, ISequencer scheduler) =>
+        _pump.Start(this, throttle, scheduler, ApplyQueued, HasQueued, coverSubscriptionGap: true);
 
     /// <summary>Applies a queued window change.</summary>
     /// <returns><see langword="true"/> when the window changed.</returns>

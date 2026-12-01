@@ -145,10 +145,10 @@ internal sealed class LiveFusedGroupCore<TKey, T> : ILiveGroupCore<TKey, T>
             return;
         }
 
-        var items = _flat.Items;
+        var items = _flat.Storage.CopySnapshot();
         var buckets = new Dictionary<TKey, List<T>>();
         var order = new List<TKey>();
-        for (var i = 0; i < items.Count; i++)
+        for (var i = 0; i < items.Length; i++)
         {
             var key = _keySelector(items[i]);
             if (!buckets.TryGetValue(key, out var bucket))

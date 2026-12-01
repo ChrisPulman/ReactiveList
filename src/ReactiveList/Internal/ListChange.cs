@@ -33,6 +33,9 @@ internal readonly record struct ListChange<T>(
     /// <summary>Gets the contents before an edit when a stream observer needs them, otherwise <see langword="null"/>.</summary>
     public T[]? Before { get; init; }
 
+    /// <summary>Gets whether a predicate was used to select the removed occurrences.</summary>
+    public bool IsPredicateRemoval { get; init; }
+
     /// <summary>Gets a value indicating whether the change replaces the added and removed history.</summary>
     public bool AffectsAddedAndRemoved => Kind is not (ListChangeKind.Updated or ListChangeKind.Moved or ListChangeKind.None
         or ListChangeKind.ClearedSilent or ListChangeKind.Refresh or ListChangeKind.Complete);

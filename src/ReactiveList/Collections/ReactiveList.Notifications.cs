@@ -280,6 +280,7 @@ public partial class ReactiveList<T>
         || PropertyChanged is not null
         || HasMirrors()
         || Volatile.Read(ref _streamPipeline)?.HasObservers == true
+        || Volatile.Read(ref _versionedPipeline)?.HasObservers == true
         || Volatile.Read(ref _currentItems)?.HasObservers == true;
 
     /// <summary>Tests whether any mirror collection was created.</summary>
@@ -404,6 +405,18 @@ public partial class ReactiveList<T>
         {
             failure ??= ex;
         }
+
+        if (!IsDisposed)
+        {
+            try
+            {
+                EmitVersionedStream(in change);
+            }
+            catch (Exception ex)
+            {
+                failure ??= ex;
+            }
+        }
     }
 
     /// <summary>Raises <see cref="PropertyChanged"/>, recording an exception from its handlers.</summary>
@@ -474,6 +487,23 @@ public partial class ReactiveList<T>
         catch (Exception ex)
         {
             failure ??= ex;
+        }
+
+        var versioned = Volatile.Read(ref _versionedPipeline);
+        if (versioned is not null)
+        {
+            try
+            {
+                versioned.OnCompleted();
+            }
+            catch (Exception ex)
+            {
+                failure ??= ex;
+            }
+            finally
+            {
+                versioned.Dispose();
+            }
         }
     }
 

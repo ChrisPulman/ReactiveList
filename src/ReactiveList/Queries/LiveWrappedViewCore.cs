@@ -21,18 +21,21 @@ internal sealed class LiveWrappedViewCore<T> : ILiveViewCore<T>
 
     /// <summary>Initializes a new instance of the <see cref="LiveWrappedViewCore{T}"/> class.</summary>
     /// <param name="items">The wrapped view's items.</param>
+    /// <param name="storage">The wrapped view's synchronized storage.</param>
     /// <param name="collection">The wrapped view as a collection-change source.</param>
     /// <param name="properties">The wrapped view as a property-change source.</param>
     /// <param name="refresh">Rebuilds the view, or <see langword="null"/> when the view always stays exact.</param>
     /// <param name="view">The wrapped view.</param>
     internal LiveWrappedViewCore(
         ReadOnlyObservableCollection<T> items,
+        BatchObservableCollection<T> storage,
         INotifyCollectionChanged collection,
         INotifyPropertyChanged properties,
         Action? refresh,
         IDisposable view)
     {
         Items = items;
+        Storage = storage;
         _refresh = refresh;
         _view = view;
         CollectionChanges = LiveEventObservables.Collection(collection);
@@ -41,6 +44,9 @@ internal sealed class LiveWrappedViewCore<T> : ILiveViewCore<T>
 
     /// <inheritdoc/>
     public ReadOnlyObservableCollection<T> Items { get; }
+
+    /// <inheritdoc/>
+    public BatchObservableCollection<T> Storage { get; }
 
     /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }

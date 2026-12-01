@@ -24,14 +24,60 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <summary>The cached reset notification.</summary>
     private static readonly NotifyCollectionChangedEventArgs ResetArgs = new(NotifyCollectionChangedAction.Reset);
 
+    /// <summary>Serializes reads with storage writes for facades that publish snapshots.</summary>
+    private readonly Lock? _readGate;
+
+    /// <summary>The captured array, if the current contents have been enumerated.</summary>
+    private T[]? _readSnapshot;
+
     /// <summary>Whether changes are applied without notifications until <see cref="EndBatch"/>.</summary>
     private bool _quiet;
 
     /// <summary>Whether a change was applied while quiet.</summary>
     private bool _changedWhileQuiet;
 
+    /// <summary>Initializes a new instance of the <see cref="BatchObservableCollection{T}"/> class.</summary>
+    internal BatchObservableCollection()
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="BatchObservableCollection{T}"/> class.</summary>
+    /// <param name="synchronizeReads">Whether the facade can read from other threads.</param>
+    internal BatchObservableCollection(bool synchronizeReads) => _readGate = synchronizeReads ? new() : null;
+
     /// <summary>Gets or sets the batch size above which a batch raises one reset instead of one notification per change.</summary>
     internal int ResetLimit { get; set; } = int.MaxValue;
+
+    /// <summary>Copies the items as they exist at one point in time.</summary>
+    /// <returns>The copied items.</returns>
+    internal T[] CopySnapshot()
+    {
+        lock (_readGate!)
+        {
+            return _readSnapshot ??= [.. Items];
+        }
+    }
+
+    /// <summary>Reads the number of stored items independently of the dispatcher.</summary>
+    /// <returns>The number of items.</returns>
+    internal int ReadCount()
+    {
+        lock (_readGate!)
+        {
+            return Items.Count;
+        }
+    }
+
+    /// <summary>Reads one stored item independently of the dispatcher.</summary>
+    /// <param name="index">The index of the item.</param>
+    /// <returns>The item at the index.</returns>
+    internal T ReadAt(int index)
+    {
+        lock (_readGate!)
+        {
+            return Items[index];
+        }
+    }
 
     /// <summary>Starts applying one batch of changes, silently when the batch is larger than <see cref="ResetLimit"/>.</summary>
     /// <param name="size">The number of items in the batch.</param>
@@ -103,20 +149,45 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     internal void ReplaceAll(List<T> items)
     {
         CheckReentrancy();
-        Items.Clear();
-        for (var i = 0; i < items.Count; i++)
+        if (_readGate is not null)
         {
-            Items.Add(items[i]);
+            lock (_readGate)
+            {
+                _readSnapshot = null;
+                ReplaceStorage(items);
+            }
+        }
+        else
+        {
+            ReplaceStorage(items);
         }
 
-        OnPropertyChanged(CountChangedArgs);
-        OnPropertyChanged(IndexerChangedArgs);
-        OnCollectionChanged(ResetArgs);
+        ReportStorageChange(ResetArgs, countChanged: true);
     }
 
     /// <inheritdoc/>
     protected override void InsertItem(int index, T item)
     {
+        if (_readGate is not null)
+        {
+            // The base mutation raises events inline. Change only storage under the gate and notify after releasing it.
+            CheckReentrancy();
+            lock (_readGate)
+            {
+                Items.Insert(index, item);
+                _readSnapshot = null;
+            }
+
+            if (!_quiet)
+            {
+                ReportStorageChange(new(NotifyCollectionChangedAction.Add, item, index), countChanged: true);
+                return;
+            }
+
+            _changedWhileQuiet = true;
+            return;
+        }
+
         if (!_quiet)
         {
             base.InsertItem(index, item);
@@ -130,6 +201,27 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <inheritdoc/>
     protected override void RemoveItem(int index)
     {
+        if (_readGate is not null)
+        {
+            CheckReentrancy();
+            T removed;
+            lock (_readGate)
+            {
+                removed = Items[index];
+                Items.RemoveAt(index);
+                _readSnapshot = null;
+            }
+
+            if (!_quiet)
+            {
+                ReportStorageChange(new(NotifyCollectionChangedAction.Remove, removed, index), countChanged: true);
+                return;
+            }
+
+            _changedWhileQuiet = true;
+            return;
+        }
+
         if (!_quiet)
         {
             base.RemoveItem(index);
@@ -143,6 +235,27 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <inheritdoc/>
     protected override void SetItem(int index, T item)
     {
+        if (_readGate is not null)
+        {
+            CheckReentrancy();
+            T previous;
+            lock (_readGate)
+            {
+                previous = Items[index];
+                Items[index] = item;
+                _readSnapshot = null;
+            }
+
+            if (!_quiet)
+            {
+                ReportStorageChange(new(NotifyCollectionChangedAction.Replace, item, previous, index), countChanged: false);
+                return;
+            }
+
+            _changedWhileQuiet = true;
+            return;
+        }
+
         if (!_quiet)
         {
             base.SetItem(index, item);
@@ -156,6 +269,28 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <inheritdoc/>
     protected override void MoveItem(int oldIndex, int newIndex)
     {
+        if (_readGate is not null)
+        {
+            CheckReentrancy();
+            T moved;
+            lock (_readGate)
+            {
+                moved = Items[oldIndex];
+                _readSnapshot = null;
+                Items.RemoveAt(oldIndex);
+                Items.Insert(newIndex, moved);
+            }
+
+            if (!_quiet)
+            {
+                ReportStorageChange(new(NotifyCollectionChangedAction.Move, moved, newIndex, oldIndex), countChanged: false);
+                return;
+            }
+
+            _changedWhileQuiet = true;
+            return;
+        }
+
         if (!_quiet)
         {
             base.MoveItem(oldIndex, newIndex);
@@ -171,6 +306,25 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <inheritdoc/>
     protected override void ClearItems()
     {
+        if (_readGate is not null)
+        {
+            CheckReentrancy();
+            lock (_readGate)
+            {
+                Items.Clear();
+                _readSnapshot = null;
+            }
+
+            if (!_quiet)
+            {
+                ReportStorageChange(ResetArgs, countChanged: true);
+                return;
+            }
+
+            _changedWhileQuiet = true;
+            return;
+        }
+
         if (!_quiet)
         {
             base.ClearItems();
@@ -179,5 +333,30 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
 
         Items.Clear();
         _changedWhileQuiet = true;
+    }
+
+    /// <summary>Replaces the underlying items without raising events.</summary>
+    /// <param name="items">The replacement items.</param>
+    private void ReplaceStorage(List<T> items)
+    {
+        Items.Clear();
+        for (var i = 0; i < items.Count; i++)
+        {
+            Items.Add(items[i]);
+        }
+    }
+
+    /// <summary>Publishes a storage mutation after releasing the read lock.</summary>
+    /// <param name="args">The change event.</param>
+    /// <param name="countChanged">Whether to report that the count changed.</param>
+    private void ReportStorageChange(NotifyCollectionChangedEventArgs args, bool countChanged)
+    {
+        if (countChanged)
+        {
+            OnPropertyChanged(CountChangedArgs);
+        }
+
+        OnPropertyChanged(IndexerChangedArgs);
+        OnCollectionChanged(args);
     }
 }

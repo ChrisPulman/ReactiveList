@@ -59,6 +59,19 @@ public sealed class ViewChangeBufferTests
         await Assert.That(buffer.Items).IsEquivalentTo([FirstItem], CollectionOrdering.Matching);
     }
 
+    /// <summary>Verifies that removing a range does not remove an equal occurrence at a different index.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task BatchRemoved_WithPosition_RemovesTheNamedOccurrence()
+    {
+        using ReactiveList<string> source = [FirstItem, SecondItem, FirstItem];
+        using var view = new FilteredReactiveView<string>(source, static _ => true, Sequencer.Immediate, TimeSpan.Zero);
+
+        source.RemoveRange(ReplacementValue, 1);
+
+        await Assert.That(view.Items).IsEquivalentTo(_initialItems, CollectionOrdering.Matching);
+    }
+
     /// <summary>Verifies updates replace the previous occurrence and updates without it reset the mirror.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -137,7 +150,7 @@ public sealed class ViewChangeBufferTests
     [Test]
     public async Task VerifyAtHead_BatchWithWrongIndex_RepairsMirror()
     {
-        using var source = new ReactiveList<string>(_initialItems);
+        using var source = new LiveQueryCountingList<string>(new(_initialItems));
         var buffer = new ViewChangeBuffer<string>(source);
         var sink = new RecordingMirrorSink<string>();
         source.AddRange([MissingItem]);

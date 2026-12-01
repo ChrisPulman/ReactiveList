@@ -66,16 +66,17 @@ where T : notnull
     /// <param name="throttle">The coalescing window for incoming notifications.</param>
     /// <param name="scheduler">The scheduler on which notifications are applied.</param>
     /// <param name="sameEntry">Tells whether two items are the same source entry, for keyed sources whose updates do not name the replaced item.</param>
+    /// <param name="synchronizeReads">Whether the facade reads the collection independently of the dispatcher.</param>
 #if NET8_0_OR_GREATER
-    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, in TimeSpan throttle, ISequencer scheduler, Func<T, T, bool>? sameEntry = null)
+    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, in TimeSpan throttle, ISequencer scheduler, Func<T, T, bool>? sameEntry = null, bool synchronizeReads = false)
 #else
-    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, TimeSpan throttle, ISequencer scheduler, Func<T, T, bool>? sameEntry = null)
+    internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, TimeSpan throttle, ISequencer scheduler, Func<T, T, bool>? sameEntry = null, bool synchronizeReads = false)
 #endif
     {
         ArgumentExceptionHelper.ThrowIfNull(source);
         ArgumentExceptionHelper.ThrowIfNull(filter);
 
-        _projection = new(source, static item => item, ViewSourceRules.Create(source, filter, sameEntry), ItemsPropertyName);
+        _projection = new(source, static item => item, ViewSourceRules.Create(source, filter, sameEntry), ItemsPropertyName, synchronizeReads);
         Items = _projection.Items;
         _projection.StartFromSource(source.Stream, throttle, scheduler);
     }
@@ -105,6 +106,9 @@ where T : notnull
     /// <remarks>The collection reflects changes to the underlying data source and notifies observers of any
     /// modifications. Items cannot be added to or removed from this collection directly.</remarks>
     public ReadOnlyObservableCollection<T> Items { get; }
+
+    /// <summary>Gets the underlying storage for the live-query facade.</summary>
+    internal BatchObservableCollection<T> Storage => _projection.Target;
 
     /// <summary>Gets how many times the view rebuilt itself from its source instead of applying a notification.</summary>
     internal int ResyncCount => _projection.ResyncCount;

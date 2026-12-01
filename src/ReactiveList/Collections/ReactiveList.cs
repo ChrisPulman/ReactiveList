@@ -23,7 +23,7 @@ namespace ReactiveList.Collections;
 /// </remarks>
 [Serializable]
 [DebuggerDisplay("Count = {Count}")]
-public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceWithOptions
+public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceWithOptions, IVersionedSnapshotSource<T>
     where T : notnull
 {
     /// <summary>The largest number of requested items matched by scanning instead of hashing.</summary>
@@ -130,6 +130,16 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         // An existing snapshot is immutable and already describes the latest committed contents, so copying it needs no lock.
         var snapshot = Volatile.Read(ref _snapshot);
         return snapshot is null ? ToArraySlow() : (T[])snapshot.Clone();
+    }
+
+    /// <inheritdoc/>
+    public T[] CopyVersioned(out long version)
+    {
+        lock (SynchronizationLock)
+        {
+            version = _version;
+            return _internalList.ToArray();
+        }
     }
 
     /// <summary>Adds a range of items from a <see cref="ReadOnlySpan{T}"/>.</summary>
@@ -536,7 +546,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
             }
 
             removedCount = removed.Length;
-            change = CreateRemovedRange(removed, -1);
+            change = CreateRemovedRange(removed, -1) with { IsPredicateRemoval = true };
             owner = Publish(in change);
         }
 

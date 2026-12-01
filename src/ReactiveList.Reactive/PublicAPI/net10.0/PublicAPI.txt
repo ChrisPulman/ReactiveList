@@ -562,7 +562,7 @@ namespace ReactiveList.Reactive.Collections
     }
     [System.Diagnostics.DebuggerDisplay("Count = {Count}")]
     [System.Serializable]
-    public sealed class ReactiveList<T> : ReactiveList.Reactive.Collections.IReactiveList<T>, ReactiveList.Reactive.Collections.IReactiveSourceWithOptions where T : notnull
+    public sealed class ReactiveList<T> : ReactiveList.Reactive.Collections.IReactiveList<T>, ReactiveList.Reactive.Collections.IReactiveSourceWithOptions, ReactiveList.Reactive.Collections.IVersionedSnapshotSource<T> where T : notnull
     {
         public ReactiveList() { }
         public ReactiveList(System.Collections.Generic.IEnumerable<T> items) { }
@@ -585,6 +585,7 @@ namespace ReactiveList.Reactive.Collections
         public object SyncRoot { get; }
         object? this[int index] { get; set; }
         public long Version { get; }
+        public System.IObservable<ReactiveList.Reactive.Collections.VersionedNotification<T>> VersionedStream { get; }
         public T this[int index] { get; set; }
         public event System.Collections.Specialized.NotifyCollectionChangedEventHandler? CollectionChanged;
         public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
@@ -608,6 +609,7 @@ namespace ReactiveList.Reactive.Collections
         public void CopyTo(System.Span<T> destination) { }
         public void CopyTo(System.Array array, int index) { }
         public void CopyTo(T[] array, int arrayIndex) { }
+        public T[] CopyVersioned(out long version) { }
         public ReactiveList.Reactive.Collections.NotificationDeferral DeferNotifications() { }
         public void Dispose() { }
         public void Edit(System.Action<ReactiveList.Reactive.Core.IEditableList<T>> editAction) { }

@@ -69,6 +69,9 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
     public ReadOnlyObservableCollection<T> Items => _sequence.Items;
 
     /// <inheritdoc/>
+    public BatchObservableCollection<T> Storage => _sequence.Target;
+
+    /// <inheritdoc/>
     public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges =>
         FacadeNotificationHelper.ObserveCollectionChanges(_sequence.Target);
 

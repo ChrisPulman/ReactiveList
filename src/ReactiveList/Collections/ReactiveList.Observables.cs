@@ -43,6 +43,14 @@ public partial class ReactiveList<T>
     [NonSerialized]
     private IObservable<CacheNotify<T>>? _streamObservable;
 
+    /// <summary>The lazily created signal that publishes each mutation with its committed version.</summary>
+    [NonSerialized]
+    private Signal<VersionedNotification<T>>? _versionedPipeline;
+
+    /// <summary>The lazily created observable for the versioned signal.</summary>
+    [NonSerialized]
+    private IObservable<VersionedNotification<T>>? _versionedObservable;
+
     /// <summary>The lazily created mirror of the contents.</summary>
     [NonSerialized]
     private RangeObservableCollection<T>? _itemsMirror;
@@ -128,6 +136,10 @@ public partial class ReactiveList<T>
     /// changes were committed. Batch notifications share an immutable array and need no disposal.
     /// </remarks>
     public IObservable<CacheNotify<T>> Stream => Volatile.Read(ref _streamObservable) ?? CreateStreamObservable();
+
+    /// <inheritdoc/>
+    public IObservable<VersionedNotification<T>> VersionedStream =>
+        Volatile.Read(ref _versionedObservable) ?? CreateVersionedStreamObservable();
 
     /// <summary>Subscribes the specified observer to the CurrentItems.</summary>
     /// <param name="observer">The observer.</param>
@@ -313,55 +325,25 @@ public partial class ReactiveList<T>
         }
     }
 
-    /// <summary>Emits the batch notifications of a change.</summary>
-    /// <param name="pipeline">The stream signal.</param>
-    /// <param name="change">The change.</param>
-    private static void EmitStreamBatches(Signal<CacheNotify<T>> pipeline, in ListChange<T> change)
+    /// <summary>Creates the notification for a change that can be delivered directly on either stream.</summary>
+    /// <param name="change">The committed change.</param>
+    /// <returns>The notification, or <see langword="null"/> when the change is not represented by a single notification.</returns>
+    private static CacheNotify<T>? CreateStreamNotification(in ListChange<T> change) => change.Kind switch
     {
-        switch (change.Kind)
-        {
-            case ListChangeKind.AddedRange:
-            {
-                EmitBatch(pipeline, CacheAction.BatchAdded, change.Added!, change.Index);
-                break;
-            }
-
-            case ListChangeKind.RemovedRange:
-            {
-                EmitBatch(pipeline, CacheAction.BatchRemoved, change.Removed!, change.Index);
-                break;
-            }
-
-            case ListChangeKind.Cleared:
-            {
-                EmitBatch(pipeline, CacheAction.Cleared, change.Removed!, -1);
-                break;
-            }
-
-            case ListChangeKind.Replaced:
-            {
-                EmitRewrite(pipeline, change.Removed!, change.Added!);
-                break;
-            }
-
-            case ListChangeKind.Edited when change.Before is not null && change.Snapshot is not null:
-            {
-                EmitRewrite(pipeline, change.Before, change.Snapshot);
-                break;
-            }
-
-            case ListChangeKind.Deferred when change.Snapshot is { } snapshot:
-            {
-                pipeline.OnNext(new(CacheAction.Reset, default, new(snapshot, snapshot.Length, ReturnToPool: false)));
-                break;
-            }
-
-            default:
-            {
-                break;
-            }
-        }
-    }
+        ListChangeKind.Added => new(CacheAction.Added, change.Item, null, change.Index),
+        ListChangeKind.Removed => new(CacheAction.Removed, change.Item, null, change.Index),
+        ListChangeKind.Updated => new(CacheAction.Updated, change.Item, null, change.Index, change.Index, change.Previous),
+        ListChangeKind.Moved => new(CacheAction.Moved, change.Item, null, change.Index, change.PreviousIndex),
+        ListChangeKind.AddedRange when change.Added is { Length: > 0 } added =>
+            new(CacheAction.BatchAdded, default, new(added, added.Length, ReturnToPool: false), change.Index),
+        ListChangeKind.RemovedRange when change.Removed is { Length: > 0 } removed =>
+            new(CacheAction.BatchRemoved, default, new(removed, removed.Length, ReturnToPool: false), change.Index),
+        ListChangeKind.Cleared when change.Removed is { Length: > 0 } cleared =>
+            new(CacheAction.Cleared, default, new(cleared, cleared.Length, ReturnToPool: false), -1),
+        ListChangeKind.Deferred when change.Snapshot is { } snapshot =>
+            new(CacheAction.Reset, default, new(snapshot, snapshot.Length, ReturnToPool: false)),
+        _ => null
+    };
 
     /// <summary>Emits a change that rewrites the whole contents as a clear followed by one batch with every new item.</summary>
     /// <param name="pipeline">The stream signal.</param>
@@ -419,43 +401,45 @@ public partial class ReactiveList<T>
     /// <param name="change">The change.</param>
     private void EmitStream(in ListChange<T> change)
     {
-        var pipeline = Volatile.Read(ref _streamPipeline);
-        if (pipeline is null || !pipeline.HasObservers)
+        if (Volatile.Read(ref _streamPipeline) is not { HasObservers: true } pipeline)
         {
             return;
         }
 
-        switch (change.Kind)
+        if (change.Kind == ListChangeKind.Replaced)
         {
-            case ListChangeKind.Added:
-            {
-                pipeline.OnNext(new(CacheAction.Added, change.Item, null, change.Index));
-                break;
-            }
+            EmitRewrite(pipeline, change.Removed!, change.Added!);
+        }
+        else if (change.Kind == ListChangeKind.Edited && change.Before is { } before && change.Snapshot is { } after)
+        {
+            EmitRewrite(pipeline, before, after);
+        }
+        else if (CreateStreamNotification(in change) is { } notification)
+        {
+            pipeline.OnNext(notification);
+        }
+    }
 
-            case ListChangeKind.Removed:
-            {
-                pipeline.OnNext(new(CacheAction.Removed, change.Item, null, change.Index));
-                break;
-            }
+    /// <summary>Emits at most one notification for the version produced by a mutation.</summary>
+    /// <param name="change">The committed change.</param>
+    private void EmitVersionedStream(in ListChange<T> change)
+    {
+        if (Volatile.Read(ref _versionedPipeline) is not { HasObservers: true } pipeline)
+        {
+            return;
+        }
 
-            case ListChangeKind.Updated:
-            {
-                pipeline.OnNext(new(CacheAction.Updated, change.Item, null, change.Index, change.Index, change.Previous));
-                break;
-            }
-
-            case ListChangeKind.Moved:
-            {
-                pipeline.OnNext(new(CacheAction.Moved, change.Item, null, change.Index, change.PreviousIndex));
-                break;
-            }
-
-            default:
-            {
-                EmitStreamBatches(pipeline, in change);
-                break;
-            }
+        // A predicate can remove later occurrences of items that also occur earlier in the list.
+        var notification = change.Kind switch
+        {
+            ListChangeKind.Replaced or ListChangeKind.Edited => new(CacheAction.Reset, default, null),
+            ListChangeKind.RemovedRange when change.IsPredicateRemoval => new(CacheAction.Reset, default, null),
+            ListChangeKind.Deferred when change.Snapshot is null => new(CacheAction.Reset, default, null),
+            _ => CreateStreamNotification(in change)
+        };
+        if (notification is not null)
+        {
+            pipeline.OnNext(new(notification, change.Sequence));
         }
     }
 
@@ -504,22 +488,54 @@ public partial class ReactiveList<T>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private IObservable<CacheNotify<T>> CreateStreamObservable()
     {
-        var created = EnsureStreamPipeline().AsObservable();
+        var created = EnsureStreamPipeline(ref _streamPipeline).AsObservable();
         return Interlocked.CompareExchange(ref _streamObservable, created, null) ?? created;
     }
 
-    /// <summary>Gets the stream signal, creating it on first use.</summary>
-    /// <returns>The signal.</returns>
-    private Signal<CacheNotify<T>> EnsureStreamPipeline()
+    /// <summary>Creates the observable that attaches subscribers to the versioned signal.</summary>
+    /// <returns>The observable.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private IObservable<VersionedNotification<T>> CreateVersionedStreamObservable()
     {
-        var existing = Volatile.Read(ref _streamPipeline);
+        var created = Signal.Create<VersionedNotification<T>>(SubscribeVersioned);
+        return Interlocked.CompareExchange(ref _versionedObservable, created, null) ?? created;
+    }
+
+    /// <summary>Attaches a subscriber or completes it when the list has been disposed.</summary>
+    /// <param name="observer">The subscriber.</param>
+    /// <returns>The subscription.</returns>
+    private IDisposable SubscribeVersioned(IObserver<VersionedNotification<T>> observer)
+    {
+        if (!IsDisposed)
+        {
+            try
+            {
+                return EnsureStreamPipeline(ref _versionedPipeline).Subscribe(observer);
+            }
+            catch (ObjectDisposedException) when (IsDisposed)
+            {
+                // Disposal completed the signal before the subscriber could attach.
+            }
+        }
+
+        observer.OnCompleted();
+        return Scope.Empty;
+    }
+
+    /// <summary>Gets a stream signal, creating it on first use.</summary>
+    /// <typeparam name="TMessage">The notification type.</typeparam>
+    /// <param name="pipeline">The signal field.</param>
+    /// <returns>The signal.</returns>
+    private Signal<TMessage> EnsureStreamPipeline<TMessage>(ref Signal<TMessage>? pipeline)
+    {
+        var existing = Volatile.Read(ref pipeline);
         if (existing is not null)
         {
             return existing;
         }
 
-        var created = new Signal<CacheNotify<T>>();
-        existing = Interlocked.CompareExchange(ref _streamPipeline, created, null);
+        var created = new Signal<TMessage>();
+        existing = Interlocked.CompareExchange(ref pipeline, created, null);
         if (existing is not null)
         {
             created.Dispose();

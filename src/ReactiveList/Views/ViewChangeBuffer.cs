@@ -449,6 +449,12 @@ internal sealed class ViewChangeBuffer<T>
             return false;
         }
 
+        var start = notification.CurrentIndex;
+        if (start >= 0 && !MatchesRemovalRange(start, batch))
+        {
+            return false;
+        }
+
         var ambiguous = false;
         sink.BatchStarted(batch.Count);
         try
@@ -456,14 +462,14 @@ internal sealed class ViewChangeBuffer<T>
             for (var i = 0; i < batch.Count; i++)
             {
                 var item = batch.Items[i];
-                var index = ItemComparison.FindIndex(Items, item);
+                var index = start >= 0 ? start : ItemComparison.FindIndex(Items, item);
                 if (index < 0)
                 {
                     return false;
                 }
 
-                // The notification does not say which of several equal items left, so their order needs a full comparison.
-                ambiguous |= HasAnotherOccurrence(index, item);
+                // Legacy notifications without positions may have removed a later equal item.
+                ambiguous |= !_versioned && start < 0 && HasAnotherOccurrence(index, item);
                 Items.RemoveAt(index);
                 sink.ItemRemoved(index, item);
             }
@@ -475,6 +481,28 @@ internal sealed class ViewChangeBuffer<T>
 
         MarkUnverified(0, 0);
         _verifyFull |= ambiguous;
+        return true;
+    }
+
+    /// <summary>Checks that a positional removal matches the mirror before publishing any changes.</summary>
+    /// <param name="start">The first item to remove.</param>
+    /// <param name="batch">The expected removed items.</param>
+    /// <returns>Whether all items match at their original positions.</returns>
+    private bool MatchesRemovalRange(int start, PooledBatch<T> batch)
+    {
+        if (start > Items.Count - batch.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < batch.Count; i++)
+        {
+            if (!ItemComparison.SameItem(Items[start + i], batch.Items[i]))
+            {
+                return false;
+            }
+        }
+
         return true;
     }
 
@@ -505,6 +533,11 @@ internal sealed class ViewChangeBuffer<T>
     /// <param name="length">The number of items inserted, or zero for a removal.</param>
     private void MarkUnverified(int start, int length)
     {
+        if (_versioned)
+        {
+            return;
+        }
+
         _verifyFull = _verifyPending;
         _verifyPending = true;
         _verifyStart = start;

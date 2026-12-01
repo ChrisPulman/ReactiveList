@@ -98,12 +98,14 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="applyQueued">Applies work queued by the owner, or <see langword="null"/>.</param>
     /// <param name="hasQueued">Reports whether the owner has queued work, or <see langword="null"/>.</param>
+    /// <param name="coverSubscriptionGap">Whether to reconcile a source that could not be subscribed before its initial copy.</param>
     internal void Start(
         IViewMirrorSink<T> sink,
         TimeSpan throttle,
         ISequencer scheduler,
         Func<bool>? applyQueued = null,
-        Func<bool>? hasQueued = null)
+        Func<bool>? hasQueued = null,
+        bool coverSubscriptionGap = false)
     {
         ArgumentExceptionHelper.ThrowIfNull(sink);
         ArgumentExceptionHelper.ThrowIfNull(scheduler);
@@ -123,6 +125,10 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         }
 
         _disposables.Add(_source.Stream.Subscribe(OnSourceNotification));
+        if (coverSubscriptionGap)
+        {
+            Refresh();
+        }
     }
 
     /// <summary>Rebuilds the sink from the live source on the calling thread.</summary>
