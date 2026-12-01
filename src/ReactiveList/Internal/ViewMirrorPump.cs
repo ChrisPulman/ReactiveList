@@ -218,30 +218,20 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             return false;
         }
 
-        var changed = false;
-        do
+        var changed = _applyQueued?.Invoke() == true;
+        if (Interlocked.Exchange(ref _resetRequested, 0) != 0)
         {
-            if (_applyQueued?.Invoke() == true)
-            {
-                changed = true;
-            }
-
-            if (Interlocked.Exchange(ref _resetRequested, 0) != 0)
-            {
-                Buffer.Reset();
-                sink.MirrorReset();
-                changed = true;
-            }
-
-            while (!IsDisposed && Buffer.ApplyNext(sink))
-            {
-                changed = true;
-            }
-
-            Buffer.VerifyAtHead(sink);
+            Buffer.Reset();
+            sink.MirrorReset();
+            changed = true;
         }
-        while (!IsDisposed && HasWork());
 
+        while (!IsDisposed && Buffer.ApplyNext(sink))
+        {
+            changed = true;
+        }
+
+        Buffer.VerifyAtHead(sink);
         return changed;
     }
 }

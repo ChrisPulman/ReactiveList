@@ -234,6 +234,11 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     /// <returns>The index, or -1.</returns>
     private static int IndexIn(GroupSlot<TKey, T> slot, T item)
     {
+        if (typeof(T).IsValueType)
+        {
+            return slot.Items.IndexOf(item);
+        }
+
         for (var i = 0; i < slot.Items.Count; i++)
         {
             if (ItemComparison.SameItem(slot.Items[i], item))
