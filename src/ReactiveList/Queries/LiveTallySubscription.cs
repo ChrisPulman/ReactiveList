@@ -237,22 +237,41 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
             return;
         }
 
-        if (!_source.IsDisposed)
+        if (!_source.IsDisposed && TryReadValue(out var value))
         {
-            if (_read is not null)
-            {
-                Report(_read());
-            }
-            else
-            {
-                Tally();
-                Report(_project(_count));
-            }
+            Report(value);
         }
 
         if (Volatile.Read(ref _completed) != 0)
         {
             Terminate();
+        }
+    }
+
+    /// <summary>Reads the current result unless the source shuts down during the read.</summary>
+    /// <param name="value">The result of a successful read.</param>
+    /// <returns>Whether a value was read.</returns>
+    private bool TryReadValue([MaybeNullWhen(false)] out TOut value)
+    {
+        try
+        {
+            if (_read is not null)
+            {
+                value = _read();
+            }
+            else
+            {
+                Tally();
+                value = _project(_count);
+            }
+
+            return true;
+        }
+        catch (ObjectDisposedException) when (_source.IsDisposed)
+        {
+            // Disposal can win after the initial check. The source stream still delivers its terminal signal.
+            value = default;
+            return false;
         }
     }
 

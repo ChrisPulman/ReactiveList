@@ -130,7 +130,9 @@ public class LiveQueryStateTests
             await Assert.That(filtered.HasConsecutiveDuplicates()).IsFalse();
 
             dictionary.Dispose();
-            await TestWaitHelpers.WaitUntilAsync(() => count.Completed && value.Completed && filtered.Completed);
+            await TestWaitHelpers.WaitUntilAsync(() => (count.Completed && value.Completed && filtered.Completed)
+                || (count.Error ?? value.Error ?? filtered.Error) is not null);
+            await Assert.That(count.Error ?? value.Error ?? filtered.Error).IsNull();
         }
     }
 
@@ -159,6 +161,20 @@ public class LiveQueryStateTests
         using var subscription = list.Live.Count().Subscribe(recorder);
 
         await TestWaitHelpers.WaitUntilAsync(() => recorder.Completed);
+    }
+
+    /// <summary>A source disposed during a keyed read completes the state stream without an error.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DictionaryDisposedDuringLookup_StateStreamCompletes()
+    {
+        using var dictionary = new QuaternaryDictionary<DisposingLookupKey, int>();
+        var recorder = new LiveQueryRecorder<LiveValue<int>>();
+        using var subscription = dictionary.Live.ObserveValue(new(dictionary.Dispose)).Subscribe(recorder);
+
+        await TestWaitHelpers.WaitUntilAsync(() => recorder.Completed || recorder.Error is not null);
+        await Assert.That(recorder.Error).IsNull();
+        await Assert.That(recorder.Values).IsEmpty();
     }
 
     /// <summary>Tells whether every list state stream shows the LINQ answer.</summary>
@@ -247,6 +263,18 @@ public class LiveQueryStateTests
         if (any.HasConsecutiveDuplicates() || anyWhere.HasConsecutiveDuplicates() || contains.HasConsecutiveDuplicates())
         {
             throw new InvalidOperationException("A boolean stream repeated a value.");
+        }
+    }
+
+    /// <summary>Disposes the source after the query's disposal check and before the lookup takes a shard lock.</summary>
+    /// <param name="DisposeSource">Disposes the dictionary being read.</param>
+    private sealed record DisposingLookupKey(Action DisposeSource)
+    {
+        /// <inheritdoc/>
+        public override int GetHashCode()
+        {
+            DisposeSource();
+            return 0;
         }
     }
 }
