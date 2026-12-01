@@ -17,6 +17,12 @@ public partial class ReactiveList<T>
     /// <summary>The number of locked indexer reads without a mutation after which a snapshot is built for lock-free reads.</summary>
     private const int SnapshotAfterReads = 3;
 
+    /// <summary>The delivery-state bit that is set while a thread delivers notifications.</summary>
+    private const int DrainingBit = 1;
+
+    /// <summary>The amount a queued change adds to the delivery state.</summary>
+    private const int QueuedStep = 2;
+
     /// <summary>The cached property-change arguments for count updates.</summary>
     private static readonly PropertyChangedEventArgs CountPropertyChangedEventArgs = new(nameof(Count));
 
@@ -44,11 +50,11 @@ public partial class ReactiveList<T>
 
     /// <summary>The last change that replaced the added and removed history; guarded by the list lock.</summary>
     [NonSerialized]
-    private ListChange<T> _historyAddedRemoved;
+    private ListHistory<T> _historyAddedRemoved;
 
     /// <summary>The last change that replaced the changed history; guarded by the list lock.</summary>
     [NonSerialized]
-    private ListChange<T> _historyChanged;
+    private ListHistory<T> _historyChanged;
 
     /// <summary>The monotonically increasing collection version.</summary>
     [NonSerialized]
@@ -62,9 +68,12 @@ public partial class ReactiveList<T>
     [NonSerialized]
     private int _disposed;
 
-    /// <summary>Whether a thread is delivering notifications; guarded by the list lock.</summary>
+    /// <summary>
+    /// The delivery state: <see cref="DrainingBit"/> is set while a thread delivers, and every change queued behind it adds
+    /// <see cref="QueuedStep"/>. Publishers change it under the list lock; the delivering thread releases ownership without the lock.
+    /// </summary>
     [NonSerialized]
-    private bool _draining;
+    private int _drainState;
 
     /// <summary>Whether a user callback is running under the list lock; guarded by the list lock.</summary>
     [NonSerialized]
@@ -235,7 +244,14 @@ public partial class ReactiveList<T>
     /// <param name="added">The new items, which the list owns.</param>
     /// <param name="removed">The old items.</param>
     /// <returns>The change.</returns>
-    private ListChange<T> CreateReplaced(T[] added, T[] removed) => new(ListChangeKind.Replaced, Touch(), default, default, added, removed, -1, -1, MirrorSnapshot());
+    private ListChange<T> CreateReplaced(T[] added, T[] removed)
+    {
+        var sequence = Touch();
+
+        // The list now holds exactly the array it owns, so that array is also the shared snapshot and no second copy is needed.
+        Volatile.Write(ref _snapshot, added);
+        return new(ListChangeKind.Replaced, sequence, default, default, added, removed, -1, -1, MirrorSnapshot());
+    }
 
     /// <summary>Describes the net effect of an edit.</summary>
     /// <param name="before">The contents before the edit.</param>
@@ -266,12 +282,12 @@ public partial class ReactiveList<T>
 
         if (change.AffectsAddedAndRemoved)
         {
-            _historyAddedRemoved = change.WithoutSnapshots();
+            _historyAddedRemoved.Record(in change);
         }
 
         if (change.AffectsChanged)
         {
-            _historyChanged = change.WithoutSnapshots();
+            _historyChanged.Record(in change);
         }
 
         if (HasConsumers())
@@ -292,14 +308,97 @@ public partial class ReactiveList<T>
     /// <returns><see langword="true"/> when the caller became the delivering thread.</returns>
     private bool BeginDrainOrQueue(in ListChange<T> change)
     {
-        if (_draining)
+        var state = Volatile.Read(ref _drainState);
+        if (state == 0)
         {
-            (_pending ??= new()).Enqueue(change);
+            // Only a publisher moves the state away from zero and publishers hold the list lock, so no other thread can change it here.
+            Volatile.Write(ref _drainState, DrainingBit);
+            return true;
+        }
+
+        return QueueBehindDelivery(in change, state);
+    }
+
+    /// <summary>Queues a change for the thread that is delivering; call with the list lock held.</summary>
+    /// <param name="change">The change.</param>
+    /// <param name="state">The drain state that was read last, which has the draining bit set.</param>
+    /// <returns><see langword="true"/> when the delivering thread released ownership first and the caller became the delivering thread.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool QueueBehindDelivery(in ListChange<T> change, int state)
+    {
+        // The count goes up before the change is enqueued, so a delivering thread that fails to release ownership always finds it by taking the lock.
+        while (true)
+        {
+            var seen = Interlocked.CompareExchange(ref _drainState, state + QueuedStep, state);
+            if (seen == state)
+            {
+                (_pending ??= new()).Enqueue(change);
+                return false;
+            }
+
+            if (seen == 0)
+            {
+                // The delivering thread released ownership between the read and the exchange, and nothing can claim it while this thread holds the lock.
+                Volatile.Write(ref _drainState, DrainingBit);
+                return true;
+            }
+
+            state = seen;
+        }
+    }
+
+    /// <summary>Releases delivery ownership when nothing is queued, otherwise takes the next queued change.</summary>
+    /// <param name="next">Receives the next change to deliver.</param>
+    /// <returns><see langword="true"/> when the caller must deliver <paramref name="next"/>; <see langword="false"/> when ownership was released.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool TryTakeNext(out ListChange<T> next)
+    {
+        // The state is exactly the draining bit only while nothing is queued, so this releases ownership without taking the lock.
+        if (Interlocked.CompareExchange(ref _drainState, 0, DrainingBit) == DrainingBit)
+        {
+            next = default;
             return false;
         }
 
-        _draining = true;
-        return true;
+        return TakeQueued(out next);
+    }
+
+    /// <summary>Takes the next queued change under the lock, or releases ownership when none is left.</summary>
+    /// <param name="next">Receives the next change to deliver.</param>
+    /// <returns><see langword="true"/> when the caller must deliver <paramref name="next"/>.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private bool TakeQueued(out ListChange<T> next)
+    {
+        do
+        {
+            lock (SynchronizationLock)
+            {
+                if (_pending is { Count: > 0 } pending)
+                {
+                    next = pending.Dequeue();
+                    _ = Interlocked.Add(ref _drainState, -QueuedStep);
+                    return true;
+                }
+            }
+
+            // Disposal can discard the queued changes after the count was seen, so the release can succeed on a later attempt.
+        }
+        while (Interlocked.CompareExchange(ref _drainState, 0, DrainingBit) != DrainingBit);
+
+        next = default;
+        return false;
+    }
+
+    /// <summary>Discards the changes queued behind the delivering thread; call with the list lock held.</summary>
+    private void DiscardQueued()
+    {
+        if (_pending is not { Count: > 0 } pending)
+        {
+            return;
+        }
+
+        _ = Interlocked.Add(ref _drainState, -(pending.Count * QueuedStep));
+        pending.Clear();
     }
 
     /// <summary>Tests whether anything would observe a change; call with the list lock held.</summary>
@@ -330,15 +429,9 @@ public partial class ReactiveList<T>
         while (true)
         {
             Dispatch(in change, ref failure);
-            lock (SynchronizationLock)
+            if (!TryTakeNext(out change))
             {
-                if (_pending is null || _pending.Count == 0)
-                {
-                    _draining = false;
-                    break;
-                }
-
-                change = _pending.Dequeue();
+                break;
             }
         }
 

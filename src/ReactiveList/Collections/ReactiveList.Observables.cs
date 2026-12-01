@@ -646,9 +646,8 @@ public partial class ReactiveList<T>
             }
 
             mirror = new() { AppliedSequence = _version };
-            mirror.ReplaceAll(kind == HistoryKind.Changed
-                ? ChangedItems(in _historyChanged)
-                : HistoryItems(in _historyAddedRemoved, kind));
+            var recorded = kind == HistoryKind.Changed ? _historyChanged.ToChange() : _historyAddedRemoved.ToChange();
+            mirror.ReplaceAll(HistoryItems(in recorded, kind));
             Volatile.Write(ref field, mirror);
             return mirror;
         }

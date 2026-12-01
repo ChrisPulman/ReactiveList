@@ -229,7 +229,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
     /// the same shared snapshot without copying. The snapshot must be treated as read-only.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ReadOnlySpan<T> AsSpan() => AsMemory().Span;
+    public ReadOnlySpan<T> AsSpan() => new(Volatile.Read(ref _snapshot) ?? SnapshotSlow());
 
     /// <summary>Gets a read-only memory region over a snapshot of the items.</summary>
     /// <returns>A read-only memory region over the items as they were when this method ran.</returns>
@@ -693,7 +693,7 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceW
         lock (SynchronizationLock)
         {
             // Changes that were committed but not yet delivered are discarded: nothing is announced once disposal has begun.
-            _pending?.Clear();
+            DiscardQueued();
             _deferralStart = default;
             owner = BeginDrainOrQueue(in change);
         }

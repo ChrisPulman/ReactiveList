@@ -37,13 +37,17 @@ internal readonly record struct ListChange<T>(
     public bool IsPredicateRemoval { get; init; }
 
     /// <summary>Gets a value indicating whether the change replaces the added and removed history.</summary>
-    public bool AffectsAddedAndRemoved => Kind is not (ListChangeKind.Updated or ListChangeKind.Moved or ListChangeKind.None
-        or ListChangeKind.ClearedSilent or ListChangeKind.Refresh or ListChangeKind.Complete);
+    public bool AffectsAddedAndRemoved
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Kind is not (ListChangeKind.Updated or ListChangeKind.Moved or ListChangeKind.None
+            or ListChangeKind.ClearedSilent or ListChangeKind.Refresh or ListChangeKind.Complete);
+    }
 
     /// <summary>Gets a value indicating whether the change replaces the changed history.</summary>
-    public bool AffectsChanged => Kind is not (ListChangeKind.None or ListChangeKind.ClearedSilent or ListChangeKind.Refresh or ListChangeKind.Complete);
-
-    /// <summary>Gets this change without the whole-list snapshots, so keeping it as history does not retain the contents.</summary>
-    /// <returns>The change without snapshots.</returns>
-    internal ListChange<T> WithoutSnapshots() => this with { Snapshot = null, Before = null };
+    public bool AffectsChanged
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Kind is not (ListChangeKind.None or ListChangeKind.ClearedSilent or ListChangeKind.Refresh or ListChangeKind.Complete);
+    }
 }
