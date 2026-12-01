@@ -22,7 +22,7 @@ internal static class LiveQueryModelCheck
     internal static List<LiveQueryOp[]> SampleScripts()
     {
         List<LiveQueryOp[]> scripts = [];
-        ScriptGen.Sample(scripts.Add, iter: Scripts);
+        ScriptGen.Sample(scripts.Add, iter: Scripts, threads: 1);
         return scripts;
     }
 
