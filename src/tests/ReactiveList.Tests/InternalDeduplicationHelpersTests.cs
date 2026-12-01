@@ -218,27 +218,37 @@ public class InternalDeduplicationHelpersTests
     {
         var locks = new[]
         {
-            new ShardLock(),
-            new ShardLock(),
+            new ReaderWriterLockSlim(),
+            new ReaderWriterLockSlim(),
         };
 
-        QuaternaryShardHelpers.EnterAllWriteLocks(locks);
-        QuaternaryShardHelpers.ExitAllWriteLocks(locks);
-        QuaternaryShardHelpers.EnterAllReadLocks(locks);
-        QuaternaryShardHelpers.ExitAllReadLocks(locks);
+        try
+        {
+            QuaternaryShardHelpers.EnterAllWriteLocks(locks);
+            await Assert.That(locks[0].IsWriteLockHeld).IsTrue();
+            await Assert.That(locks[1].IsWriteLockHeld).IsTrue();
+            QuaternaryShardHelpers.ExitAllWriteLocks(locks);
+            await Assert.That(locks[0].IsWriteLockHeld).IsFalse();
+            await Assert.That(locks[1].IsWriteLockHeld).IsFalse();
 
-        int[][] shards = [[1, ValueTwo], [ValueThree]];
-        var lockedCopy = QuaternaryShardHelpers.CollectFromShardsReadLocked<int[], int>(
-            locks,
-            shards,
-            ValueThree,
-            static (shard, dest) => dest.AddRange(shard));
-        var unsafeCopy = QuaternaryShardHelpers.CollectFromShardsUnsafe<int[], int>(
-            shards,
-            ValueThree,
-            static (shard, dest) => dest.AddRange(shard));
-        await Assert.That(lockedCopy).IsEquivalentTo([1, ValueTwo, ValueThree]);
-        await Assert.That(unsafeCopy).IsEquivalentTo([1, ValueTwo, ValueThree]);
+            int[][] shards = [[1, ValueTwo], [ValueThree]];
+            var lockedCopy = QuaternaryShardHelpers.CollectFromShardsReadLocked<int[], int>(
+                locks,
+                shards,
+                ValueThree,
+                static (shard, dest) => dest.AddRange(shard));
+            var unsafeCopy = QuaternaryShardHelpers.CollectFromShardsUnsafe<int[], int>(
+                shards,
+                ValueThree,
+                static (shard, dest) => dest.AddRange(shard));
+            await Assert.That(lockedCopy).IsEquivalentTo([1, ValueTwo, ValueThree]);
+            await Assert.That(unsafeCopy).IsEquivalentTo([1, ValueTwo, ValueThree]);
+        }
+        finally
+        {
+            locks[0].Dispose();
+            locks[1].Dispose();
+        }
 
         var (pooledCount, lastPooledValue) = ExerciseAppendPooled();
         await Assert.That(pooledCount).IsEqualTo(PooledItemCount);
