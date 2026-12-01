@@ -382,7 +382,27 @@ public sealed record Order(int Id, bool IsOpen);
 
 The view uses one subscription to the source for filtering, sorting and the window. `Count`, `Any`, `Contains` and dictionary `ObserveValue` report the current result when you subscribe and emit again only when it changes. `SelectMany` merges one observable per matching item and detaches it when that item leaves the query.
 
-On views that expose `BatchResetLimit`, set it to raise one reset for batches larger than the limit instead of reporting each item separately.
+Query syntax works too, and each clause maps to one operator. A chain of `where`, `orderby`, `Skip`, `Take` and `select` still plans onto one view with one source subscription:
+
+```csharp
+var page = from order in orders.Live
+           where order.IsOpen
+           orderby order.Id descending
+           select order.Id;
+using var ids = page.ToView(Sequencer.Default);
+
+var byStatus = from order in orders.Live
+               orderby order.Id
+               group order.Id by order.IsOpen;
+using var groups = byStatus.ToView(Sequencer.Default);
+```
+
+- **Order:** `OrderBy`, `ThenBy` and their descending forms are stable. Items that tie keep the order of the source. A sharded source has no stable order, so add a final `ThenBy` on a unique key when you need an exact result.
+- **Windows:** `Skip` and `Take` compose as in LINQ, so `Take(10).Skip(2)` exposes the third to the tenth item. Either takes an `IObservable<int>` and the window follows it. The view is empty until each observable emits. Moving a window changes only the items that enter or leave it.
+- **Groups:** groups appear in the order their key first occurs in the query result, as `GroupBy` does in LINQ. Members keep the query order. `GroupBy(key, element)` holds a projected value in each group. A group view can be read from any thread while it changes.
+- **Projections:** `Select` after `OrderBy`, `Skip` or `Take` projects what the window exposes and keeps the order and window. `Where`, `Count`, `Any`, `Contains` and `GroupBy` after such a projection see the projected items.
+
+`LiveView` and `LiveGroupView` expose `BatchResetLimit`, with the same default and meaning as the regular views. Set it to raise one reset for batches larger than the limit, or for a window move larger than the limit, instead of reporting each item separately.
 If a source's items never change in place, initialize it with `Options = new() { ItemsAreImmutable = true }`. Views can then ignore refresh notifications. Replacements are still applied.
 
 Use `DeferNotifications()` on a reactive list or sharded collection to group several writes. Reads see each write as soon as it commits. When the last nested scope closes, the collection publishes one reset whose batch contains the final snapshot. Empty scopes publish nothing.

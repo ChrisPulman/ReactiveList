@@ -146,7 +146,11 @@ public readonly record struct OrderedLiveQuery<T>
 
     /// <summary>Merges the observable each item produces into one sequence. The order does not affect the result.</summary>
     /// <typeparam name="TResult">The merged value type.</typeparam>
-    /// <param name="selector">Creates the observable of an item.</param>
+    /// <param name="selector">
+    /// Creates the observable of an item. It is subscribed when the item enters the query and unsubscribed once when the item leaves,
+    /// is replaced by a different instance (an equal copy counts as a replacement for reference types), or the subscription is disposed.
+    /// Setting an item to the instance it already holds keeps its subscription.
+    /// </param>
     /// <returns>The merged sequence.</returns>
     public IObservable<TResult> SelectMany<TResult>(Func<T, IObservable<TResult>> selector)
     {
