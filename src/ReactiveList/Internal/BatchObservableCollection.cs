@@ -61,6 +61,19 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
         }
     }
 
+    /// <summary>Finds the last occurrence of an item, preferring reference identity over value equality.</summary>
+    /// <param name="item">The item to find.</param>
+    /// <returns>The index, or -1.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int FindLast(T item) => ItemComparison.FindLastIndex(Items, item);
+
+    /// <summary>Finds the last occurrence of an item with a caller-supplied comparer.</summary>
+    /// <param name="item">The item to find.</param>
+    /// <param name="comparer">The comparer that decides equality.</param>
+    /// <returns>The index, or -1.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int FindLast(T item, IEqualityComparer<T> comparer) => ItemComparison.FindLastIndex(Items, item, comparer);
+
     /// <summary>Reads the number of stored items independently of the dispatcher.</summary>
     /// <returns>The number of items.</returns>
     internal int ReadCount()
@@ -122,6 +135,27 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
             ExitGate();
         }
     }
+
+    /// <summary>Fills an empty collection without raising any event, for an owner that has not handed the collection to anyone yet.</summary>
+    /// <param name="items">The initial contents.</param>
+    internal void Populate(ICollection<T> items)
+    {
+        if (Items is List<T> storage)
+        {
+            storage.AddRange(items);
+            return;
+        }
+
+        foreach (var item in items)
+        {
+            Items.Add(item);
+        }
+    }
+
+    /// <summary>Appends an item without raising any event, for an owner that has not handed the collection to anyone yet.</summary>
+    /// <param name="item">The item to append.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AddQuietly(T item) => Items.Add(item);
 
     /// <summary>Edits the collection until it holds the target sequence, replacing it outright when many positions differ.</summary>
     /// <param name="target">The desired contents.</param>

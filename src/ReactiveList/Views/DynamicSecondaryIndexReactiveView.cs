@@ -23,9 +23,6 @@ where TKey : notnull
     /// <summary>The name of the property raised after the view changes.</summary>
     private const string CountPropertyName = "Count";
 
-    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
-    private readonly FacadeRelayState _relays = new();
-
     /// <summary>The indexed list whose changes feed this view.</summary>
     private readonly QuaternaryList<T> _source;
 
@@ -35,8 +32,11 @@ where TKey : notnull
     /// <summary>The projection that owns the collection and source subscription.</summary>
     private readonly StreamProjection<T, T> _projection;
 
-    /// <summary>The subscriptions owned by this view.</summary>
-    private readonly MultipleDisposable _disposables = [];
+    /// <summary>The subscription to the keys.</summary>
+    private readonly IDisposable _keySubscription;
+
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade, created when a handler is first added.</summary>
+    private FacadeRelayState? _relays;
 
     /// <summary>Initializes a new instance of the <see cref="DynamicSecondaryIndexReactiveView{T, TKey}"/> class.</summary>
     /// <param name="source">The source list to filter.</param>
@@ -58,21 +58,20 @@ where TKey : notnull
 
         _source = source;
         _indexName = indexName;
-        var initial = ReactiveViewHelpers.ProbeInitialValue(keysObservable);
-        _projection = new(source, static item => item, RulesFor(initial.Value), CountPropertyName);
+        FirstValueRelay<TKey[]> relay = new();
+        keysObservable.Subscribe(relay).Dispose();
+        _projection = new(source, static item => item, RulesFor(relay.Initial), CountPropertyName);
         Items = _projection.Items;
-        _projection.StartFromSource(throttle, scheduler);
+        _projection.StartFromSource(throttle, scheduler, quietFirstFill: true);
 
-        var keyChanges = initial.HasValue ? keysObservable.Skip(1) : keysObservable;
-        _ = keyChanges
-            .Subscribe(OnKeysChanged)
-            .DisposeWith(_disposables);
+        relay.Attach(OnKeysChanged);
+        _keySubscription = keysObservable.Subscribe(relay);
     }
 
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _projection.CollectionChanges, value);
+        add => FacadeNotificationHelper.AddCollectionChanged(ref _relays, this, _projection.CollectionChanges, value);
 
         remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
@@ -80,7 +79,7 @@ where TKey : notnull
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _projection.PropertyChanges, value);
+        add => FacadeNotificationHelper.AddPropertyChanged(ref _relays, this, _projection.PropertyChanges, value);
 
         remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
@@ -144,7 +143,7 @@ where TKey : notnull
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose()
     {
-        _disposables.Dispose();
+        _keySubscription.Dispose();
         _projection.Dispose();
     }
 

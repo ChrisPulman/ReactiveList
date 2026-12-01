@@ -14,14 +14,17 @@ namespace ReactiveList.Internal;
 /// </summary>
 /// <typeparam name="TSource">The notification item type.</typeparam>
 /// <typeparam name="T">The projected element type.</typeparam>
-internal sealed class StreamProjection<TSource, T> : IDisposable
+internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<VersionedNotification<TSource>>, IObserver<CacheNotify<TSource>>
     where TSource : notnull
 {
+    /// <summary>The cached property-change notification for the <c>Items</c> property.</summary>
+    private static readonly PropertyChangedEventArgs ItemsChangedArgs = new(nameof(Items));
+
+    /// <summary>The cached property-change notification for the <c>Count</c> property.</summary>
+    private static readonly PropertyChangedEventArgs CountChangedArgs = new("Count");
+
     /// <summary>Synchronizes notification producers with the draining consumer.</summary>
     private readonly Lock _gate = new();
-
-    /// <summary>The retained notifications.</summary>
-    private readonly Queue<PendingNotification<TSource>> _pending = [];
 
     /// <summary>Converts a notification item to a projected element.</summary>
     private readonly Func<TSource, T> _select;
@@ -32,17 +35,38 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>Whether the source declares that items cannot change in place.</summary>
     private readonly bool _ignoreRefreshes;
 
+    /// <summary>The comparer that finds an element by value, or <see langword="null"/> for the default search.</summary>
+    private readonly IEqualityComparer<T>? _itemComparer;
+
     /// <summary>The cached property-change notification.</summary>
     private readonly PropertyChangedEventArgs _changedArgs;
 
-    /// <summary>Publishes property-change notifications when subscribed.</summary>
-    private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
-
-    /// <summary>The subscription to the stream.</summary>
-    private readonly MultipleDisposable _disposables = [];
-
     /// <summary>Stops the target collection once the projection is disposed.</summary>
     private readonly DisposalGate _closeGate = new();
+
+    /// <summary>The retained notifications, created when the first one has to wait.</summary>
+    private Queue<PendingNotification<TSource>>? _pending;
+
+    /// <summary>Publishes property-change notifications, created when something first asks for them.</summary>
+    private Signal<PropertyChangedEventArgs>? _propertyChanges;
+
+    /// <summary>The observable stream of collection-change notifications, created when something first asks for it.</summary>
+    private IObservable<NotifyCollectionChangedEventArgs>? _collectionChanges;
+
+    /// <summary>The subscription to the stream.</summary>
+    private IDisposable? _subscription;
+
+    /// <summary>Applies work queued by the owner inside the drain, or <see langword="null"/>.</summary>
+    private Func<bool>? _applyQueued;
+
+    /// <summary>Reports whether the owner has queued work, or <see langword="null"/>.</summary>
+    private Func<bool>? _hasQueued;
+
+    /// <summary>The handler for stream failures, or <see langword="null"/> to rethrow them.</summary>
+    private Action<Exception>? _onError;
+
+    /// <summary>The handler for stream completion, or <see langword="null"/> to ignore it.</summary>
+    private Action? _onCompleted;
 
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
@@ -52,6 +76,24 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
     /// <summary>The rules waiting to be applied by the next drain.</summary>
     private ProjectionRules<T>? _pendingRules;
+
+    /// <summary>The number of retained notifications, readable without the lock.</summary>
+    private int _pendingCount;
+
+    /// <summary>The notification handed straight to the drain that owns the projection, or <see langword="null"/>. Only the draining thread touches it.</summary>
+    private CacheNotify<TSource>? _inline;
+
+    /// <summary>The version of <see cref="_inline"/>.</summary>
+    private long _inlineVersion;
+
+    /// <summary>Whether the first build of the target raises no events because nobody can listen yet.</summary>
+    private bool _quietFirstFill;
+
+    /// <summary>Whether a request drains on the calling thread at once, so the projection has no dispatcher.</summary>
+    private bool _immediate;
+
+    /// <summary>Whether notifications are applied on the calling thread at once, so they can skip the queue.</summary>
+    private bool _runsInline;
 
     /// <summary>The number of source items implied by the notifications applied since the last rebuild.</summary>
     private int _sourceCount;
@@ -95,31 +137,39 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="rules">The initial rules.</param>
     /// <param name="changedProperty">The property name raised after each applied drain.</param>
     /// <param name="synchronizeReads">Whether the facade reads the collection independently of the dispatcher.</param>
+    /// <param name="itemComparer">Finds an element by value for element types whose default equality allocates, or <see langword="null"/>.</param>
     internal StreamProjection(
         IReactiveSource<TSource>? source,
         Func<TSource, T> select,
         ProjectionRules<T> rules,
         string changedProperty,
-        bool synchronizeReads = false)
+        bool synchronizeReads = false,
+        IEqualityComparer<T>? itemComparer = null)
     {
         ArgumentExceptionHelper.ThrowIfNull(select);
         ArgumentExceptionHelper.ThrowIfNull(rules);
 
         _source = source;
+        _itemComparer = itemComparer;
         _ignoreRefreshes = source is IReactiveSourceWithOptions { Options.ItemsAreImmutable: true };
         _select = select;
         _rules = rules;
-        _changedArgs = new(changedProperty);
+        _changedArgs = changedProperty switch
+        {
+            "Items" => ItemsChangedArgs,
+            "Count" => CountChangedArgs,
+            _ => new(changedProperty)
+        };
         Target = new(synchronizeReads) { Gate = _closeGate };
         Items = new(Target);
-        CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Target);
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
-    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
+    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges =>
+        _collectionChanges ??= FacadeNotificationHelper.ObserveCollectionChanges(Target);
 
     /// <summary>Gets the observable stream of property-change notifications.</summary>
-    internal IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
+    internal IObservable<PropertyChangedEventArgs> PropertyChanges => Volatile.Read(ref _propertyChanges) ?? CreatePropertyChanges();
 
     /// <summary>Gets the read-only projection.</summary>
     internal ReadOnlyObservableCollection<T> Items { get; }
@@ -145,10 +195,33 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         // blocked in user code right now. It does not wait, so disposing from a handler or the scheduler thread is safe.
         _closeGate.Close();
         _dispatcher?.Dispose();
-        _disposables.Dispose();
+        ReleaseSubscription();
         DropPending();
-        _propertyChanges.Dispose();
+        Interlocked.Exchange(ref _propertyChanges, null)?.Dispose();
     }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnNext(VersionedNotification<TSource> value) => Enqueue(value.Notification, value.Version);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnNext(CacheNotify<TSource> value) => Enqueue(value, null);
+
+    /// <inheritdoc/>
+    public void OnError(Exception error)
+    {
+        if (_onError is null)
+        {
+            ExceptionDispatchInfo.Capture(error).Throw();
+        }
+
+        _onError?.Invoke(error);
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnCompleted() => _onCompleted?.Invoke();
 
     /// <summary>Populates the projection from a snapshot taken before subscribing, then observes the stream.</summary>
     /// <param name="stream">The notification stream.</param>
@@ -163,13 +236,17 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     {
         if (initial is not null)
         {
+            List<T> matching = [];
             foreach (var item in initial)
             {
                 if (_rules.Matches(item))
                 {
-                    Target.Add(item);
+                    matching.Add(item);
                 }
             }
+
+            // This runs inside the owner's constructor, before anyone can listen, so it needs no events.
+            Target.Populate(matching);
         }
 
         Subscribe(stream, throttle, scheduler);
@@ -180,12 +257,21 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="scheduler">The scheduler that applies changes.</param>
     /// <param name="onError">An optional handler for stream failures.</param>
     /// <param name="onCompleted">An optional handler for stream completion.</param>
+    /// <param name="quietFirstFill">Whether the owner guarantees nobody listens to the target yet, so the first build raises no events.</param>
+    /// <param name="applyQueued">Applies work the owner queued, such as a window change, inside the drain without rebuilding from the source, or <see langword="null"/>.</param>
+    /// <param name="hasQueued">Reports whether the owner has queued work, or <see langword="null"/>.</param>
     internal void StartFromSource(
         TimeSpan throttle,
         ISequencer scheduler,
         Action<Exception>? onError = null,
-        Action? onCompleted = null)
+        Action? onCompleted = null,
+        bool quietFirstFill = false,
+        Func<bool>? applyQueued = null,
+        Func<bool>? hasQueued = null)
     {
+        _quietFirstFill = quietFirstFill;
+        _applyQueued = applyQueued;
+        _hasQueued = hasQueued;
         Subscribe(null, throttle, scheduler, onError, onCompleted);
         try
         {
@@ -204,7 +290,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     internal void SetRules(ProjectionRules<T> rules)
     {
         Volatile.Write(ref _pendingRules, rules);
-        _dispatcher?.Notify();
+        RequestDrain();
     }
 
     /// <summary>Asks the next drain to rebuild the projection from the source.</summary>
@@ -218,6 +304,18 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         Drain();
     }
 
+    /// <summary>Asks for a drain, on the calling thread when the view applies changes immediately and otherwise on the view scheduler.</summary>
+    internal void RequestDrain()
+    {
+        if (_immediate)
+        {
+            Drain();
+            return;
+        }
+
+        Volatile.Read(ref _dispatcher)?.Notify();
+    }
+
     /// <summary>Applies queued work on the calling thread.</summary>
     internal void Drain()
     {
@@ -228,41 +326,42 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 return;
             }
 
-            try
-            {
-                // Dispose closes the gate of the target collection, so a drain that is still running cannot change it or raise from it.
-                if (!IsDisposed && DrainOrStop() && !IsDisposed)
-                {
-                    NotifyChanged();
-                }
-            }
-            finally
-            {
-                Volatile.Write(ref _draining, 0);
-            }
-
-            if (!HasWork())
+            if (!RunOwned())
             {
                 return;
             }
         }
     }
 
-    /// <summary>Subscribes to the chosen stream with the requested terminal handlers.</summary>
-    /// <typeparam name="TPayload">The stream element type.</typeparam>
-    /// <param name="stream">The chosen source stream.</param>
-    /// <param name="onNext">The notification handler.</param>
-    /// <param name="onError">The failure handler, if specified.</param>
-    /// <param name="onCompleted">The completion handler, if specified.</param>
-    /// <returns>The subscription.</returns>
-    private static IDisposable SubscribeTo<TPayload>(
-        IObservable<TPayload> stream,
-        Action<TPayload> onNext,
-        Action<Exception>? onError,
-        Action? onCompleted) =>
-        onError is null && onCompleted is null
-            ? stream.Subscribe(onNext)
-            : stream.Subscribe(onNext, onError ?? (static error => ExceptionDispatchInfo.Capture(error).Throw()), onCompleted ?? (static () => { }));
+    /// <summary>Applies queued work and then gives up ownership of the projection.</summary>
+    /// <returns><see langword="true"/> when more work arrived and the caller must drain again.</returns>
+    private bool RunOwned()
+    {
+        try
+        {
+            // Dispose closes the gate of the target collection, so a drain that is still running cannot change it or raise from it.
+            if (!IsDisposed && DrainOrStop() && !IsDisposed)
+            {
+                NotifyChanged();
+            }
+        }
+        finally
+        {
+            ReleaseInline();
+
+            // The exchange is a full fence, so the work check below cannot read a value older than the release.
+            _ = Interlocked.Exchange(ref _draining, 0);
+        }
+
+        return HasWork();
+    }
+
+    /// <summary>Returns the pooled batch of a notification that was handed to the drain but never applied.</summary>
+    private void ReleaseInline()
+    {
+        _inline?.Batch?.Dispose();
+        _inline = null;
+    }
 
     /// <summary>Subscribes to the stream and prepares the dispatcher.</summary>
     /// <param name="stream">The notification stream for a projection without a source.</param>
@@ -279,34 +378,113 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     {
         ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
-        _dispatcher = new(scheduler, throttle, Drain);
+        // Applying on the calling thread needs no dispatcher, so the view does not allocate one.
+        _immediate = ViewDispatcher.IsImmediate(scheduler, throttle);
+        if (!_immediate)
+        {
+            _dispatcher = new(scheduler, throttle, Drain);
+        }
+
+        _onError = onError;
+        _onCompleted = onCompleted;
         if (_source is IVersionedSnapshotSource<TSource> versioned)
         {
-            _disposables.Add(SubscribeTo(versioned.VersionedStream, OnVersionedNotification, onError, onCompleted));
+            _runsInline = _immediate;
+            KeepSubscription(versioned.VersionedStream.Subscribe((IObserver<VersionedNotification<TSource>>)this));
             return;
         }
 
         _sequenceBase = _source?.Version ?? 0;
         stream ??= _source?.Stream;
         ArgumentExceptionHelper.ThrowIfNull(stream);
-        _disposables.Add(SubscribeTo(stream, OnNotification, onError, onCompleted));
+        KeepSubscription(stream.Subscribe((IObserver<CacheNotify<TSource>>)this));
     }
 
-    /// <summary>Retains a notification that arrived with the version it produced.</summary>
-    /// <param name="versioned">The notification and its version.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnVersionedNotification(VersionedNotification<TSource> versioned) =>
-        Enqueue(versioned.Notification, versioned.Version);
+    /// <summary>Remembers the stream subscription, releasing it at once when the projection already stopped.</summary>
+    /// <param name="subscription">The stream subscription.</param>
+    private void KeepSubscription(IDisposable subscription)
+    {
+        Volatile.Write(ref _subscription, subscription);
+        if (IsDisposed)
+        {
+            ReleaseSubscription();
+        }
+    }
 
-    /// <summary>Retains a notification and asks for a drain.</summary>
-    /// <param name="notification">The notification.</param>
+    /// <summary>Releases the stream subscription once.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnNotification(CacheNotify<TSource> notification) => Enqueue(notification, null);
+    private void ReleaseSubscription() => Interlocked.Exchange(ref _subscription, null)?.Dispose();
+
+    /// <summary>Creates the property-change signal, or returns the one another thread created first.</summary>
+    /// <returns>The signal.</returns>
+    private Signal<PropertyChangedEventArgs> CreatePropertyChanges()
+    {
+        Signal<PropertyChangedEventArgs> created = new();
+        if (Interlocked.CompareExchange(ref _propertyChanges, created, null) is { } existing)
+        {
+            created.Dispose();
+            return existing;
+        }
+
+        // A signal created after disposal is disposed at once, the way a signal that was disposed with the projection behaves.
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            created.Dispose();
+        }
+
+        return created;
+    }
 
     /// <summary>Retains a notification and asks for a drain.</summary>
     /// <param name="notification">The notification.</param>
     /// <param name="knownVersion">The version the source published with the notification, or <see langword="null"/> to derive it.</param>
     private void Enqueue(CacheNotify<TSource> notification, long? knownVersion)
+    {
+        if (knownVersion is { } version && TryApplyInline(notification, version))
+        {
+            return;
+        }
+
+        EnqueueRetained(notification, knownVersion);
+    }
+
+    /// <summary>
+    /// Applies a notification on the calling thread without queueing it, when the view applies changes immediately and nobody
+    /// else is draining. The projection's own queue is skipped, so this costs no lock.
+    /// </summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="version">The version the source published with the notification.</param>
+    /// <returns><see langword="true"/> when the notification was handed to a drain owned by the caller.</returns>
+    private bool TryApplyInline(CacheNotify<TSource> notification, long version)
+    {
+        if (!_runsInline || (_ignoreRefreshes && notification.Action == CacheAction.Refreshed) || Interlocked.CompareExchange(ref _draining, 1, 0) != 0)
+        {
+            return false;
+        }
+
+        // Retained notifications arrived earlier, so this one is queued behind them to keep the delivery order.
+        if (HasWork())
+        {
+            EnqueueRetained(notification, version);
+        }
+        else
+        {
+            _inline = notification;
+            _inlineVersion = version;
+        }
+
+        if (RunOwned())
+        {
+            Drain();
+        }
+
+        return true;
+    }
+
+    /// <summary>Retains a notification and asks for a drain.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="knownVersion">The version the source published with the notification, or <see langword="null"/> to derive it.</param>
+    private void EnqueueRetained(CacheNotify<TSource> notification, long? knownVersion)
     {
         bool accepted;
         lock (_gate)
@@ -320,7 +498,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 if (accepted)
                 {
                     var version = knownVersion ?? (_source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received);
-                    _pending.Enqueue(new(notification, version));
+                    var pending = _pending ??= new();
+                    pending.Enqueue(new(notification, version));
+                    Volatile.Write(ref _pendingCount, pending.Count);
                 }
             }
         }
@@ -331,22 +511,38 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             return;
         }
 
-        _dispatcher?.Notify();
+        RequestDrain();
     }
 
     /// <summary>Gets whether more work arrived while draining.</summary>
     /// <returns><see langword="true"/> when another drain pass is needed.</returns>
-    private bool HasWork()
+    private bool HasWork() =>
+        Volatile.Read(ref _resyncRequested) != 0
+        || Volatile.Read(ref _pendingRules) is not null
+        || Volatile.Read(ref _pendingCount) != 0
+        || _hasQueued?.Invoke() == true;
+
+    /// <summary>Takes the notification handed straight to the drain, or else the next retained one.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns><see langword="true"/> when one was available.</returns>
+    private bool TakeNext(out CacheNotify<TSource> notification)
     {
-        if (Volatile.Read(ref _resyncRequested) != 0 || Volatile.Read(ref _pendingRules) is not null)
+        if (_inline is not { } inline)
+        {
+            return TryTake(out notification);
+        }
+
+        notification = inline;
+        _inline = null;
+        if (_inlineVersion > _covered)
         {
             return true;
         }
 
-        lock (_gate)
-        {
-            return _pending.Count > 0;
-        }
+        // The last source copy already includes this change, but listeners still hear that the source changed.
+        notification.Batch?.Dispose();
+        _droppedCovered = true;
+        return TryTake(out notification);
     }
 
     /// <summary>Takes the next retained notification.</summary>
@@ -357,15 +553,22 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         while (true)
         {
             PendingNotification<TSource> next;
+            if (Volatile.Read(ref _pendingCount) == 0)
+            {
+                notification = null!;
+                return false;
+            }
+
             lock (_gate)
             {
-                if (_pending.Count == 0)
+                if (_pending is not { Count: > 0 } pending)
                 {
                     notification = null!;
                     return false;
                 }
 
-                next = _pending.Dequeue();
+                next = pending.Dequeue();
+                Volatile.Write(ref _pendingCount, pending.Count);
             }
 
             if (next.Version > _covered)
@@ -383,6 +586,11 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>Publishes the change notification, tolerating a disposal that races with the publication.</summary>
     private void NotifyChanged()
     {
+        if (Volatile.Read(ref _propertyChanges) is not { HasObservers: true } signal)
+        {
+            return;
+        }
+
         // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
         if (!_closeGate.TryEnter())
         {
@@ -391,9 +599,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
         try
         {
-            if (_propertyChanges.HasObservers)
+            if (signal.HasObservers)
             {
-                _propertyChanges.OnNext(_changedArgs);
+                signal.OnNext(_changedArgs);
             }
         }
         catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
@@ -419,7 +627,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             // The view keeps its last items. Nothing more can be read, so release the subscription and drop what is queued.
             Volatile.Write(ref _sourceGone, 1);
             Volatile.Read(ref _dispatcher)?.Dispose();
-            _disposables.Dispose();
+            ReleaseSubscription();
             DropPending();
             return false;
         }
@@ -435,10 +643,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     {
         lock (_gate)
         {
-            while (_pending.Count > 0)
+            while (_pending is { Count: > 0 } pending)
             {
-                _pending.Dequeue().Notification.Batch?.Dispose();
+                pending.Dequeue().Notification.Batch?.Dispose();
             }
+
+            Volatile.Write(ref _pendingCount, 0);
         }
     }
 
@@ -449,12 +659,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         var changed = false;
         do
         {
-            if (Interlocked.Exchange(ref _pendingRules, null) is { } rules)
-            {
-                _rules = rules;
-                Volatile.Write(ref _resyncRequested, 1);
-            }
-
+            AdoptPendingRules();
+            changed |= _applyQueued?.Invoke() == true;
             var anomaly = ApplyPending(ref changed);
             var settle = _settlePending && _appliedSinceCopy;
             if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild() || settle)
@@ -469,13 +675,26 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         return changed;
     }
 
+    /// <summary>Switches to rules queued by <see cref="SetRules"/> and asks for a rebuild with them.</summary>
+    private void AdoptPendingRules()
+    {
+        // The plain read keeps the exchange, which is a full fence, off the path where no rules were queued.
+        if (Volatile.Read(ref _pendingRules) is null || Interlocked.Exchange(ref _pendingRules, null) is not { } rules)
+        {
+            return;
+        }
+
+        _rules = rules;
+        Volatile.Write(ref _resyncRequested, 1);
+    }
+
     /// <summary>Applies the retained notifications in arrival order.</summary>
     /// <param name="changed">Set when a notification was applied.</param>
     /// <returns><see langword="true"/> when a notification could not be applied exactly.</returns>
     private bool ApplyPending(ref bool changed)
     {
         var anomaly = false;
-        while (!IsDisposed && TryTake(out var notification))
+        while (!IsDisposed && TakeNext(out var notification))
         {
             try
             {
@@ -539,6 +758,11 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         {
             // A rebuild after a change that could not be applied is published as one atomic replacement, so no listener sees a half-rebuilt view.
             Target.ReplaceAll(result.Items);
+        }
+        else if (_quietFirstFill && _resyncCount == 0 && Target.Count == 0)
+        {
+            // The owner said nobody can listen before its constructor returns, so the first build needs no events.
+            Target.Populate(result.Items);
         }
         else
         {
@@ -904,5 +1128,5 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="item">The item to find.</param>
     /// <returns>The index, or -1.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int IndexOf(T item) => ItemComparison.FindLastIndex(Target, item);
+    private int IndexOf(T item) => _itemComparer is null ? Target.FindLast(item) : Target.FindLast(item, _itemComparer);
 }

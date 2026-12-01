@@ -16,70 +16,70 @@ namespace ReactiveList.Internal;
 /// When <see cref="Close"/> returns, no unit of work is running on another thread and none can start, so nothing runs after disposal.
 /// It skips the wait when the calling thread is inside a unit, so disposing from a handler raised by a unit, or from the
 /// scheduler thread, returns at once. Units must stay short, because <see cref="Close"/> waits for them.
+/// Units never overlap on different threads: a drain owns its collections, so one thread at a time enters the gate. That lets
+/// <see cref="Exit"/> be a plain store and <see cref="TryEnter"/> cost a single fence, instead of two atomic updates of a shared count.
 /// </remarks>
 internal sealed class DisposalGate
 {
-    /// <summary>The bit that marks the gate closed. The remaining bits count the units of work in progress.</summary>
-    private const int ClosedBit = int.MinValue;
+    /// <summary>The nesting depth of the unit of work in progress, written only by the thread that owns the gate.</summary>
+    private int _depth;
 
-    /// <summary>The closed bit and the number of units of work in progress.</summary>
-    private int _state;
+    /// <summary>The managed thread id that most recently started a unit of work from depth zero.</summary>
+    private int _owner;
 
-    /// <summary>The managed thread id that most recently started a unit of work.</summary>
-    private int _enteredThread;
+    /// <summary>Non-zero once <see cref="Close"/> was called.</summary>
+    private int _closed;
 
     /// <summary>Gets a value indicating whether the gate was closed.</summary>
-    internal bool IsClosed => Volatile.Read(ref _state) < 0;
+    internal bool IsClosed => Volatile.Read(ref _closed) != 0;
 
     /// <summary>Gets a value indicating whether no unit of work is in progress.</summary>
-    internal bool IsIdle => (Volatile.Read(ref _state) & int.MaxValue) == 0;
+    internal bool IsIdle => Volatile.Read(ref _depth) == 0;
 
     /// <summary>Starts a unit of work unless the gate is closed.</summary>
     /// <returns><see langword="true"/> when the work may run, and <see cref="Exit"/> must then be called.</returns>
     internal bool TryEnter()
     {
-        while (true)
+        var depth = Volatile.Read(ref _depth);
+        if (depth == 0)
         {
-            var state = Volatile.Read(ref _state);
-            if (state < 0)
-            {
-                return false;
-            }
-
-            Volatile.Write(ref _enteredThread, Environment.CurrentManagedThreadId);
-            if (Interlocked.CompareExchange(ref _state, state + 1, state) == state)
-            {
-                return true;
-            }
+            Volatile.Write(ref _owner, Environment.CurrentManagedThreadId);
         }
+
+        Volatile.Write(ref _depth, depth + 1);
+
+        // The fence pairs with the one in Close: either this sees the closed flag or Close sees this unit.
+        Interlocked.MemoryBarrier();
+        if (Volatile.Read(ref _closed) == 0)
+        {
+            return true;
+        }
+
+        Volatile.Write(ref _depth, depth);
+        return false;
     }
 
     /// <summary>Ends a unit of work started by <see cref="TryEnter"/>.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void Exit() => Interlocked.Decrement(ref _state);
+    internal void Exit() => Volatile.Write(ref _depth, Volatile.Read(ref _depth) - 1);
 
     /// <summary>
-    /// Closes the gate so that no further unit of work starts, then waits for units that other threads already started.
+    /// Closes the gate so that no further unit of work starts, then waits for a unit that another thread already started.
     /// It does not wait when the calling thread is itself inside a unit, so disposing from a handler is safe.
     /// </summary>
     internal void Close()
     {
-        while (true)
+        // The exchange is a full fence, so the depth read below cannot be older than the flag.
+        _ = Interlocked.Exchange(ref _closed, 1);
+        if (Volatile.Read(ref _depth) == 0 || Volatile.Read(ref _owner) == Environment.CurrentManagedThreadId)
         {
-            var state = Volatile.Read(ref _state);
-            if (state < 0 || Interlocked.CompareExchange(ref _state, state | ClosedBit, state) == state)
-            {
-                break;
-            }
+            return;
         }
 
-        if (Volatile.Read(ref _enteredThread) != Environment.CurrentManagedThreadId)
-        {
-            WaitUntilIdle();
-        }
+        WaitUntilIdle();
     }
 
-    /// <summary>Waits for units started on other threads. A unit is only a few collection operations and the events they raise, so this ends as soon as those return.</summary>
+    /// <summary>Waits for a unit started on another thread. A unit is only a few collection operations and the events they raise, so this ends as soon as those return.</summary>
     private void WaitUntilIdle()
     {
         SpinWait spinner = default;

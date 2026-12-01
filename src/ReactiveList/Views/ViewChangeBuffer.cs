@@ -19,9 +19,6 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>Synchronizes notification producers with the consuming view.</summary>
     private readonly Lock _gate = new();
 
-    /// <summary>The notifications retained until the view drains them.</summary>
-    private readonly Queue<PendingNotification<T>> _pending = [];
-
     /// <summary>The source mirrored by <see cref="Items"/>.</summary>
     private readonly IReactiveSource<T> _source;
 
@@ -30,6 +27,18 @@ internal sealed class ViewChangeBuffer<T>
 
     /// <summary>Whether the source declares that items cannot change in place.</summary>
     private readonly bool _ignoreRefreshes;
+
+    /// <summary>The notifications retained until the view drains them, created when the first one has to wait.</summary>
+    private Queue<PendingNotification<T>>? _pending;
+
+    /// <summary>The number of retained notifications, readable without the lock.</summary>
+    private int _pendingCount;
+
+    /// <summary>The notification handed straight to the consuming drain, or <see langword="null"/>. Only the consuming thread touches it.</summary>
+    private CacheNotify<T>? _inline;
+
+    /// <summary>The source revision of <see cref="_inline"/>.</summary>
+    private long _inlineVersion;
 
     /// <summary>The source revision already covered by an explicit snapshot.</summary>
     private long _coveredVersion;
@@ -71,15 +80,23 @@ internal sealed class ViewChangeBuffer<T>
     internal List<T> Items { get; } = [];
 
     /// <summary>Gets whether notifications remain to be consumed.</summary>
-    internal bool HasPending
+    internal bool HasPending => Volatile.Read(ref _pendingCount) != 0;
+
+    /// <summary>Hands a notification straight to the consuming drain, skipping the queue and its lock.</summary>
+    /// <param name="notification">The source notification.</param>
+    /// <param name="version">The source revision that produced the notification.</param>
+    /// <remarks>Only the thread that owns the drain may call this, and only while nothing is retained, so the delivery order holds.</remarks>
+    internal void SetInline(CacheNotify<T> notification, long version)
     {
-        get
-        {
-            lock (_gate)
-            {
-                return _pending.Count > 0;
-            }
-        }
+        _inline = notification;
+        _inlineVersion = version;
+    }
+
+    /// <summary>Returns the pooled batch of a notification that was handed to the drain but never applied.</summary>
+    internal void ReleaseInline()
+    {
+        _inline?.Batch?.Dispose();
+        _inline = null;
     }
 
     /// <summary>Retains a notification until the view drains it.</summary>
@@ -92,7 +109,9 @@ internal sealed class ViewChangeBuffer<T>
         {
             if (!_disposed)
             {
-                _pending.Enqueue(new(notification, version));
+                var pending = _pending ??= new();
+                pending.Enqueue(new(notification, version));
+                Volatile.Write(ref _pendingCount, pending.Count);
                 return true;
             }
         }
@@ -192,23 +211,44 @@ internal sealed class ViewChangeBuffer<T>
         lock (_gate)
         {
             _disposed = true;
-            while (_pending.Count > 0)
+            while (_pending is { Count: > 0 } pending)
             {
-                _pending.Dequeue().Notification.Batch?.Dispose();
+                pending.Dequeue().Notification.Batch?.Dispose();
             }
+
+            Volatile.Write(ref _pendingCount, 0);
         }
     }
 
-    /// <summary>Takes the next notification not already represented by an explicit snapshot.</summary>
+    /// <summary>Takes the next notification not already represented by an explicit snapshot, starting with the one handed straight to the drain.</summary>
     /// <param name="pending">The retained notification.</param>
     /// <returns>Whether a notification was available.</returns>
     private bool TryTake(out PendingNotification<T> pending)
     {
+        if (_inline is { } inline)
+        {
+            _inline = null;
+            if (_inlineVersion > Volatile.Read(ref _coveredVersion))
+            {
+                pending = new(inline, _inlineVersion);
+                return true;
+            }
+
+            inline.Batch?.Dispose();
+        }
+
+        if (Volatile.Read(ref _pendingCount) == 0)
+        {
+            pending = default;
+            return false;
+        }
+
         lock (_gate)
         {
-            while (_pending.Count > 0)
+            while (_pending is { Count: > 0 } pendingQueue)
             {
-                var candidate = _pending.Dequeue();
+                var candidate = pendingQueue.Dequeue();
+                Volatile.Write(ref _pendingCount, pendingQueue.Count);
                 if (candidate.Version <= _coveredVersion)
                 {
                     candidate.Notification.Batch?.Dispose();
