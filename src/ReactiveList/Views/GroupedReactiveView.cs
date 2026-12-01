@@ -19,20 +19,11 @@ public sealed class GroupedReactiveView<T, TKey> :
 where T : notnull
 where TKey : notnull
 {
-    /// <summary>Synchronizes collection-changed subscriptions to this facade.</summary>
-    private readonly Lock _collectionChangedGate = new();
-
-    /// <summary>Synchronizes property-changed subscriptions to this facade.</summary>
-    private readonly Lock _propertyChangedGate = new();
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
+    private readonly FacadeRelayState _relays = new();
 
     /// <summary>The completed state object that owns grouping and source subscriptions.</summary>
     private readonly State _state;
-
-    /// <summary>Relays collection notifications with this facade as the sender.</summary>
-    private TypedNotificationRelay<NotifyCollectionChangedEventArgs, NotifyCollectionChangedEventHandler>? _collectionChangedRelay;
-
-    /// <summary>Relays property notifications with this facade as the sender.</summary>
-    private TypedNotificationRelay<PropertyChangedEventArgs, PropertyChangedEventHandler>? _propertyChangedRelay;
 
     /// <summary>Initializes a new instance of the <see cref="GroupedReactiveView{T, TKey}"/> class.</summary>
     /// <param name="source">The source reactive list to group.</param>
@@ -52,75 +43,17 @@ where TKey : notnull
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
+        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _state.CollectionChanges, value);
 
-            lock (_collectionChangedGate)
-            {
-                _collectionChangedRelay ??= new(this, static (handler, sender, eventArgs) => handler(sender, eventArgs));
-                if (_collectionChangedRelay.Add(value))
-                {
-                    _state.CollectionChanged += _collectionChangedRelay.OnEvent;
-                }
-            }
-        }
-
-        remove
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            lock (_collectionChangedGate)
-            {
-                if (_collectionChangedRelay?.Remove(value) is true)
-                {
-                    _state.CollectionChanged -= _collectionChangedRelay.OnEvent;
-                }
-            }
-        }
+        remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
 
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _state.PropertyChanges, value);
 
-            lock (_propertyChangedGate)
-            {
-                _propertyChangedRelay ??= new(this, static (handler, sender, eventArgs) => handler(sender, eventArgs));
-                if (_propertyChangedRelay.Add(value))
-                {
-                    _state.PropertyChanged += _propertyChangedRelay.OnEvent;
-                }
-            }
-        }
-
-        remove
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            lock (_propertyChangedGate)
-            {
-                if (_propertyChangedRelay?.Remove(value) is true)
-                {
-                    _state.PropertyChanged -= _propertyChangedRelay.OnEvent;
-                }
-            }
-        }
+        remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
     /// <summary>Gets the number of groups.</summary>
@@ -177,15 +110,7 @@ where TKey : notnull
     /// as a view model property, in a reactive UI pattern.</remarks>
     public GroupedReactiveView<T, TKey> ToProperty(Action<ReadOnlyObservableCollection<ReactiveGroup<TKey, T>>> propertySetter)
     {
-#if NET8_0_OR_GREATER
-        ThrowHelper.ThrowIfNull(propertySetter);
-#else
-        if (propertySetter is null)
-        {
-            throw new ArgumentNullException(nameof(propertySetter));
-        }
-#endif
-        propertySetter(Groups);
+        _ = ReactiveViewHelpers.BindToProperty(this, Groups, propertySetter);
         return this;
     }
 
@@ -203,7 +128,7 @@ where TKey : notnull
     public void Dispose() => _state.Dispose();
 
     /// <summary>Owns the mutable grouped view after construction has completed.</summary>
-    private sealed class State
+    private sealed class State : IDisposable
     {
         /// <summary>The list whose changes feed this grouped view.</summary>
         private readonly IReactiveList<T> _source;
@@ -229,6 +154,9 @@ where TKey : notnull
         /// <summary>Serializes source notifications and group updates.</summary>
         private readonly Lock _lock = new();
 
+        /// <summary>Publishes property-change notifications when subscribed.</summary>
+        private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
+
         /// <summary>Initializes a new instance of the <see cref="State"/> class without publishing callbacks.</summary>
         /// <param name="source">The source reactive list to group.</param>
         /// <param name="keySelector">A function to extract the grouping key.</param>
@@ -241,19 +169,23 @@ where TKey : notnull
             ISequencer scheduler,
             TimeSpan throttle)
         {
-            _source = source ?? throw new ArgumentNullException(nameof(source));
-            _keySelector = keySelector ?? throw new ArgumentNullException(nameof(keySelector));
+            ThrowHelper.ThrowIfNull(source);
+            ThrowHelper.ThrowIfNull(keySelector);
+
+            _source = source;
+            _keySelector = keySelector;
             _scheduler = scheduler;
             _throttle = throttle;
+            CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
             Groups = new(_groupCollection);
             RebuildView();
         }
 
-        /// <summary>Raised when the group collection changes.</summary>
-        internal event EventHandler<NotifyCollectionChangedEventArgs>? CollectionChanged;
+        /// <summary>Gets the observable stream of collection-change notifications.</summary>
+        internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
 
-        /// <summary>Raised when a state property changes.</summary>
-        internal event EventHandler<PropertyChangedEventArgs>? PropertyChanged;
+        /// <summary>Gets the observable stream of property-change notifications.</summary>
+        internal IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
 
         /// <summary>Gets the number of groups.</summary>
         internal int Count => _groups.Count;
@@ -267,28 +199,23 @@ where TKey : notnull
         /// <summary>Gets all group item collections.</summary>
         internal IEnumerable<IReadOnlyList<T>> Values => EnumerateValues();
 
+        /// <summary>Disposes the source subscription and property signal.</summary>
+        public void Dispose()
+        {
+            _disposables.Dispose();
+            _propertyChanges.Dispose();
+        }
+
         /// <summary>Gets the items in the specified group.</summary>
         /// <param name="key">The group key.</param>
         /// <returns>The items in the group.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         internal ObservableCollection<T> GetItems(TKey key) => _groups[key];
 
-        /// <summary>Starts collection forwarding and source observation after state construction.</summary>
-        internal void Start()
-        {
-            _groupCollection.CollectionChanged += OnCollectionChanged;
-            var updates = _source.Stream.ToChangeSets();
-            if (_throttle != TimeSpan.Zero)
-            {
-                updates = updates.Throttle(_throttle);
-            }
-
-            var subscription = updates
-                .ObserveOn(_scheduler)
-                .Subscribe(OnSourceChanged);
-
-            _disposables.Add(subscription);
-        }
+        /// <summary>Starts source observation after state construction.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void Start() =>
+            _disposables.Add(ReactiveViewHelpers.SubscribeChangeSets(_source, _throttle, _scheduler, OnSourceChanged));
 
         /// <summary>Determines whether a group exists.</summary>
         /// <param name="key">The group key.</param>
@@ -326,10 +253,6 @@ where TKey : notnull
             }
         }
 
-        /// <summary>Disposes the source subscription.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void Dispose() => _disposables.Dispose();
-
         /// <summary>Handles source change notifications.</summary>
         /// <param name="changes">The changes value.</param>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -343,7 +266,10 @@ where TKey : notnull
                 }
             }
 
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
+            if (_propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(new(nameof(Count)));
+            }
         }
 
         /// <summary>Processes a source collection change.</summary>
@@ -496,12 +422,5 @@ where TKey : notnull
                 yield return new(group.Key, group.Value);
             }
         }
-
-        /// <summary>Forwards collection changes from the mutable collection.</summary>
-        /// <param name="sender">The originating collection.</param>
-        /// <param name="eventArgs">The collection change event data.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs) =>
-            CollectionChanged?.Invoke(sender, eventArgs);
     }
 }

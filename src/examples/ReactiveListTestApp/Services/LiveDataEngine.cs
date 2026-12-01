@@ -79,10 +79,10 @@ internal sealed class LiveDataEngine : IDisposable
     private readonly QuadDictionary<int, InstrumentSnapshot> _latestByInstrument = [];
 
     /// <summary>Coordinates producer startup, cancellation, and disposal.</summary>
-    private readonly System.Threading.Lock _lifecycleGate = new();
+    private readonly Lock _lifecycleGate = new();
 
     /// <summary>Serializes frame generation and reset operations.</summary>
-    private readonly System.Threading.Lock _generationGate = new();
+    private readonly Lock _generationGate = new();
 
     /// <summary>The clock used to timestamp generated data.</summary>
     private readonly TimeProvider _timeProvider;
@@ -168,7 +168,7 @@ internal sealed class LiveDataEngine : IDisposable
             _cancellation = new();
             var cancellationToken = _cancellation.Token;
             Volatile.Write(ref _paused, false);
-            _runTask = Task.Run(() => RunAsync(cancellationToken));
+            _runTask = Task.Run(() => RunAsync(cancellationToken), cancellationToken);
         }
     }
 

@@ -198,10 +198,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
                         // Grow buffer if needed
                         if (removedCount >= removedBuffer.Length)
                         {
-                            var newBuffer = ArrayPool<T>.Shared.Rent(removedBuffer.Length * CapacityGrowthFactor);
-                            removedBuffer.AsSpan(0, removedCount).CopyTo(newBuffer);
-                            ArrayPool<T>.Shared.Return(removedBuffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-                            removedBuffer = newBuffer;
+                            QuaternaryShardHelpers.GrowPooledBuffer(ref removedBuffer, removedCount, CapacityGrowthFactor);
                         }
 
                         removedBuffer[removedCount] = item;
@@ -234,12 +231,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     {
         ThrowHelper.ThrowIfNull(editAction);
 
-        // Acquire all locks for the edit operation
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Locks[i].EnterWriteLock();
-        }
-
+        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
         try
         {
             var wrapper = new QuaternaryEditWrapper(this);
@@ -248,10 +240,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         }
         finally
         {
-            for (var i = ShardCount - 1; i >= 0; i--)
-            {
-                Locks[i].ExitWriteLock();
-            }
+            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
         }
 
         // Emit single batch notification after all changes
@@ -268,8 +257,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
 
         var newItems = (items as T[]) ?? [.. items];
 
-        EnterAllWriteLocks();
-
+        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
         try
         {
             ClearItemsAndIndices();
@@ -277,7 +265,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         }
         finally
         {
-            ExitAllWriteLocks();
+            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
         }
 
         // Emit single batch notification
@@ -489,17 +477,8 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <summary>Calculates the shard index for the specified item based on its hash code.</summary>
     /// <param name="item">The item for which to compute the shard index. Can be null.</param>
     /// <returns>An integer representing the zero-based index of the shard to which the item is assigned.</returns>
-    /// <remarks>The shard index is determined by applying an optimized hash function using the golden ratio
-    /// for better distribution. If the item is null, a default hash code of 0 is used. The result is always a
-    /// non-negative integer less than ShardCount (0-3).</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int GetShardIndex(T? item)
-    {
-        // Use golden ratio multiplication for better hash distribution
-        // Then shift right by 30 bits to get 2 bits (0-3) for 4 shards
-        var hash = item?.GetHashCode() ?? 0;
-        return (int)((uint)(hash * 0x9E3779B9) >> 30);
-    }
+    private static int GetShardIndex(T? item) => ShardHash.GetShardIndex4(item);
 
     /// <summary>Rents one replacement buffer for each non-empty shard.</summary>
     /// <param name="bucketCounts">The number of items assigned to each shard.</param>
@@ -670,27 +649,19 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         try
         {
             Span<int> shardCounts = stackalloc int[ShardCount];
-            shardCounts.Clear();
             var itemsSpan = items.AsSpan();
-            for (var i = 0; i < count; i++)
-            {
-                var shardIndex = GetShardIndex(itemsSpan[i]);
-                shardIndexes[i] = shardIndex;
-                shardCounts[shardIndex]++;
-            }
+            _ = QuaternaryShardHelpers.PartitionSpan(itemsSpan, shardIndexes, shardCounts, GetShardIndex);
 
-            EnterAllWriteLocks();
-
+            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
             try
             {
                 EnsureShardCapacities(shardCounts);
                 AddPreparedItems(itemsSpan, shardIndexes, !Indices.IsEmpty);
-
                 AddToCount(count);
             }
             finally
             {
-                ExitAllWriteLocks();
+                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
             }
         }
         finally
@@ -707,9 +678,6 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <summary>Adds the elements of the specified list to the collection, distributing them across internal shards as appropriate.</summary>
     /// <param name="items">The list of items to add to the collection. Cannot be null. Items are assigned to shards based on their shard
     /// index.</param>
-    /// <remarks>This method optimizes batch addition by grouping items per shard and may perform the
-    /// operation in parallel if the number of items meets a configured threshold. The method is not thread-safe and
-    /// should be called only when appropriate synchronization is ensured by the caller.</remarks>
     private void AddRangeCore(IList<T> items)
     {
         var count = items.Count;
@@ -726,26 +694,18 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         try
         {
             Span<int> shardCounts = stackalloc int[ShardCount];
-            shardCounts.Clear();
-            for (var i = 0; i < count; i++)
-            {
-                var shardIndex = GetShardIndex(items[i]);
-                shardIndexes[i] = shardIndex;
-                shardCounts[shardIndex]++;
-            }
+            _ = QuaternaryShardHelpers.PartitionList(items, count, shardIndexes, shardCounts, GetShardIndex);
 
-            EnterAllWriteLocks();
-
+            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
             try
             {
                 EnsureShardCapacities(shardCounts);
                 AddPreparedItems(items, shardIndexes, !Indices.IsEmpty);
-
                 AddToCount(count);
             }
             finally
             {
-                ExitAllWriteLocks();
+                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
             }
         }
         finally
@@ -813,24 +773,6 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         }
 
         NotifyIndicesAdded(item);
-    }
-
-    /// <summary>Acquires every shard write lock in stable order.</summary>
-    private void EnterAllWriteLocks()
-    {
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Locks[i].EnterWriteLock();
-        }
-    }
-
-    /// <summary>Releases every shard write lock in reverse order.</summary>
-    private void ExitAllWriteLocks()
-    {
-        for (var i = ShardCount - 1; i >= 0; i--)
-        {
-            Locks[i].ExitWriteLock();
-        }
     }
 
     /// <summary>Removes the specified items from the collection, processing them in batches for efficiency.</summary>

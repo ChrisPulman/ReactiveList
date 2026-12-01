@@ -22,14 +22,11 @@ namespace ReactiveList.Views;
 public class ReactiveView<T> : INotifyPropertyChanged, IReactiveView<ReactiveView<T>, T>
 where T : notnull
 {
-    /// <summary>Synchronizes changes to the facade's notification relay.</summary>
-    private readonly Lock _eventGate = new();
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
+    private readonly FacadeRelayState _relays = new();
 
     /// <summary>The composed state that owns the collection and source subscription.</summary>
     private readonly State _state;
-
-    /// <summary>Relays state notifications while preserving this facade as the event sender.</summary>
-    private TypedNotificationRelay<PropertyChangedEventArgs, PropertyChangedEventHandler>? _propertyChangedRelay;
 
     /// <summary>Indicates whether this view has been disposed.</summary>
     private int _disposedValue;
@@ -70,38 +67,9 @@ where T : notnull
     /// value has changed.</remarks>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _state.PropertyChanges, value);
 
-            lock (_eventGate)
-            {
-                _propertyChangedRelay ??= new(this, static (handler, sender, eventArgs) => handler(sender, eventArgs));
-                if (_propertyChangedRelay.Add(value))
-                {
-                    _state.PropertyChanged += _propertyChangedRelay.OnEvent;
-                }
-            }
-        }
-
-        remove
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            lock (_eventGate)
-            {
-                if (_propertyChangedRelay?.Remove(value) == true)
-                {
-                    _state.PropertyChanged -= _propertyChangedRelay.OnEvent;
-                }
-            }
-        }
+        remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
     /// <summary>Gets a read-only, observable collection of items of type T.</summary>
@@ -113,13 +81,9 @@ where T : notnull
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="ReactiveView{T}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     public ReactiveView<T> ToProperty(Action<ReadOnlyObservableCollection<T>> propertySetter)
     {
-        ThrowHelper.ThrowIfNull(propertySetter);
-
-        propertySetter(Items);
+        _ = ReactiveViewHelpers.BindToProperty(this, Items, propertySetter);
         return this;
     }
 
@@ -164,13 +128,16 @@ where T : notnull
     }
 
     /// <summary>Owns the mutable data and active subscription used by the facade.</summary>
-    private sealed class State
+    private sealed class State : IDisposable
     {
         /// <summary>The predicate applied to snapshot items and source notifications.</summary>
         private readonly Func<T, bool> _filter;
 
         /// <summary>The mutable collection backing the public read-only view.</summary>
         private readonly ObservableCollection<T> _target = [];
+
+        /// <summary>Publishes property-change notifications when subscribed.</summary>
+        private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
 
         /// <summary>The subscription that feeds source notifications into this state.</summary>
         private IDisposable? _subscription;
@@ -197,11 +164,18 @@ where T : notnull
             }
         }
 
-        /// <summary>Occurs after a source batch changes the view items.</summary>
-        internal event EventHandler<PropertyChangedEventArgs>? PropertyChanged;
+        /// <summary>Gets the observable stream of property-change notifications.</summary>
+        internal IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
 
         /// <summary>Gets the read-only collection exposed by the facade.</summary>
         internal ReadOnlyObservableCollection<T> Items { get; }
+
+        /// <summary>Disposes the active source subscription and property signal.</summary>
+        public void Dispose()
+        {
+            _subscription?.Dispose();
+            _propertyChanges.Dispose();
+        }
 
         /// <summary>Subscribes this fully initialized state to the source stream.</summary>
         /// <param name="stream">The source notification stream.</param>
@@ -218,10 +192,6 @@ where T : notnull
                 .ObserveOn(scheduler)
                 .Subscribe(HandleBatch);
 
-        /// <summary>Disposes the active source subscription.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        internal void Dispose() => _subscription?.Dispose();
-
         /// <summary>Processes a buffered source batch and returns any pooled payloads.</summary>
         /// <param name="batch">The buffered notifications to process.</param>
         private void HandleBatch(IList<CacheNotify<T>> batch)
@@ -232,7 +202,10 @@ where T : notnull
                 notification.Batch?.Dispose();
             }
 
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Items)));
+            if (_propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(new(nameof(Items)));
+            }
         }
 
         /// <summary>Applies one cache notification to the target collection.</summary>
@@ -241,7 +214,7 @@ where T : notnull
         {
             if (notification.Action is CacheAction.Added)
             {
-                AddItem(notification.Item);
+                ReactiveViewHelpers.AddMatchingItem(_target, notification.Item, _filter);
             }
             else if (notification.Action is CacheAction.Removed)
             {
@@ -264,25 +237,12 @@ where T : notnull
             }
             else if (notification.Action is CacheAction.BatchOperation or CacheAction.BatchAdded)
             {
-                AddBatch(notification.Batch);
+                ReactiveViewHelpers.AddMatchingBatch(_target, notification.Batch, _filter);
             }
             else if (notification.Action is CacheAction.BatchRemoved)
             {
-                RemoveBatch(notification.Batch);
+                ReactiveViewHelpers.RemoveBatch(_target, notification.Batch);
             }
-        }
-
-        /// <summary>Adds an item when it satisfies the view filter.</summary>
-        /// <param name="item">The item to consider.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void AddItem(T? item)
-        {
-            if (item is null || !_filter(item))
-            {
-                return;
-            }
-
-            _target.Add(item);
         }
 
         /// <summary>Updates an item and its membership in the filtered view.</summary>
@@ -356,36 +316,6 @@ where T : notnull
             }
 
             _target.RemoveAt(existingIndex);
-        }
-
-        /// <summary>Adds every matching item in a batch.</summary>
-        /// <param name="batch">The batch to add.</param>
-        private void AddBatch(PooledBatch<T>? batch)
-        {
-            if (batch is null)
-            {
-                return;
-            }
-
-            for (var i = 0; i < batch.Count; i++)
-            {
-                AddItem(batch.Items[i]);
-            }
-        }
-
-        /// <summary>Removes every item in a batch.</summary>
-        /// <param name="batch">The batch to remove.</param>
-        private void RemoveBatch(PooledBatch<T>? batch)
-        {
-            if (batch is null)
-            {
-                return;
-            }
-
-            for (var i = 0; i < batch.Count; i++)
-            {
-                _ = _target.Remove(batch.Items[i]);
-            }
         }
     }
 }

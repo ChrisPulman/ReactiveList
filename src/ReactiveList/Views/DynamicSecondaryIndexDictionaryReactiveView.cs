@@ -150,8 +150,7 @@ where TKey : notnull
     /// as a view model property, in a reactive UI pattern.</remarks>
     public DynamicSecondaryIndexDictionaryReactiveView<TKey, TValue> ToProperty(Action<ReadOnlyObservableCollection<KeyValuePair<TKey, TValue>>> propertySetter)
     {
-        ThrowHelper.ThrowIfNull(propertySetter);
-        propertySetter(Items);
+        _ = ReactiveViewHelpers.BindToProperty(this, Items, propertySetter);
         return this;
     }
 
@@ -168,31 +167,6 @@ where TKey : notnull
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose() => _disposables.Dispose();
 
-    /// <summary>Attempts to get the latest value.</summary>
-    /// <param name="source">The source value.</param>
-    /// <param name="value">The latest value.</param>
-    /// <returns><see langword="true"/> when a value was read; otherwise, <see langword="false"/>.</returns>
-    private static bool TryGetLatest(IObservable<object[]> source, out object[]? value)
-    {
-        var hasValue = false;
-        object[]? current = null;
-        using var subscription = source.Subscribe(
-            next =>
-            {
-                if (hasValue)
-                {
-                    return;
-                }
-
-                current = next;
-                hasValue = true;
-            },
-            static _ => { });
-
-        value = current;
-        return hasValue;
-    }
-
     /// <summary>Initializes the view contents and activates its subscriptions.</summary>
     /// <param name="keysObservable">An observable of key arrays to filter by.</param>
     /// <param name="scheduler">The scheduler for dispatching updates.</param>
@@ -201,12 +175,12 @@ where TKey : notnull
     {
         ThrowHelper.ThrowIfNull(keysObservable);
 
-        var hasInitialKeys = TryGetLatest(keysObservable, out var initialKeys);
-        _currentKeys = initialKeys?.ToHashSet() ?? [];
+        var initial = ReactiveViewHelpers.ProbeInitialValue(keysObservable);
+        _currentKeys = initial.Value?.ToHashSet() ?? [];
         RebuildView();
 
         // Subscribe to key changes (skip the first since we already processed it)
-        var keyChanges = hasInitialKeys ? keysObservable.Skip(1) : keysObservable;
+        var keyChanges = initial.HasValue ? keysObservable.Skip(1) : keysObservable;
         _ = keyChanges
             .Subscribe(keys =>
             {

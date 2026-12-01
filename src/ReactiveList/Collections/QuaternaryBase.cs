@@ -44,7 +44,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     private Channel<CacheNotify<TItem>>? _eventChannel;
 
     /// <summary>The lazily initialized gate protecting event processor startup.</summary>
-    private object? _eventGate;
+    private Lock? _eventGate;
 
     /// <summary>The signal that publishes queued collection notifications.</summary>
     private Signal<CacheNotify<TItem>>? _pipeline;
@@ -156,12 +156,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <summary>Removes all items from the cache.</summary>
     public void Clear()
     {
-        // Acquire all locks first to ensure consistency
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Locks[i].EnterWriteLock();
-        }
-
+        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
         try
         {
             for (var i = 0; i < ShardCount; i++)
@@ -173,10 +168,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
         }
         finally
         {
-            for (var i = ShardCount - 1; i >= 0; i--)
-            {
-                Locks[i].ExitWriteLock();
-            }
+            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
         }
 
         // Clear indices outside of locks
@@ -212,6 +204,20 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
     /// <returns>An <see cref="IEnumerator"/> object that can be used to iterate through the collection.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    /// <summary>Gets or initializes the synchronization gate protecting event processor startup.</summary>
+    /// <returns>The event startup gate.</returns>
+    internal Lock GetOrCreateEventGate()
+    {
+        var gate = Volatile.Read(ref _eventGate);
+        if (gate is not null)
+        {
+            return gate;
+        }
+
+        var newGate = new Lock();
+        return Interlocked.CompareExchange(ref _eventGate, newGate, null) ?? newGate;
+    }
 
     /// <summary>Attempts to enqueue a cache event for processing and increments the version counter.</summary>
     /// <param name="action">The cache action type.</param>
@@ -264,7 +270,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             return;
         }
 
-        Emit(CacheAction.BatchOperation, default, CreateBatch(items, count));
+        EmitCopiedBatch(CacheAction.BatchOperation, items, count);
     }
 
     /// <summary>Emits a batch added notification using the specified items and count without additional validation or copying.</summary>
@@ -283,7 +289,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             return;
         }
 
-        Emit(CacheAction.BatchAdded, default, CreateBatch(items, count));
+        EmitCopiedBatch(CacheAction.BatchAdded, items, count);
     }
 
     /// <summary>Emits a batch added notification using the specified number of items from the provided list.</summary>
@@ -304,13 +310,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             return;
         }
 
-        var pool = new TItem[count];
-        for (var i = 0; i < count; i++)
-        {
-            pool[i] = items[i];
-        }
-
-        Emit(CacheAction.BatchAdded, default, new(pool, count, ReturnToPool: false));
+        EmitListBatch(CacheAction.BatchAdded, items, count);
     }
 
     /// <summary>Raises a batch removed event for the specified items.</summary>
@@ -329,7 +329,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             return;
         }
 
-        Emit(CacheAction.BatchRemoved, default, CreateBatch(items, count));
+        EmitCopiedBatch(CacheAction.BatchRemoved, items, count);
     }
 
     /// <summary>Emits a batch removed notification using an already-owned array.</summary>
@@ -344,7 +344,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             return;
         }
 
-        Emit(CacheAction.BatchRemoved, default, new(items, count, ReturnToPool: false));
+        EmitOwnedBatch(CacheAction.BatchRemoved, items, count);
     }
 
     /// <summary>Emits a notification that a batch of items has been removed from the list.</summary>
@@ -363,13 +363,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             return;
         }
 
-        var pool = new TItem[count];
-        for (var i = 0; i < count; i++)
-        {
-            pool[i] = items[i];
-        }
-
-        Emit(CacheAction.BatchRemoved, default, new(pool, count, ReturnToPool: false));
+        EmitListBatch(CacheAction.BatchRemoved, items, count);
     }
 
     /// <summary>Notifies all registered indices that a new item has been added.</summary>
@@ -568,13 +562,7 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             return;
         }
 
-        var gate = Volatile.Read(ref _eventGate);
-        if (gate is null)
-        {
-            var newGate = new object();
-            gate = Interlocked.CompareExchange(ref _eventGate, newGate, null) ?? newGate;
-        }
-
+        var gate = GetOrCreateEventGate();
         lock (gate)
         {
             if (_eventProcessorStarted != 0)
@@ -589,5 +577,56 @@ public abstract class QuaternaryBase<TItem, TValue> : IReactiveSource<TItem>, IN
             Volatile.Write(ref _eventProcessorStarted, 1);
             _ = Task.Factory.StartNew(ProcessEventsAsync, _cts.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
+    }
+
+    /// <summary>Creates a pooled batch copy and transfers ownership to <see cref="Emit(CacheAction, TItem?, PooledBatch{TItem}?)"/>.</summary>
+    /// <param name="action">The cache action to emit.</param>
+    /// <param name="items">The source items to copy into a pooled batch.</param>
+    /// <param name="count">The number of elements to copy.</param>
+    private void EmitCopiedBatch(CacheAction action, TItem[] items, int count)
+    {
+        var batch = (PooledBatch<TItem>?)CreateBatch(items, count);
+        try
+        {
+            Emit(action, default, batch);
+            batch = null;
+        }
+        finally
+        {
+            batch?.Dispose();
+        }
+    }
+
+    /// <summary>Wraps an already-owned array in a batch and transfers ownership to <see cref="Emit(CacheAction, TItem?, PooledBatch{TItem}?)"/>.</summary>
+    /// <param name="action">The cache action to emit.</param>
+    /// <param name="items">The owned items array.</param>
+    /// <param name="count">The number of valid elements in <paramref name="items"/>.</param>
+    private void EmitOwnedBatch(CacheAction action, TItem[] items, int count)
+    {
+        PooledBatch<TItem>? batch = new(items, count, ReturnToPool: false);
+        try
+        {
+            Emit(action, default, batch);
+            batch = null;
+        }
+        finally
+        {
+            batch?.Dispose();
+        }
+    }
+
+    /// <summary>Copies items from a list into a batch and emits the specified batch notification.</summary>
+    /// <param name="action">The cache action to emit.</param>
+    /// <param name="items">The source list containing items to emit.</param>
+    /// <param name="count">The number of elements from the start of <paramref name="items"/> to emit.</param>
+    private void EmitListBatch(CacheAction action, IList<TItem> items, int count)
+    {
+        var copy = new TItem[count];
+        for (var i = 0; i < count; i++)
+        {
+            copy[i] = items[i];
+        }
+
+        EmitOwnedBatch(action, copy, count);
     }
 }

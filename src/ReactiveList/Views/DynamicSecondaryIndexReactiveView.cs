@@ -7,10 +7,7 @@ namespace ReactiveList.Reactive.Views;
 #else
 namespace ReactiveList.Views;
 #endif
-/// <summary>
-/// Provides a reactive view over a <see cref="QuaternaryList{T}"/> filtered by secondary index keys
-/// that can change dynamically. The view rebuilds when the key observable emits new keys.
-/// </summary>
+/// <summary>Provides a reactive view over a <see cref="QuaternaryList{T}"/> filtered by dynamically changing secondary-index keys.</summary>
 /// <typeparam name="T">The type of items in the list.</typeparam>
 /// <typeparam name="TKey">The type of the secondary index key.</typeparam>
 [System.Diagnostics.DebuggerDisplay("DynamicSecondaryIndexReactiveView: {Count}")]
@@ -22,23 +19,11 @@ public sealed class DynamicSecondaryIndexReactiveView<T, TKey> :
 where T : notnull
 where TKey : notnull
 {
-    /// <summary>Serializes changes to the facade's event subscriptions.</summary>
-    private readonly Lock _eventLock = new();
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
+    private readonly FacadeRelayState _relays = new();
 
     /// <summary>Contains the mutable state and subscriptions owned by this view.</summary>
     private readonly State _state;
-
-    /// <summary>Relays collection notifications with this facade as their sender.</summary>
-    private NotificationRelay<NotifyCollectionChangedEventArgs>? _collectionChangedRelay;
-
-    /// <summary>Relays property notifications with this facade as their sender.</summary>
-    private NotificationRelay<PropertyChangedEventArgs>? _propertyChangedRelay;
-
-    /// <summary>The collection handlers currently registered with this facade.</summary>
-    private NotifyCollectionChangedEventHandler? _collectionChangedHandlers;
-
-    /// <summary>The property handlers currently registered with this facade.</summary>
-    private PropertyChangedEventHandler? _propertyChangedHandlers;
 
     /// <summary>Initializes a new instance of the <see cref="DynamicSecondaryIndexReactiveView{T, TKey}"/> class.</summary>
     /// <param name="source">The source list to filter.</param>
@@ -61,17 +46,17 @@ where TKey : notnull
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add => AddCollectionChanged(value);
+        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _state.CollectionChanges, value);
 
-        remove => RemoveCollectionChanged(value);
+        remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
 
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add => AddPropertyChanged(value);
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _state.PropertyChanges, value);
 
-        remove => RemovePropertyChanged(value);
+        remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
     /// <summary>Gets the number of items in the filtered view.</summary>
@@ -101,12 +86,9 @@ where TKey : notnull
     /// <param name="propertySetter">An action that sets a property to the current read-only observable collection of items. Cannot be null.</param>
     /// <returns>The current instance of <see cref="DynamicSecondaryIndexReactiveView{T, TKey}"/> to enable method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown if <paramref name="propertySetter"/> is null.</exception>
-    /// <remarks>This method is typically used to bind the internal collection to an external property, such
-    /// as a view model property, in a reactive UI pattern.</remarks>
     public DynamicSecondaryIndexReactiveView<T, TKey> ToProperty(Action<ReadOnlyObservableCollection<T>> propertySetter)
     {
-        ThrowHelper.ThrowIfNull(propertySetter);
-        propertySetter(Items);
+        _ = ReactiveViewHelpers.BindToProperty(this, Items, propertySetter);
         return this;
     }
 
@@ -121,134 +103,10 @@ where TKey : notnull
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _state.Stop();
-
-    /// <summary>Adds a collection handler and hooks the state when it is the first handler.</summary>
-    /// <param name="handler">The handler to add.</param>
-    private void AddCollectionChanged(NotifyCollectionChangedEventHandler? handler)
-    {
-        if (handler is null)
-        {
-            return;
-        }
-
-        lock (_eventLock)
-        {
-            if (_collectionChangedHandlers is not null)
-            {
-                _collectionChangedHandlers += handler;
-                return;
-            }
-
-            _collectionChangedHandlers = handler;
-            var relay = new NotificationRelay<NotifyCollectionChangedEventArgs>(this);
-            _collectionChangedRelay = relay;
-            _ = relay.Add(DispatchCollectionChanged);
-            _state.HookCollectionChanged(relay);
-        }
-    }
-
-    /// <summary>Removes a collection handler and unhooks the state after the last handler is removed.</summary>
-    /// <param name="handler">The handler to remove.</param>
-    private void RemoveCollectionChanged(NotifyCollectionChangedEventHandler? handler)
-    {
-        if (handler is null)
-        {
-            return;
-        }
-
-        lock (_eventLock)
-        {
-            _collectionChangedHandlers -= handler;
-            if (_collectionChangedHandlers is not null || _collectionChangedRelay is not { } relay)
-            {
-                return;
-            }
-
-            _state.UnhookCollectionChanged(relay);
-            _ = relay.Remove(DispatchCollectionChanged);
-            _collectionChangedRelay = null;
-        }
-    }
-
-    /// <summary>Adds a property handler and hooks the state when it is the first handler.</summary>
-    /// <param name="handler">The handler to add.</param>
-    private void AddPropertyChanged(PropertyChangedEventHandler? handler)
-    {
-        if (handler is null)
-        {
-            return;
-        }
-
-        lock (_eventLock)
-        {
-            if (_propertyChangedHandlers is not null)
-            {
-                _propertyChangedHandlers += handler;
-                return;
-            }
-
-            _propertyChangedHandlers = handler;
-            var relay = new NotificationRelay<PropertyChangedEventArgs>(this);
-            _propertyChangedRelay = relay;
-            _ = relay.Add(DispatchPropertyChanged);
-            _state.HookPropertyChanged(relay);
-        }
-    }
-
-    /// <summary>Removes a property handler and unhooks the state after the last handler is removed.</summary>
-    /// <param name="handler">The handler to remove.</param>
-    private void RemovePropertyChanged(PropertyChangedEventHandler? handler)
-    {
-        if (handler is null)
-        {
-            return;
-        }
-
-        lock (_eventLock)
-        {
-            _propertyChangedHandlers -= handler;
-            if (_propertyChangedHandlers is not null || _propertyChangedRelay is not { } relay)
-            {
-                return;
-            }
-
-            _state.UnhookPropertyChanged(relay);
-            _ = relay.Remove(DispatchPropertyChanged);
-            _propertyChangedRelay = null;
-        }
-    }
-
-    /// <summary>Delivers a relayed collection notification to this facade's subscribers.</summary>
-    /// <param name="sender">The facade reported as the notification sender.</param>
-    /// <param name="eventArgs">The collection notification data.</param>
-    private void DispatchCollectionChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs)
-    {
-        NotifyCollectionChangedEventHandler? handlers;
-        lock (_eventLock)
-        {
-            handlers = _collectionChangedHandlers;
-        }
-
-        handlers?.Invoke(sender, eventArgs);
-    }
-
-    /// <summary>Delivers a relayed property notification to this facade's subscribers.</summary>
-    /// <param name="sender">The facade reported as the notification sender.</param>
-    /// <param name="eventArgs">The property notification data.</param>
-    private void DispatchPropertyChanged(object? sender, PropertyChangedEventArgs eventArgs)
-    {
-        PropertyChangedEventHandler? handlers;
-        lock (_eventLock)
-        {
-            handlers = _propertyChangedHandlers;
-        }
-
-        handlers?.Invoke(sender, eventArgs);
-    }
+    public void Dispose() => _state.Dispose();
 
     /// <summary>Owns the mutable data and subscriptions behind the public facade.</summary>
-    private sealed class State
+    private sealed class State : IDisposable
     {
         /// <summary>The indexed list whose changes feed this view.</summary>
         private readonly QuaternaryList<T> _source;
@@ -265,23 +123,33 @@ where TKey : notnull
         /// <summary>Serializes key changes and collection updates.</summary>
         private readonly Lock _lock = new();
 
+        /// <summary>Publishes property-change notifications when subscribed.</summary>
+        private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
+
         /// <summary>The secondary-index keys currently included in the view.</summary>
         private HashSet<TKey> _currentKeys = [];
-
-        /// <summary>The property notification subscribers attached to this state.</summary>
-        private PropertyChangedEventHandler? _propertyChanged;
 
         /// <summary>Initializes a new instance of the <see cref="State"/> class.</summary>
         /// <param name="source">The source list to filter.</param>
         /// <param name="indexName">The name of the secondary index.</param>
-        /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
+        /// <exception cref="ArgumentNullException">Thrown when <c>source</c> or <c>indexName</c> is <see langword="null"/>.</exception>
         public State(QuaternaryList<T> source, string indexName)
         {
-            _source = source ?? throw new ArgumentNullException(nameof(source));
-            _indexName = indexName ?? throw new ArgumentNullException(nameof(indexName));
+            ThrowHelper.ThrowIfNull(source);
+            ThrowHelper.ThrowIfNull(indexName);
+
+            _source = source;
+            _indexName = indexName;
             _filteredItems = [];
+            CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_filteredItems);
             Items = new(_filteredItems);
         }
+
+        /// <summary>Gets the observable stream of collection-change notifications.</summary>
+        public IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
+
+        /// <summary>Gets the observable stream of property-change notifications.</summary>
+        public IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
 
         /// <summary>Gets the number of items currently in the filtered view.</summary>
         public int Count => _filteredItems.Count;
@@ -304,27 +172,11 @@ where TKey : notnull
             ISequencer scheduler,
             TimeSpan throttle)
         {
-            var hasInitialKeys = false;
-            TKey[]? initialKeys = null;
-            var initialSubscription = keysObservable.Subscribe(
-                next =>
-                {
-                    if (hasInitialKeys)
-                    {
-                        return;
-                    }
-
-                    initialKeys = next;
-                    hasInitialKeys = true;
-                },
-                static _ => { });
-            initialSubscription.Dispose();
-
-            _currentKeys = initialKeys?.ToHashSet() ?? [];
+            var initial = ReactiveViewHelpers.ProbeInitialValue(keysObservable);
+            _currentKeys = initial.Value?.ToHashSet() ?? [];
             RebuildView();
 
-            // Subscribe to key changes before source changes, skipping the value already read.
-            var keyChanges = hasInitialKeys ? keysObservable.Skip(1) : keysObservable;
+            var keyChanges = initial.HasValue ? keysObservable.Skip(1) : keysObservable;
             _ = keyChanges
                 .Subscribe(OnKeysChanged)
                 .DisposeWith(_disposables);
@@ -335,26 +187,6 @@ where TKey : notnull
                 .Subscribe(OnSourceChanged)
                 .DisposeWith(_disposables);
         }
-
-        /// <summary>Adds the collection relay used while the facade has subscribers.</summary>
-        /// <param name="relay">The relay to attach.</param>
-        public void HookCollectionChanged(NotificationRelay<NotifyCollectionChangedEventArgs> relay) =>
-            _filteredItems.CollectionChanged += relay.OnEvent;
-
-        /// <summary>Removes the collection relay after the facade loses its final subscriber.</summary>
-        /// <param name="relay">The relay to detach.</param>
-        public void UnhookCollectionChanged(NotificationRelay<NotifyCollectionChangedEventArgs> relay) =>
-            _filteredItems.CollectionChanged -= relay.OnEvent;
-
-        /// <summary>Adds the property relay used while the facade has subscribers.</summary>
-        /// <param name="relay">The relay to attach.</param>
-        public void HookPropertyChanged(NotificationRelay<PropertyChangedEventArgs> relay) =>
-            _propertyChanged += relay.OnEvent;
-
-        /// <summary>Removes the property relay after the facade loses its final subscriber.</summary>
-        /// <param name="relay">The relay to detach.</param>
-        public void UnhookPropertyChanged(NotificationRelay<PropertyChangedEventArgs> relay) =>
-            _propertyChanged -= relay.OnEvent;
 
         /// <summary>Gets an enumerator over the filtered items.</summary>
         /// <returns>An enumerator over the filtered items.</returns>
@@ -371,8 +203,11 @@ where TKey : notnull
         }
 
         /// <summary>Stops the key and source subscriptions.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Stop() => _disposables.Dispose();
+        public void Dispose()
+        {
+            _disposables.Dispose();
+            _propertyChanges.Dispose();
+        }
 
         /// <summary>Handles a dynamic key change.</summary>
         /// <param name="keys">The keys now included in the view.</param>
@@ -384,7 +219,7 @@ where TKey : notnull
                 RebuildView();
             }
 
-            OnPropertyChanged(nameof(Count));
+            EmitCountChanged();
         }
 
         /// <summary>Handles source change notifications.</summary>
@@ -422,7 +257,17 @@ where TKey : notnull
                 }
             }
 
-            OnPropertyChanged(nameof(Count));
+            EmitCountChanged();
+        }
+
+        /// <summary>Emits a count property-changed notification when the facade has subscribers.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void EmitCountChanged()
+        {
+            if (_propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(new(nameof(Count)));
+            }
         }
 
         /// <summary>Updates an item and its membership in the current secondary-index view.</summary>
@@ -495,11 +340,5 @@ where TKey : notnull
 
             return false;
         }
-
-        /// <summary>Raises a property change notification.</summary>
-        /// <param name="propertyName">The name of the changed property.</param>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void OnPropertyChanged(string propertyName) =>
-            _propertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 }

@@ -94,40 +94,10 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     }
 
     /// <summary>Gets all keys in the dictionary.</summary>
-    public IEnumerable<TKey> Keys
-    {
-        get
-        {
-            for (var i = 0; i < _entryIndex; i++)
-            {
-                ref var entry = ref _entries[i];
-                if (entry.GetNext() < EndOfChain)
-                {
-                    continue; // Skip free entries (Next < -1 means in freelist)
-                }
-
-                yield return entry.GetKey();
-            }
-        }
-    }
+    public IEnumerable<TKey> Keys => ProjectEntries(static (key, _) => key);
 
     /// <summary>Gets all values in the dictionary.</summary>
-    public IEnumerable<TValue> Values
-    {
-        get
-        {
-            for (var i = 0; i < _entryIndex; i++)
-            {
-                ref var entry = ref _entries[i];
-                if (entry.GetNext() < EndOfChain)
-                {
-                    continue; // Skip free entries (Next < -1 means in freelist)
-                }
-
-                yield return entry.GetValue();
-            }
-        }
-    }
+    public IEnumerable<TValue> Values => ProjectEntries(static (_, value) => value);
 
     /// <summary>Gets or sets the value associated with the specified key.</summary>
     /// <param name="key">The key of the value to get or set.</param>
@@ -367,17 +337,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     public void CopyKeysTo(List<TKey> list)
     {
         ThrowHelper.ThrowIfNull(list);
-
-        for (var i = 0; i < _entryIndex; i++)
-        {
-            ref var entry = ref _entries[i];
-            if (entry.GetNext() < EndOfChain)
-            {
-                continue; // Skip free entries (Next < -1 means in freelist)
-            }
-
-            list.Add(entry.GetKey());
-        }
+        CopyEntriesTo(list, static (key, _) => key);
     }
 
     /// <summary>Copies all values to a list.</summary>
@@ -385,17 +345,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     public void CopyValuesTo(List<TValue> list)
     {
         ThrowHelper.ThrowIfNull(list);
-
-        for (var i = 0; i < _entryIndex; i++)
-        {
-            ref var entry = ref _entries[i];
-            if (entry.GetNext() < EndOfChain)
-            {
-                continue; // Skip free entries (Next < -1 means in freelist)
-            }
-
-            list.Add(entry.GetValue());
-        }
+        CopyEntriesTo(list, static (_, value) => value);
     }
 
     /// <summary>Copies all key/value pairs to a list.</summary>
@@ -403,17 +353,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     public void CopyTo(List<KeyValuePair<TKey, TValue>> list)
     {
         ThrowHelper.ThrowIfNull(list);
-
-        for (var i = 0; i < _entryIndex; i++)
-        {
-            ref var entry = ref _entries[i];
-            if (entry.GetNext() < EndOfChain)
-            {
-                continue; // Skip free entries (Next < -1 means in freelist)
-            }
-
-            list.Add(new(entry.GetKey(), entry.GetValue()));
-        }
+        CopyEntriesTo(list, static (key, value) => new(key, value));
     }
 
     /// <summary>Returns arrays to pool and cleans up resources.</summary>
@@ -432,6 +372,44 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
 
         ArrayPool<Entry>.Shared.Return(_entries, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<Entry>());
         _entries = null!;
+    }
+
+    /// <summary>Projects all active entries using the specified selector.</summary>
+    /// <typeparam name="TResult">The projected element type.</typeparam>
+    /// <param name="selector">Projects each active key/value pair.</param>
+    /// <returns>An enumerable sequence of projected elements.</returns>
+    private IEnumerable<TResult> ProjectEntries<TResult>(Func<TKey, TValue, TResult> selector)
+    {
+        for (var i = 0; i < _entryIndex; i++)
+        {
+            ref var entry = ref _entries[i];
+            if (entry.GetNext() < EndOfChain)
+            {
+                continue;
+            }
+
+            yield return selector(entry.GetKey(), entry.GetValue());
+        }
+    }
+
+    /// <summary>Copies projected values from all active entries into <paramref name="list"/>.</summary>
+    /// <typeparam name="TResult">The projected element type.</typeparam>
+    /// <param name="list">The destination list.</param>
+    /// <param name="selector">Projects each active key/value pair.</param>
+    private void CopyEntriesTo<TResult>(List<TResult> list, Func<TKey, TValue, TResult> selector)
+    {
+        ThrowHelper.ThrowIfNull(list);
+
+        for (var i = 0; i < _entryIndex; i++)
+        {
+            ref var entry = ref _entries[i];
+            if (entry.GetNext() < EndOfChain)
+            {
+                continue;
+            }
+
+            list.Add(selector(entry.GetKey(), entry.GetValue()));
+        }
     }
 
     /// <summary>

@@ -74,6 +74,7 @@
     <Compile Include="..\ReactiveList.Tests\ViewChangeBufferTests.cs" Link="Shared\ViewChangeBufferTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveViewStreamTests.cs" Link="Shared\ReactiveViewStreamTests.cs" />
     <Compile Include="..\ReactiveList.Tests\CoreCoverageTests.cs" Link="Shared\CoreCoverageTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\InternalDeduplicationHelpersTests.cs" Link="Shared\InternalDeduplicationHelpersTests.cs" />
   </ItemGroup>
 
 </Project>

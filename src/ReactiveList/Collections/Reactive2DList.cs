@@ -59,7 +59,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <summary>Initializes a new instance of the <see cref="Reactive2DList{T}"/> class containing a single item.</summary>
     /// <param name="item">The item to include as the initial element in the list.</param>
     public Reactive2DList(T item)
-        : base(new ReactiveList<T>(item))
+        : base(CreateSingleRow(item))
     {
     }
 
@@ -276,65 +276,89 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
         base.Dispose(disposing);
     }
 
+    /// <summary>Creates a single-row array containing the specified item.</summary>
+    /// <param name="item">The item to include in the initial row.</param>
+    /// <returns>An array containing the created row.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReactiveList<T>[] CreateSingleRow(T item) => [new(item)];
+
     /// <summary>Materializes nested item sequences directly into reactive rows.</summary>
     /// <param name="items">The nested item sequences.</param>
     /// <returns>The materialized reactive rows.</returns>
-    private static ReactiveList<T>[] CreateRows(IEnumerable<IEnumerable<T>> items)
-    {
-        ThrowHelper.ThrowIfNull(items);
-
-        if (items is ICollection<IEnumerable<T>> collection)
-        {
-            var rows = new ReactiveList<T>[collection.Count];
-            var index = 0;
-            foreach (var item in collection)
-            {
-                rows[index] = new(item);
-                index++;
-            }
-
-            return rows;
-        }
-
-        var result = items is IReadOnlyCollection<IEnumerable<T>> readOnlyCollection
-            ? new List<ReactiveList<T>>(readOnlyCollection.Count)
-            : [];
-        foreach (var item in items)
-        {
-            result.Add(new(item));
-        }
-
-        return result.ToArray();
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReactiveList<T>[] CreateRows(IEnumerable<IEnumerable<T>> items) =>
+        MaterializeRows(items, static rowItems => new(rowItems));
 
     /// <summary>Materializes individual items directly into single-item reactive rows.</summary>
     /// <param name="items">The items to wrap.</param>
     /// <returns>The materialized single-item rows.</returns>
-    private static ReactiveList<T>[] CreateSingleItemRows(IEnumerable<T> items)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ReactiveList<T>[] CreateSingleItemRows(IEnumerable<T> items) =>
+        MaterializeRows(items, static item => new(item));
+
+    /// <summary>Materializes source elements into reactive rows and disposes created rows if iteration fails.</summary>
+    /// <typeparam name="TSource">The source element type.</typeparam>
+    /// <param name="items">The source elements.</param>
+    /// <param name="rowFactory">Creates a row from each source element.</param>
+    /// <returns>The materialized reactive rows.</returns>
+    private static ReactiveList<T>[] MaterializeRows<TSource>(
+        IEnumerable<TSource> items,
+        Func<TSource, ReactiveList<T>> rowFactory)
     {
         ThrowHelper.ThrowIfNull(items);
 
-        if (items is ICollection<T> collection)
+        if (items is ICollection<TSource> collection)
         {
             var rows = new ReactiveList<T>[collection.Count];
             var index = 0;
-            foreach (var item in collection)
+            try
             {
-                rows[index] = new(item);
-                index++;
-            }
+                foreach (var item in collection)
+                {
+                    rows[index] = rowFactory(item);
+                    index++;
+                }
 
-            return rows;
+                return rows;
+            }
+            catch
+            {
+                DisposeCreatedRows(rows, index);
+                throw;
+            }
         }
 
-        var result = items is IReadOnlyCollection<T> readOnlyCollection
+        var result = items is IReadOnlyCollection<TSource> readOnlyCollection
             ? new List<ReactiveList<T>>(readOnlyCollection.Count)
             : [];
-        foreach (var item in items)
+        try
         {
-            result.Add(new(item));
-        }
+            foreach (var item in items)
+            {
+                result.Add(rowFactory(item));
+            }
 
-        return result.ToArray();
+            return result.ToArray();
+        }
+        catch
+        {
+            for (var i = 0; i < result.Count; i++)
+            {
+                result[i].Dispose();
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>Disposes the first <paramref name="count"/> rows in an array after an initialization failure.</summary>
+    /// <param name="rows">The partially populated row array.</param>
+    /// <param name="count">The number of initialized rows.</param>
+    private static void DisposeCreatedRows(ReactiveList<T>[] rows, int count)
+    {
+        for (var i = 0; i < count; i++)
+        {
+            rows[i].Dispose();
+        }
     }
 }

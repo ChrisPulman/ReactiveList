@@ -18,13 +18,22 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     /// <summary>The fixed number of independently locked shards.</summary>
     private const int ShardCount = 4;
 
-    /// <summary>The hash buckets used to partition indexed values.</summary>
-    private readonly ConcurrentDictionary<TKey, HashSet<T>>[] _shards =
+    /// <summary>The per-shard synchronization gates.</summary>
+    private readonly Lock[] _locks =
     [
-        new ConcurrentDictionary<TKey, HashSet<T>>(),
-        new ConcurrentDictionary<TKey, HashSet<T>>(),
-        new ConcurrentDictionary<TKey, HashSet<T>>(),
-        new ConcurrentDictionary<TKey, HashSet<T>>()
+        new(),
+        new(),
+        new(),
+        new()
+    ];
+
+    /// <summary>The hash buckets used to partition indexed values.</summary>
+    private readonly Dictionary<TKey, HashSet<T>>[] _shards =
+    [
+        [],
+        [],
+        [],
+        []
     ];
 
     /// <summary>Adds the specified item to the collection.</summary>
@@ -35,27 +44,23 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
         var key = selector(item);
         var s = GetShardIndex(key);
 
-#if NETFRAMEWORK
-        var set = _shards[s].GetOrAdd(key, static _ => []);
-        lock (set)
+        lock (_locks[s])
         {
+#if NET8_0_OR_GREATER
+            ref var set = ref CollectionsMarshal.GetValueRefOrAddDefault(_shards[s], key, out _);
+            set ??= [];
             _ = set.Add(item);
-        }
 #else
-        _ = _shards[s].AddOrUpdate(
-            key,
-            addValueFactory: static (_, newItem) => [newItem],
-            updateValueFactory: static (key, set, newItem) =>
+            var shard = _shards[s];
+            if (!shard.TryGetValue(key, out var set))
             {
-                lock (set)
-                {
-                    _ = set.Add(newItem);
-                }
+                set = [];
+                shard[key] = set;
+            }
 
-                return set;
-            },
-            factoryArgument: item);
+            _ = set.Add(item);
 #endif
+        }
     }
 
     /// <summary>Removes the specified item from the collection.</summary>
@@ -66,17 +71,18 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
         var key = selector(item);
         var s = GetShardIndex(key);
 
-        if (!_shards[s].TryGetValue(key, out var set))
+        lock (_locks[s])
         {
-            return;
-        }
+            var shard = _shards[s];
+            if (!shard.TryGetValue(key, out var set))
+            {
+                return;
+            }
 
-        lock (set)
-        {
             _ = set.Remove(item);
             if (set.Count == 0)
             {
-                _ = _shards[s].TryRemove(key, out _);
+                _ = shard.Remove(key);
             }
         }
     }
@@ -96,15 +102,10 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     public IEnumerable<T> Lookup(TKey key)
     {
         var s = GetShardIndex(key);
-        if (_shards[s].TryGetValue(key, out var set))
+        lock (_locks[s])
         {
-            lock (set)
-            {
-                return [.. set];
-            }
+            return _shards[s].TryGetValue(key, out var set) ? [.. set] : [];
         }
-
-        return [];
     }
 
     /// <summary>Removes all items from the collection.</summary>
@@ -112,7 +113,10 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     {
         for (var i = 0; i < ShardCount; i++)
         {
-            _shards[i].Clear();
+            lock (_locks[i])
+            {
+                _shards[i].Clear();
+            }
         }
     }
 
@@ -136,5 +140,5 @@ public class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondaryIndex<T
     /// <returns>An integer representing the zero-based index of the shard to which the key is assigned. The value ranges from 0
     /// to 3.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int GetShardIndex(TKey item) => item.GetHashCode() & (ShardCount - 1);
+    private static int GetShardIndex(TKey item) => ShardHash.GetShardIndex4(item);
 }

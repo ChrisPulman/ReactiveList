@@ -75,52 +75,12 @@ internal struct BatchChangeTracker<T> : IDisposable, IEquatable<BatchChangeTrack
     /// <summary>Tracks an added item.</summary>
     /// <param name="item">The item that was added.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void TrackAdded(T item)
-    {
-        _addedItems ??= ArrayPool<T>.Shared.Rent(InitialBufferSize);
-
-        if (_addedCount >= _addedItems.Length)
-        {
-            GrowAdded();
-        }
-
-        _addedItems[_addedCount] = item;
-        _addedCount++;
-    }
+    internal void TrackAdded(T item) =>
+        QuaternaryShardHelpers.AppendPooled(ref _addedItems, ref _addedCount, item, InitialBufferSize, BufferGrowthFactor);
 
     /// <summary>Tracks a removed item.</summary>
     /// <param name="item">The item that was removed.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal void TrackRemoved(T item)
-    {
-        _removedItems ??= ArrayPool<T>.Shared.Rent(InitialBufferSize);
-
-        if (_removedCount >= _removedItems.Length)
-        {
-            GrowRemoved();
-        }
-
-        _removedItems[_removedCount] = item;
-        _removedCount++;
-    }
-
-    /// <summary>Expands the backing store used for added items.</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void GrowAdded()
-    {
-        var newArray = ArrayPool<T>.Shared.Rent(_addedItems!.Length * BufferGrowthFactor);
-        _addedItems.AsSpan(0, _addedCount).CopyTo(newArray);
-        ArrayPool<T>.Shared.Return(_addedItems, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-        _addedItems = newArray;
-    }
-
-    /// <summary>Expands the backing store used for removed items.</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private void GrowRemoved()
-    {
-        var newArray = ArrayPool<T>.Shared.Rent(_removedItems!.Length * BufferGrowthFactor);
-        _removedItems.AsSpan(0, _removedCount).CopyTo(newArray);
-        ArrayPool<T>.Shared.Return(_removedItems, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-        _removedItems = newArray;
-    }
+    internal void TrackRemoved(T item) =>
+        QuaternaryShardHelpers.AppendPooled(ref _removedItems, ref _removedCount, item, InitialBufferSize, BufferGrowthFactor);
 }

@@ -67,43 +67,26 @@ where T : notnull
     public DynamicReactiveView(IReactiveSource<T> source, IObservable<Func<T, bool>> filterObservable, TimeSpan throttle, ISequencer scheduler)
 #endif
     {
-#if NET8_0_OR_GREATER
         ThrowHelper.ThrowIfNull(source);
         ThrowHelper.ThrowIfNull(filterObservable);
         ThrowHelper.ThrowIfNull(scheduler);
-#else
-        if (source is null)
-        {
-            throw new ArgumentNullException(nameof(source));
-        }
-
-        if (filterObservable is null)
-        {
-            throw new ArgumentNullException(nameof(filterObservable));
-        }
-
-        if (scheduler is null)
-        {
-            throw new ArgumentNullException(nameof(scheduler));
-        }
-#endif
 
         _source = source;
         _throttle = throttle;
         _scheduler = scheduler;
         Items = new(_target);
 
-        var hasInitialFilter = TryGetLatest(filterObservable, out var initialFilter);
-        if (hasInitialFilter)
+        var initial = ReactiveViewHelpers.ProbeInitialValue(filterObservable);
+        if (initial.HasValue)
         {
-            _currentFilter = initialFilter ?? (static _ => true);
+            _currentFilter = initial.Value ?? (static _ => true);
         }
 
         RebuildView();
         SubscribeToStream();
 
         // Subscribe to subsequent filter changes with scheduler observation
-        var filterChanges = hasInitialFilter ? filterObservable.Skip(1) : filterObservable;
+        var filterChanges = initial.HasValue ? filterObservable.Skip(1) : filterObservable;
         _ = filterChanges
             .ObserveOn(scheduler)
             .Subscribe(newFilter =>
@@ -133,15 +116,7 @@ where T : notnull
     /// as a view model property, in a reactive UI pattern.</remarks>
     public DynamicReactiveView<T> ToProperty(Action<ReadOnlyObservableCollection<T>> propertySetter)
     {
-#if NET8_0_OR_GREATER
-        ThrowHelper.ThrowIfNull(propertySetter);
-#else
-        if (propertySetter is null)
-        {
-            throw new ArgumentNullException(nameof(propertySetter));
-        }
-#endif
-        propertySetter(Items);
+        _ = ReactiveViewHelpers.BindToProperty(this, Items, propertySetter);
         return this;
     }
 
@@ -185,44 +160,16 @@ where T : notnull
         _disposables.Dispose();
     }
 
-    /// <summary>Attempts to get the latest value.</summary>
-    /// <param name="source">The source value.</param>
-    /// <param name="value">The latest value.</param>
-    /// <returns><see langword="true"/> when a value was read; otherwise, <see langword="false"/>.</returns>
-    private static bool TryGetLatest(IObservable<Func<T, bool>> source, out Func<T, bool>? value)
-    {
-        var hasValue = false;
-        Func<T, bool>? current = null;
-        using var subscription = source.Subscribe(
-            next =>
-            {
-                if (hasValue)
-                {
-                    return;
-                }
-
-                current = next;
-                hasValue = true;
-            },
-            static _ => { });
-
-        value = current;
-        return hasValue;
-    }
-
     /// <summary>
     /// Applies the specified cache change notification to the target collection, updating its contents based on the
     /// action described.
     /// </summary>
     /// <param name="n">A cache notification describing the action to apply and the affected item or batch. Cannot be null.</param>
-    /// <remarks>Supported actions include adding, removing, or clearing items, as well as batch operations.
-    /// Items are only added if they satisfy the current filter criteria. Batch operations process each item in the
-    /// batch individually according to the action.</remarks>
     private void ApplyChange(CacheNotify<T> n)
     {
         if (n.Action is CacheAction.Added)
         {
-            AddItem(n.Item);
+            ReactiveViewHelpers.AddMatchingItem(_target, n.Item, _currentFilter);
         }
         else if (n.Action is CacheAction.Removed)
         {
@@ -241,54 +188,11 @@ where T : notnull
         }
         else if (n.Action is CacheAction.BatchAdded)
         {
-            AddBatch(n.Batch);
+            ReactiveViewHelpers.AddMatchingBatch(_target, n.Batch, _currentFilter);
         }
         else if (n.Action is CacheAction.BatchRemoved)
         {
-            RemoveBatch(n.Batch);
-        }
-    }
-
-    /// <summary>Adds an item when it satisfies the current filter.</summary>
-    /// <param name="item">The item to consider.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void AddItem(T? item)
-    {
-        if (item is null || !_currentFilter(item))
-        {
-            return;
-        }
-
-        _target.Add(item);
-    }
-
-    /// <summary>Adds every matching item in a batch.</summary>
-    /// <param name="batch">The batch to add.</param>
-    private void AddBatch(PooledBatch<T>? batch)
-    {
-        if (batch is null)
-        {
-            return;
-        }
-
-        for (var i = 0; i < batch.Count; i++)
-        {
-            AddItem(batch.Items[i]);
-        }
-    }
-
-    /// <summary>Removes every item in a batch.</summary>
-    /// <param name="batch">The batch to remove.</param>
-    private void RemoveBatch(PooledBatch<T>? batch)
-    {
-        if (batch is null)
-        {
-            return;
-        }
-
-        for (var i = 0; i < batch.Count; i++)
-        {
-            _ = _target.Remove(batch.Items[i]);
+            ReactiveViewHelpers.RemoveBatch(_target, n.Batch);
         }
     }
 

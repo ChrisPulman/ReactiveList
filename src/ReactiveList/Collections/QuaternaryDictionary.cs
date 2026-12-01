@@ -31,50 +31,20 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     private const int StackAllocationThreshold = 1024;
 
     /// <summary>Gets a collection containing all keys from the underlying quads.</summary>
-    public ICollection<TKey> Keys
-    {
-        get
-        {
-            var result = new List<TKey>(Count);
-            for (var i = 0; i < ShardCount; i++)
-            {
-                Locks[i].EnterReadLock();
-                try
-                {
-                    Quads[i].CopyKeysTo(result);
-                }
-                finally
-                {
-                    Locks[i].ExitReadLock();
-                }
-            }
-
-            return result;
-        }
-    }
+    public ICollection<TKey> Keys =>
+        QuaternaryShardHelpers.CollectFromShardsReadLocked<QuadDictionary<TKey, TValue>, TKey>(
+            Locks,
+            Quads,
+            Count,
+            static (shard, list) => shard.CopyKeysTo(list));
 
     /// <summary>Gets a collection containing all values from the underlying quads.</summary>
-    public ICollection<TValue> Values
-    {
-        get
-        {
-            var result = new List<TValue>(Count);
-            for (var i = 0; i < ShardCount; i++)
-            {
-                Locks[i].EnterReadLock();
-                try
-                {
-                    Quads[i].CopyValuesTo(result);
-                }
-                finally
-                {
-                    Locks[i].ExitReadLock();
-                }
-            }
-
-            return result;
-        }
-    }
+    public ICollection<TValue> Values =>
+        QuaternaryShardHelpers.CollectFromShardsReadLocked<QuadDictionary<TKey, TValue>, TValue>(
+            Locks,
+            Quads,
+            Count,
+            static (shard, list) => shard.CopyValuesTo(list));
 
     /// <inheritdoc/>
     protected override IReadOnlyList<IQuad<KeyValuePair<TKey, TValue>>> BaseQuads => Quads;
@@ -449,12 +419,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     {
         ThrowHelper.ThrowIfNull(editAction);
 
-        // Acquire all locks for the edit operation
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Locks[i].EnterWriteLock();
-        }
-
+        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
         try
         {
             var wrapper = new QuaternaryDictEditWrapper(this);
@@ -463,10 +428,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         }
         finally
         {
-            for (var i = ShardCount - 1; i >= 0; i--)
-            {
-                Locks[i].ExitWriteLock();
-            }
+            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
         }
 
         // Emit single batch notification after all changes
@@ -529,16 +491,14 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <summary>Calculates the shard index for the specified key.</summary>
     /// <param name="key">The key for which to determine the shard index. Must not be null.</param>
     /// <returns>The zero-based index of the shard to which the key is assigned.</returns>
-    /// <remarks>Uses golden ratio multiplication for better hash distribution across shards.
-    /// The result is always a value between 0 and 3 (inclusive) for 4 shards.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int GetShard(TKey key)
-    {
-        // Use golden ratio multiplication for better hash distribution
-        // Then shift right by 30 bits to get 2 bits (0-3) for 4 shards
-        var hash = key.GetHashCode();
-        return (int)((uint)(hash * 0x9E3779B9) >> 30);
-    }
+    private static int GetShard(TKey key) => ShardHash.GetShardIndex4(key);
+
+    /// <summary>Calculates the shard index for a key/value entry.</summary>
+    /// <param name="entry">The key/value entry.</param>
+    /// <returns>The zero-based index of the shard to which the entry is assigned.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int GetEntryShard(KeyValuePair<TKey, TValue> entry) => ShardHash.GetShardIndex4(entry.Key);
 
     /// <summary>Collects keys selected by a predicate into a reusable pooled buffer.</summary>
     /// <param name="dictionary">The dictionary to scan.</param>
@@ -560,7 +520,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
             if (keysCount >= keysBuffer.Length)
             {
-                GrowKeysBuffer(ref keysBuffer, keysCount);
+                QuaternaryShardHelpers.GrowPooledBuffer(ref keysBuffer, keysCount, CapacityGrowthFactor);
             }
 
             keysBuffer[keysCount] = item.Key;
@@ -568,17 +528,6 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         }
 
         return keysCount;
-    }
-
-    /// <summary>Grows a pooled key buffer while preserving its active contents.</summary>
-    /// <param name="keysBuffer">The buffer to grow.</param>
-    /// <param name="keysCount">The number of active elements to copy.</param>
-    private static void GrowKeysBuffer(ref TKey[] keysBuffer, int keysCount)
-    {
-        var newBuffer = ArrayPool<TKey>.Shared.Rent(keysBuffer.Length * CapacityGrowthFactor);
-        keysBuffer.AsSpan(0, keysCount).CopyTo(newBuffer);
-        ArrayPool<TKey>.Shared.Return(keysBuffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<TKey>());
-        keysBuffer = newBuffer;
     }
 
     /// <summary>Removes matching entries from one shard while its write lock is held.</summary>
@@ -656,17 +605,10 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         try
         {
             Span<int> shardCounts = stackalloc int[ShardCount];
-            shardCounts.Clear();
             var itemsSpan = items.AsSpan();
-            for (var i = 0; i < count; i++)
-            {
-                var shardIndex = GetShard(itemsSpan[i].Key);
-                shardIndexes[i] = shardIndex;
-                shardCounts[shardIndex]++;
-            }
+            _ = QuaternaryShardHelpers.PartitionSpan(itemsSpan, shardIndexes, shardCounts, GetEntryShard);
 
-            EnterAllWriteLocks();
-
+            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
             try
             {
                 EnsureShardCapacities(shardCounts);
@@ -674,7 +616,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             }
             finally
             {
-                ExitAllWriteLocks();
+                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
             }
         }
         finally
@@ -690,9 +632,6 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
     /// <summary>Adds a collection of key/value pairs to the underlying data structure, distributing them across shards as appropriate.</summary>
     /// <param name="items">The list of key/value pairs to add. Cannot be null. Each key is assigned to a shard based on its value.</param>
-    /// <remarks>If the number of items meets or exceeds a parallelization threshold, the addition is
-    /// performed in parallel for improved performance. The method acquires write locks on affected shards during the
-    /// operation. Indices, if present, are updated for each added value.</remarks>
     private void AddRangeCore(IList<KeyValuePair<TKey, TValue>> items)
     {
         var count = items.Count;
@@ -709,16 +648,9 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         try
         {
             Span<int> shardCounts = stackalloc int[ShardCount];
-            shardCounts.Clear();
-            for (var i = 0; i < count; i++)
-            {
-                var shardIndex = GetShard(items[i].Key);
-                shardIndexes[i] = shardIndex;
-                shardCounts[shardIndex]++;
-            }
+            _ = QuaternaryShardHelpers.PartitionList(items, count, shardIndexes, shardCounts, GetEntryShard);
 
-            EnterAllWriteLocks();
-
+            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
             try
             {
                 EnsureShardCapacities(shardCounts);
@@ -726,7 +658,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
             }
             finally
             {
-                ExitAllWriteLocks();
+                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
             }
         }
         finally
@@ -817,29 +749,42 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         return exists ? 0 : 1;
     }
 
-    /// <summary>Acquires every shard write lock in stable order.</summary>
-    private void EnterAllWriteLocks()
+    /// <summary>Removes one key while all shard write locks are held.</summary>
+    /// <param name="key">The key to remove.</param>
+    /// <param name="hasIndices">Whether secondary indices need updates.</param>
+    /// <returns>One when the key existed and was removed; otherwise, zero.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int TryRemoveKeyUnsafe(TKey key, bool hasIndices)
     {
-        for (var i = 0; i < ShardCount; i++)
+        var shardIdx = GetShard(key);
+        if (!Quads[shardIdx].Remove(key, out var val))
         {
-            Locks[i].EnterWriteLock();
+            return 0;
         }
+
+        if (hasIndices)
+        {
+            NotifyIndicesRemoved(val);
+        }
+
+        return 1;
     }
 
-    /// <summary>Releases every shard write lock in reverse order.</summary>
-    private void ExitAllWriteLocks()
+    /// <summary>Applies a batch count delta and emits a batch notification when at least one key was removed.</summary>
+    /// <param name="removed">The number of removed entries.</param>
+    private void FinalizeRemovedBatch(int removed)
     {
-        for (var i = ShardCount - 1; i >= 0; i--)
+        if (removed <= 0)
         {
-            Locks[i].ExitWriteLock();
+            return;
         }
+
+        AddToCount(-removed);
+        Emit(CacheAction.BatchOperation, default);
     }
 
     /// <summary>Removes the specified keys from the underlying data store, updating all relevant shards and indices as necessary.</summary>
     /// <param name="keys">An array of keys to remove from the data store. Cannot be null. If the array is empty, no action is taken.</param>
-    /// <remarks>This method distributes key removals across internal shards for efficiency. For large numbers
-    /// of keys, removals may be processed in parallel to improve performance. Any associated indices are updated
-    /// accordingly when keys are removed.</remarks>
     private void RemoveKeysCore(TKey[] keys)
     {
         var count = keys.Length;
@@ -851,53 +796,25 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         var keysSpan = keys.AsSpan();
         var removed = 0;
 
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Locks[i].EnterWriteLock();
-        }
-
+        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
         try
         {
             var hasIndices = !Indices.IsEmpty;
             for (var i = 0; i < count; i++)
             {
-                var key = keysSpan[i];
-                var shardIdx = GetShard(key);
-                if (!Quads[shardIdx].Remove(key, out var val))
-                {
-                    continue;
-                }
-
-                removed++;
-                if (hasIndices)
-                {
-                    NotifyIndicesRemoved(val);
-                }
+                removed += TryRemoveKeyUnsafe(keysSpan[i], hasIndices);
             }
         }
         finally
         {
-            for (var i = ShardCount - 1; i >= 0; i--)
-            {
-                Locks[i].ExitWriteLock();
-            }
+            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
         }
 
-        if (removed <= 0)
-        {
-            return;
-        }
-
-        AddToCount(-removed);
-        Emit(CacheAction.BatchOperation, default);
+        FinalizeRemovedBatch(removed);
     }
 
     /// <summary>Removes the specified keys from the underlying data store, updating any associated indices as needed.</summary>
     /// <param name="keys">A list of keys to remove from the data store. Cannot be null. Keys that do not exist are ignored.</param>
-    /// <remarks>This method processes removals in parallel if the number of keys meets or exceeds a
-    /// predefined threshold for improved performance. Associated indices are updated for each successfully removed key.
-    /// The method is not thread-safe and should be called with appropriate synchronization if used in a multithreaded
-    /// context.</remarks>
     private void RemoveKeysCore(IList<TKey> keys)
     {
         var count = keys.Count;
@@ -908,45 +825,21 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
 
         var removed = 0;
 
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Locks[i].EnterWriteLock();
-        }
-
+        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
         try
         {
             var hasIndices = !Indices.IsEmpty;
             for (var i = 0; i < count; i++)
             {
-                var key = keys[i];
-                var shardIdx = GetShard(key);
-                if (!Quads[shardIdx].Remove(key, out var val))
-                {
-                    continue;
-                }
-
-                removed++;
-                if (hasIndices)
-                {
-                    NotifyIndicesRemoved(val);
-                }
+                removed += TryRemoveKeyUnsafe(keys[i], hasIndices);
             }
         }
         finally
         {
-            for (var i = ShardCount - 1; i >= 0; i--)
-            {
-                Locks[i].ExitWriteLock();
-            }
+            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
         }
 
-        if (removed <= 0)
-        {
-            return;
-        }
-
-        AddToCount(-removed);
-        Emit(CacheAction.BatchOperation, default);
+        FinalizeRemovedBatch(removed);
     }
 
     /// <summary>Gets data for the GetCountUnsafe operation.</summary>
@@ -976,37 +869,18 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         /// <remarks>The returned collection reflects the current set of keys in the dictionary at the
         /// time of the call. The order of the keys in the collection is not guaranteed. Modifications to the dictionary
         /// after retrieving the collection are not reflected in the returned collection.</remarks>
-        public ICollection<TKey> Keys
-        {
-            get
-            {
-                var result = new List<TKey>(Count);
-                for (var i = 0; i < ShardCount; i++)
-                {
-                    _parent.Quads[i].CopyKeysTo(result);
-                }
-
-                return result;
-            }
-        }
+        public ICollection<TKey> Keys =>
+            QuaternaryShardHelpers.CollectFromShardsUnsafe<QuadDictionary<TKey, TValue>, TKey>(
+                _parent.Quads,
+                Count,
+                static (shard, list) => shard.CopyKeysTo(list));
 
         /// <summary>Gets a collection containing all values in the dictionary.</summary>
-        /// <remarks>The order of the values in the returned collection is not guaranteed. The returned
-        /// collection is a snapshot and is not updated if the dictionary changes after the property is
-        /// accessed.</remarks>
-        public ICollection<TValue> Values
-        {
-            get
-            {
-                var result = new List<TValue>(Count);
-                for (var i = 0; i < ShardCount; i++)
-                {
-                    _parent.Quads[i].CopyValuesTo(result);
-                }
-
-                return result;
-            }
-        }
+        public ICollection<TValue> Values =>
+            QuaternaryShardHelpers.CollectFromShardsUnsafe<QuadDictionary<TKey, TValue>, TValue>(
+                _parent.Quads,
+                Count,
+                static (shard, list) => shard.CopyValuesTo(list));
 
         /// <summary>Gets the total number of elements contained in all shards.</summary>
         public int Count

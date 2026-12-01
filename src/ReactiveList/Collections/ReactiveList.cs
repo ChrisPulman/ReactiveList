@@ -974,7 +974,7 @@ public class ReactiveList<T> : IReactiveList<T>
             difference.Add(item);
         }
 
-        return difference is null || difference.Count == 0 ? [] : [.. difference];
+        return difference is null ? [] : [.. difference];
     }
 
     /// <summary>Extracts items from a cache notification.</summary>
@@ -1030,7 +1030,7 @@ public class ReactiveList<T> : IReactiveList<T>
             return;
         }
 
-        _streamPipeline!.OnNext(new(action, default, CreateBatch(items)));
+        EmitObservedStreamBatch(action, items);
     }
 
     /// <summary>Sets data for the SetItem operation.</summary>
@@ -1235,7 +1235,7 @@ public class ReactiveList<T> : IReactiveList<T>
         TrackAddedRange(items);
         if (_streamPipeline?.HasObservers == true)
         {
-            EmitStream(CacheAction.BatchAdded, default, CreateBatch(items), startIndex);
+            EmitObservedStreamBatch(CacheAction.BatchAdded, items, startIndex);
         }
 
         if (!notifyINPC)
@@ -1280,7 +1280,7 @@ public class ReactiveList<T> : IReactiveList<T>
         TrackRemovedRange(items);
         if (_streamPipeline?.HasObservers == true)
         {
-            EmitStream(CacheAction.BatchRemoved, default, CreateBatch(items));
+            EmitObservedStreamBatch(CacheAction.BatchRemoved, items);
         }
 
         if (!notifyINPC)
@@ -1307,7 +1307,7 @@ public class ReactiveList<T> : IReactiveList<T>
         {
             if (clearedItems.Length > 0)
             {
-                EmitStream(CacheAction.Cleared, default, CreateBatch(clearedItems));
+                EmitObservedStreamBatch(CacheAction.Cleared, clearedItems);
             }
             else
             {
@@ -1360,6 +1360,24 @@ public class ReactiveList<T> : IReactiveList<T>
         _itemsRemovedCollection!.Clear();
         OnPropertyChanged(nameof(Count));
         OnPropertyChanged(ItemArray);
+    }
+
+    /// <summary>Creates a pooled batch and emits it to the stream pipeline with disposal fallback.</summary>
+    /// <param name="action">The cache action type.</param>
+    /// <param name="items">The items to copy into the batch.</param>
+    /// <param name="currentIndex">The starting index for the batch, or -1 if not applicable.</param>
+    private void EmitObservedStreamBatch(CacheAction action, T[] items, int currentIndex = -1)
+    {
+        var batch = (PooledBatch<T>?)CreateBatch(items);
+        try
+        {
+            EmitStream(action, default, batch, currentIndex);
+            batch = null;
+        }
+        finally
+        {
+            batch?.Dispose();
+        }
     }
 
     /// <summary>Emits a cache event to the Stream pipeline.</summary>

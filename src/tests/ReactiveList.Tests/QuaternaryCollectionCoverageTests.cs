@@ -632,8 +632,7 @@ public class QuaternaryCollectionCoverageTests
         }
 
         using var startedRaceHarness = new QuaternaryBaseHarness();
-        var gate = new object();
-        SetPrivateField(startedRaceHarness, "_eventGate", gate);
+        var gate = startedRaceHarness.GetOrCreateEventGate();
 
         Task ensureTask;
         lock (gate)

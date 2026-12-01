@@ -29,20 +29,40 @@ public static class EditableListWrapperPool
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static PooledEditableListWrapper<T> Rent<T>(
         List<T> list,
-        ObservableCollection<T>? observableCollection)
-    {
-        if (EditableListWrapperPool<T>.TryRent(out var wrapper) && wrapper is not null)
-        {
-            wrapper.Initialize(list, observableCollection);
-            return wrapper;
-        }
-
-        return new(list, observableCollection);
-    }
+        ObservableCollection<T>? observableCollection) =>
+        RentCore(list, observableCollection);
 
     /// <summary>Returns a wrapper to the pool for reuse.</summary>
     /// <typeparam name="T">The wrapped element type.</typeparam>
     /// <param name="wrapper">The wrapper to return.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static void Return<T>(PooledEditableListWrapper<T> wrapper) => EditableListWrapperPool<T>.Return(wrapper);
+
+    /// <summary>Rents and initializes a pooled wrapper while disposing the rental if initialization fails.</summary>
+    /// <typeparam name="T">The wrapped element type.</typeparam>
+    /// <param name="list">The underlying list to wrap.</param>
+    /// <param name="observableCollection">The optional observable collection to keep in sync.</param>
+    /// <returns>A pooled or newly constructed wrapper instance.</returns>
+    private static PooledEditableListWrapper<T> RentCore<T>(
+        List<T> list,
+        ObservableCollection<T>? observableCollection)
+    {
+        PooledEditableListWrapper<T>? wrapper = null;
+        try
+        {
+            if (EditableListWrapperPool<T>.TryRent(out wrapper) && wrapper is not null)
+            {
+                wrapper.Initialize(list, observableCollection);
+                var rented = wrapper;
+                wrapper = null;
+                return rented;
+            }
+        }
+        finally
+        {
+            wrapper?.Dispose();
+        }
+
+        return new(list, observableCollection);
+    }
 }

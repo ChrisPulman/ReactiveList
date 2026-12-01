@@ -14,157 +14,62 @@ namespace ReactiveList.Core;
 public sealed class ReactiveGroup<TKey, T> : IGrouping<TKey, T>, INotifyCollectionChanged, INotifyPropertyChanged
     where TKey : notnull
 {
-    /// <summary>Synchronizes collection-changed subscriptions to the facade.</summary>
-    private readonly Lock _collectionChangedGate = new();
+    /// <summary>Holds the synchronization gate and lazy notification relays for this facade.</summary>
+    private readonly FacadeRelayState _relays = new();
 
-    /// <summary>Synchronizes property-changed subscriptions to the facade.</summary>
-    private readonly Lock _propertyChangedGate = new();
+    /// <summary>The mutable items backing this group.</summary>
+    private readonly ObservableCollection<T> _items;
 
-    /// <summary>Owns the observable collection and its source subscription.</summary>
-    private readonly State _state;
+    /// <summary>Cold observable forwarding collection-change events while subscribed.</summary>
+    private readonly IObservable<NotifyCollectionChangedEventArgs> _collectionChanges;
 
-    /// <summary>Relays collection notifications through this facade when it has subscribers.</summary>
-    private TypedNotificationRelay<NotifyCollectionChangedEventArgs, NotifyCollectionChangedEventHandler>? _collectionChangedRelay;
-
-    /// <summary>Relays property notifications through this facade when it has subscribers.</summary>
-    private TypedNotificationRelay<PropertyChangedEventArgs, PropertyChangedEventHandler>? _propertyChangedRelay;
+    /// <summary>Cold observable forwarding Count and Item[] property-change events while subscribed.</summary>
+    private readonly IObservable<PropertyChangedEventArgs> _propertyChanges;
 
     /// <summary>Initializes a new instance of the <see cref="ReactiveGroup{TKey, T}"/> class.</summary>
     /// <param name="key">The group key.</param>
     /// <param name="items">The items in the group.</param>
     public ReactiveGroup(TKey key, ObservableCollection<T> items)
     {
+        ThrowHelper.ThrowIfNull(items);
+
         Key = key;
-        _state = new(items);
-        Items = _state.ReadOnlyItems;
-        _state.Activate();
+        _items = items;
+        Items = new(items);
+        _collectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(items);
+        _propertyChanges = FacadeNotificationHelper.ObserveCollectionPropertyChanges(items);
     }
 
     /// <inheritdoc/>
     public event NotifyCollectionChangedEventHandler? CollectionChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
+        add => FacadeNotificationHelper.AddCollectionChanged(_relays, this, _collectionChanges, value);
 
-            lock (_collectionChangedGate)
-            {
-                _collectionChangedRelay ??= new(this, static (handler, sender, eventArgs) => handler(sender, eventArgs));
-                if (_collectionChangedRelay.Add(value))
-                {
-                    _state.CollectionChanged += _collectionChangedRelay.OnEvent;
-                }
-            }
-        }
-
-        remove
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            lock (_collectionChangedGate)
-            {
-                if (_collectionChangedRelay?.Remove(value) is true)
-                {
-                    _state.CollectionChanged -= _collectionChangedRelay.OnEvent;
-                }
-            }
-        }
+        remove => FacadeNotificationHelper.RemoveCollectionChanged(_relays, value);
     }
 
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged
     {
-        add
-        {
-            if (value is null)
-            {
-                return;
-            }
+        add => FacadeNotificationHelper.AddPropertyChanged(_relays, this, _propertyChanges, value);
 
-            lock (_propertyChangedGate)
-            {
-                _propertyChangedRelay ??= new(this, static (handler, sender, eventArgs) => handler(sender, eventArgs));
-                if (_propertyChangedRelay.Add(value))
-                {
-                    _state.PropertyChanged += _propertyChangedRelay.OnEvent;
-                }
-            }
-        }
-
-        remove
-        {
-            if (value is null)
-            {
-                return;
-            }
-
-            lock (_propertyChangedGate)
-            {
-                if (_propertyChangedRelay?.Remove(value) is true)
-                {
-                    _state.PropertyChanged -= _propertyChangedRelay.OnEvent;
-                }
-            }
-        }
+        remove => FacadeNotificationHelper.RemovePropertyChanged(_relays, value);
     }
 
     /// <summary>Gets the group key.</summary>
     public TKey Key { get; }
 
     /// <summary>Gets the number of items in the group.</summary>
-    public int Count => _state.Items.Count;
+    public int Count => _items.Count;
 
     /// <summary>Gets the items in the group for UI binding.</summary>
     public ReadOnlyObservableCollection<T> Items { get; }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IEnumerator<T> GetEnumerator() => _state.Items.GetEnumerator();
+    public IEnumerator<T> GetEnumerator() => _items.GetEnumerator();
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-
-    /// <summary>Owns source notifications independently of the public facade.</summary>
-    private sealed class State
-    {
-        /// <summary>Initializes a new instance of the <see cref="State"/> class.</summary>
-        /// <param name="items">The items in the group.</param>
-        internal State(ObservableCollection<T> items)
-        {
-            Items = items;
-            ReadOnlyItems = new(items);
-        }
-
-        /// <summary>Raised when the source collection changes.</summary>
-        internal event EventHandler<NotifyCollectionChangedEventArgs>? CollectionChanged;
-
-        /// <summary>Raised when a facade property changes.</summary>
-        internal event EventHandler<PropertyChangedEventArgs>? PropertyChanged;
-
-        /// <summary>Gets the mutable source items.</summary>
-        internal ObservableCollection<T> Items { get; }
-
-        /// <summary>Gets the read-only source projection.</summary>
-        internal ReadOnlyObservableCollection<T> ReadOnlyItems { get; }
-
-        /// <summary>Subscribes this fully constructed state to its source.</summary>
-        internal void Activate() => Items.CollectionChanged += OnCollectionChanged;
-
-        /// <summary>Forwards a source collection notification to the active facade relays.</summary>
-        /// <param name="sender">The source collection.</param>
-        /// <param name="eventArgs">The collection change details.</param>
-        private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs eventArgs)
-        {
-            PropertyChanged?.Invoke(sender, new(nameof(Count)));
-            PropertyChanged?.Invoke(sender, new("Item[]"));
-            CollectionChanged?.Invoke(sender, eventArgs);
-        }
-    }
 }

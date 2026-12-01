@@ -44,20 +44,11 @@ public static class QuaternaryExtensions
             ThrowHelper.ThrowIfNull(dict);
             ThrowHelper.ThrowIfNull(indexName);
 
-            return stream.Map(notification =>
-            {
-                bool Matches(KeyValuePair<TKey, TValue> item) =>
-                    item.Value is not null && dict.ValueMatchesSecondaryIndex(indexName, item.Value, indexKey);
-
-                return notification.Action switch
-                {
-                    CacheAction.Added or CacheAction.Removed or CacheAction.Cleared
-                        when notification.Action == CacheAction.Cleared || Matches(notification.Item) => notification,
-                    CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
-                        ReactiveListExtensions.FilterBatchByPredicate(notification, Matches),
-                    _ => null
-                };
-            }).Where(static n => n is not null).Map(static n => n!);
+            var request = new SecondaryIndexFilterRequest<QuaternaryDictionary<TKey, TValue>, TIndexKey>(dict, indexName, indexKey, null);
+            return BatchFilterHelper.FilterNotificationStream(
+                stream,
+                request,
+                static (item, req) => item.Value is not null && req.Source.ValueMatchesSecondaryIndex(req.IndexName, item.Value, req.SingleKey!));
         }
 
         /// <summary>
@@ -69,9 +60,6 @@ public static class QuaternaryExtensions
         /// <param name="indexKeys">The key values to filter by. Items whose values match any of these keys are included.</param>
         /// <returns>An observable sequence of cache notifications that only includes items whose values match any of the specified
         /// secondary index keys.</returns>
-        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary value index
-        /// with multiple keys (OR logic). The returned observable emits filtered cache notifications that only contain
-        /// items whose values match any of the specified keys.</remarks>
         public IObservable<CacheNotify<KeyValuePair<TKey, TValue>>> FilterBySecondaryIndex<TIndexKey>(QuaternaryDictionary<TKey, TValue> dict, string indexName, params TIndexKey[] indexKeys)
             where TIndexKey : notnull
         {
@@ -80,20 +68,8 @@ public static class QuaternaryExtensions
             ThrowHelper.ThrowIfNull(indexName);
             ThrowHelper.ThrowIfNull(indexKeys);
 
-            return stream.Map(notification =>
-            {
-                bool Matches(KeyValuePair<TKey, TValue> item) =>
-                    item.Value is not null && Array.Exists(indexKeys, key => dict.ValueMatchesSecondaryIndex(indexName, item.Value, key));
-
-                return notification.Action switch
-                {
-                    CacheAction.Added or CacheAction.Removed or CacheAction.Cleared
-                        when notification.Action == CacheAction.Cleared || Matches(notification.Item) => notification,
-                    CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
-                        ReactiveListExtensions.FilterBatchByPredicate(notification, Matches),
-                    _ => null
-                };
-            }).Where(static n => n is not null).Map(static n => n!);
+            var request = new SecondaryIndexFilterRequest<QuaternaryDictionary<TKey, TValue>, TIndexKey>(dict, indexName, default, indexKeys);
+            return BatchFilterHelper.FilterNotificationStream(stream, request, MatchesAnyDictionaryKey);
         }
     }
 
@@ -109,9 +85,6 @@ public static class QuaternaryExtensions
         /// <param name="indexName">The name of the secondary index to use for filtering.</param>
         /// <param name="key">The key value to filter by.</param>
         /// <returns>An observable sequence of cache notifications that only includes items matching the specified secondary index key.</returns>
-        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary index.
-        /// The returned observable emits filtered cache notifications that only contain items matching the specified key.
-        /// This is useful for reactive pipelines where you need to filter data changes by secondary index criteria.</remarks>
         public IObservable<CacheNotify<T>> FilterBySecondaryIndex<TKey>(QuaternaryList<T> list, string indexName, TKey key)
             where TKey : notnull
         {
@@ -119,20 +92,11 @@ public static class QuaternaryExtensions
             ThrowHelper.ThrowIfNull(list);
             ThrowHelper.ThrowIfNull(indexName);
 
-            return stream.Map(notification =>
-            {
-                bool Matches(T item) => list.ItemMatchesSecondaryIndex(indexName, item, key);
-
-                return notification.Action switch
-                {
-                    CacheAction.Added or CacheAction.Removed or CacheAction.Cleared
-                        when notification.Action == CacheAction.Cleared
-                             || (notification.Item is not null && Matches(notification.Item)) => notification,
-                    CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
-                        ReactiveListExtensions.FilterBatchByPredicate(notification, Matches),
-                    _ => null
-                };
-            }).Where(static n => n is not null).Map(static n => n!);
+            var request = new SecondaryIndexFilterRequest<QuaternaryList<T>, TKey>(list, indexName, key, null);
+            return BatchFilterHelper.FilterNotificationStream(
+                stream,
+                request,
+                static (item, req) => req.Source.ItemMatchesSecondaryIndex(req.IndexName, item, req.SingleKey!));
         }
 
         /// <summary>Filters the cache notification stream to only include items that match any of the specified secondary index keys.</summary>
@@ -142,9 +106,6 @@ public static class QuaternaryExtensions
         /// <param name="keys">The key values to filter by. Items matching any of these keys are included.</param>
         /// <returns>An observable sequence of cache notifications that only includes items matching any of the specified
         /// secondary index keys.</returns>
-        /// <remarks>This extension method enables efficient stream filtering using a pre-configured secondary index
-        /// with multiple keys (OR logic). The returned observable emits filtered cache notifications that only contain
-        /// items matching any of the specified keys.</remarks>
         public IObservable<CacheNotify<T>> FilterBySecondaryIndex<TKey>(QuaternaryList<T> list, string indexName, params TKey[] keys)
             where TKey : notnull
         {
@@ -153,20 +114,8 @@ public static class QuaternaryExtensions
             ThrowHelper.ThrowIfNull(indexName);
             ThrowHelper.ThrowIfNull(keys);
 
-            return stream.Map(notification =>
-            {
-                bool Matches(T item) => Array.Exists(keys, key => list.ItemMatchesSecondaryIndex(indexName, item, key));
-
-                return notification.Action switch
-                {
-                    CacheAction.Added or CacheAction.Removed or CacheAction.Cleared
-                        when notification.Action == CacheAction.Cleared
-                             || (notification.Item is not null && Matches(notification.Item)) => notification,
-                    CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation when notification.Batch is not null =>
-                        ReactiveListExtensions.FilterBatchByPredicate(notification, Matches),
-                    _ => null
-                };
-            }).Where(static n => n is not null).Map(static n => n!);
+            var request = new SecondaryIndexFilterRequest<QuaternaryList<T>, TKey>(list, indexName, default, keys);
+            return BatchFilterHelper.FilterNotificationStream(stream, request, MatchesAnyListKey);
         }
     }
 
@@ -496,5 +445,62 @@ public static class QuaternaryExtensions
 
             return new(list, indexName, keysObservable, scheduler, TimeSpan.FromMilliseconds(throttleMs));
         }
+    }
+
+    /// <summary>Determines whether a dictionary entry's value matches any key in <paramref name="request"/>.</summary>
+    /// <typeparam name="TKey">The dictionary key type.</typeparam>
+    /// <typeparam name="TValue">The dictionary value type.</typeparam>
+    /// <typeparam name="TIndexKey">The secondary-index key type.</typeparam>
+    /// <param name="item">The candidate entry.</param>
+    /// <param name="request">The secondary-index filter request.</param>
+    /// <returns><see langword="true"/> when the entry matches at least one requested key; otherwise, <see langword="false"/>.</returns>
+    private static bool MatchesAnyDictionaryKey<TKey, TValue, TIndexKey>(
+        KeyValuePair<TKey, TValue> item,
+        SecondaryIndexFilterRequest<QuaternaryDictionary<TKey, TValue>, TIndexKey> request)
+        where TKey : notnull
+        where TIndexKey : notnull
+    {
+        if (item.Value is null || request.Keys is not { Length: > 0 } keys)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (request.Source.ValueMatchesSecondaryIndex(request.IndexName, item.Value, keys[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Determines whether an item matches any key in <paramref name="request"/>.</summary>
+    /// <typeparam name="T">The list item type.</typeparam>
+    /// <typeparam name="TIndexKey">The secondary-index key type.</typeparam>
+    /// <param name="item">The candidate item.</param>
+    /// <param name="request">The secondary-index filter request.</param>
+    /// <returns><see langword="true"/> when the item matches at least one requested key; otherwise, <see langword="false"/>.</returns>
+    private static bool MatchesAnyListKey<T, TIndexKey>(
+        T item,
+        SecondaryIndexFilterRequest<QuaternaryList<T>, TIndexKey> request)
+        where T : notnull
+        where TIndexKey : notnull
+    {
+        if (request.Keys is not { Length: > 0 } keys)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < keys.Length; i++)
+        {
+            if (request.Source.ItemMatchesSecondaryIndex(request.IndexName, item, keys[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

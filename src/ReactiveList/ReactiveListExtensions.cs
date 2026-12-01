@@ -568,22 +568,8 @@ public static class ReactiveListExtensions
             ISequencer? scheduler,
             int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(filter);
-#else
-            if (list is null)
-            {
-                throw new ArgumentNullException(nameof(list));
-            }
-
-            if (filter is null)
-            {
-                throw new ArgumentNullException(nameof(filter));
-            }
-#endif
-
-            return new(list, filter, scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs));
+            var options = ReactiveViewHelpers.ResolveListViewOptions(list, filter, scheduler, throttleMs);
+            return new(list, filter, options.Scheduler, options.Throttle);
         }
 
         /// <summary>Creates an unfiltered view of the reactive list that updates automatically when the source changes.</summary>
@@ -650,22 +636,8 @@ public static class ReactiveListExtensions
             ISequencer? scheduler,
             int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(filterObservable);
-#else
-            if (list is null)
-            {
-                throw new ArgumentNullException(nameof(list));
-            }
-
-            if (filterObservable is null)
-            {
-                throw new ArgumentNullException(nameof(filterObservable));
-            }
-#endif
-
-            return new(list, filterObservable, scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs));
+            var options = ReactiveViewHelpers.ResolveListViewOptions(list, filterObservable, scheduler, throttleMs);
+            return new(list, filterObservable, options.Scheduler, options.Throttle);
         }
 
         /// <summary>Creates a sorted view of the reactive list that updates automatically when the source changes.</summary>
@@ -702,22 +674,8 @@ public static class ReactiveListExtensions
             ISequencer? scheduler,
             int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(comparer);
-#else
-            if (list is null)
-            {
-                throw new ArgumentNullException(nameof(list));
-            }
-
-            if (comparer is null)
-            {
-                throw new ArgumentNullException(nameof(comparer));
-            }
-#endif
-
-            return new(list, comparer, scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs));
+            var options = ReactiveViewHelpers.ResolveListViewOptions(list, comparer, scheduler, throttleMs);
+            return new(list, comparer, options.Scheduler, options.Throttle);
         }
 
         /// <summary>Creates a sorted view of the reactive list using a key selector.</summary>
@@ -799,26 +757,12 @@ public static class ReactiveListExtensions
             ISequencer? scheduler,
             int throttleMs)
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(keySelector);
-#else
-            if (list is null)
-            {
-                throw new ArgumentNullException(nameof(list));
-            }
-
-            if (keySelector is null)
-            {
-                throw new ArgumentNullException(nameof(keySelector));
-            }
-#endif
-
+            var options = ReactiveViewHelpers.ResolveListViewOptions(list, keySelector, scheduler, throttleMs);
             var comparer = descending
                 ? Comparer<T>.Create((x, y) => Comparer<TKey>.Default.Compare(keySelector(y), keySelector(x)))
                 : Comparer<T>.Create((x, y) => Comparer<TKey>.Default.Compare(keySelector(x), keySelector(y)));
 
-            return new(list, comparer, scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs));
+            return new(list, comparer, options.Scheduler, options.Throttle);
         }
 
         /// <summary>Creates a grouped view of the reactive list.</summary>
@@ -863,22 +807,8 @@ public static class ReactiveListExtensions
             int throttleMs)
             where TKey : notnull
         {
-#if NET8_0_OR_GREATER
-            ThrowHelper.ThrowIfNull(list);
-            ThrowHelper.ThrowIfNull(keySelector);
-#else
-            if (list is null)
-            {
-                throw new ArgumentNullException(nameof(list));
-            }
-
-            if (keySelector is null)
-            {
-                throw new ArgumentNullException(nameof(keySelector));
-            }
-#endif
-
-            return new(list, keySelector, scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs));
+            var options = ReactiveViewHelpers.ResolveListViewOptions(list, keySelector, scheduler, throttleMs);
+            return new(list, keySelector, options.Scheduler, options.Throttle);
         }
     }
 
@@ -1130,100 +1060,23 @@ public static class ReactiveListExtensions
 
     /// <summary>Filters the items in a batch notification based on a specified predicate.</summary>
     /// <typeparam name="T">The type of items contained in the batch notification. Must be non-nullable.</typeparam>
-    /// <param name="notification">The batch notification containing the items to filter. The batch must not be null.</param>
+    /// <param name="notification">The batch notification containing the items to filter.</param>
     /// <param name="filter">A predicate function used to determine whether an item in the batch should be included in the result.</param>
-    /// <returns>A new batch notification containing only the items that satisfy the predicate, or null if no items match or if
-    /// the original batch is null.</returns>
-    /// <remarks>The returned batch notification will contain only the filtered items. If the filter excludes
-    /// all items, or if the input batch is null, the method returns null. The method uses an array pool to allocate
-    /// storage for the filtered items, which may improve performance for large batches.</remarks>
+    /// <returns>A new batch notification containing only the items that satisfy the predicate, or <see langword="null"/> when none match.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static CacheNotify<T>? FilterBatchByPredicate<T>(CacheNotify<T> notification, Func<T, bool> filter)
-        where T : notnull
-    {
-        if (notification.Batch is null)
-        {
-            return null;
-        }
+        where T : notnull =>
+        BatchFilterHelper.FilterBatch(notification, filter, static (item, predicate) => predicate(item));
 
-        var matchCount = 0;
-        for (var i = 0; i < notification.Batch.Count; i++)
-        {
-            var item = notification.Batch.Items[i];
-            if (filter(item))
-            {
-                matchCount++;
-            }
-        }
-
-        if (matchCount == 0)
-        {
-            return null;
-        }
-
-        var filteredItems = new T[matchCount];
-        var index = 0;
-        for (var i = 0; i < notification.Batch.Count; i++)
-        {
-            var item = notification.Batch.Items[i];
-            if (!filter(item))
-            {
-                continue;
-            }
-
-            filteredItems[index] = item;
-            index++;
-        }
-
-        return new(CacheAction.BatchOperation, default, new(filteredItems, filteredItems.Length, ReturnToPool: false));
-    }
-
-    /// <summary>
-    /// Filters the items in a batch notification to include only those that are present in the specified set of
-    /// matching items.
-    /// </summary>
+    /// <summary>Filters the items in a batch notification to include only those present in <paramref name="matchingItems"/>.</summary>
     /// <typeparam name="T">The type of items contained in the batch. Must be non-nullable.</typeparam>
-    /// <param name="notification">The batch notification containing the items to filter. The batch must not be null.</param>
-    /// <param name="matchingItems">A set of items to match against. Only items present in this set will be included in the filtered batch.</param>
-    /// <returns>A new batch notification containing only the items that are present in both the original batch and the matching
-    /// set; or null if the original batch is null or if no items match.</returns>
+    /// <param name="notification">The batch notification containing the items to filter.</param>
+    /// <param name="matchingItems">A set of items to match against.</param>
+    /// <returns>A new batch notification containing only the matching items, or <see langword="null"/> when none match.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static CacheNotify<T>? FilterBatch<T>(CacheNotify<T> notification, HashSet<T> matchingItems)
-        where T : notnull
-    {
-        if (notification.Batch is null)
-        {
-            return null;
-        }
-
-        var matchCount = 0;
-        for (var i = 0; i < notification.Batch.Count; i++)
-        {
-            if (matchingItems.Contains(notification.Batch.Items[i]))
-            {
-                matchCount++;
-            }
-        }
-
-        if (matchCount == 0)
-        {
-            return null;
-        }
-
-        var filteredItems = new T[matchCount];
-        var index = 0;
-        for (var i = 0; i < notification.Batch.Count; i++)
-        {
-            var item = notification.Batch.Items[i];
-            if (!matchingItems.Contains(item))
-            {
-                continue;
-            }
-
-            filteredItems[index] = item;
-            index++;
-        }
-
-        return new(CacheAction.BatchOperation, default, new(filteredItems, filteredItems.Length, ReturnToPool: false));
-    }
+        where T : notnull =>
+        BatchFilterHelper.FilterBatch(notification, matchingItems, static (item, set) => set.Contains(item));
 
     /// <summary>Disposes a grouped subscription and every group it created.</summary>
     /// <typeparam name="TKey">The grouping key type.</typeparam>
