@@ -1,0 +1,555 @@
+// Copyright (c) ReactiveUI and Contributors. All rights reserved.
+// ReactiveUI and Contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+#if REACTIVELIST_REACTIVE
+namespace ReactiveList.Reactive.Internal;
+#else
+namespace ReactiveList.Internal;
+#endif
+
+/// <summary>
+/// Projects an unordered notification stream into a collection. Incremental changes are applied as they arrive and the
+/// projection is rebuilt from the source whenever a notification cannot be applied exactly or the projection drifts.
+/// </summary>
+/// <typeparam name="TSource">The notification item type.</typeparam>
+/// <typeparam name="T">The projected element type.</typeparam>
+internal sealed class StreamProjection<TSource, T> : IDisposable
+    where TSource : notnull
+    where T : notnull
+{
+    /// <summary>Synchronizes notification producers with the draining consumer.</summary>
+    private readonly Lock _gate = new();
+
+    /// <summary>The retained notifications.</summary>
+    private readonly Queue<CacheNotify<TSource>> _pending = [];
+
+    /// <summary>Converts a notification item to a projected element.</summary>
+    private readonly Func<TSource, T> _select;
+
+    /// <summary>The source used for size checks, or <see langword="null"/> when the projection cannot rebuild itself.</summary>
+    private readonly IReactiveSource<TSource>? _source;
+
+    /// <summary>The cached property-change notification.</summary>
+    private readonly PropertyChangedEventArgs _changedArgs;
+
+    /// <summary>Publishes property-change notifications when subscribed.</summary>
+    private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
+
+    /// <summary>The subscription to the stream.</summary>
+    private readonly MultipleDisposable _disposables = [];
+
+    /// <summary>The dispatcher that coalesces drains.</summary>
+    private ViewDispatcher? _dispatcher;
+
+    /// <summary>The active rules.</summary>
+    private ProjectionRules<T> _rules;
+
+    /// <summary>The rules waiting to be applied by the next drain.</summary>
+    private ProjectionRules<T>? _pendingRules;
+
+    /// <summary>The number of source items implied by the notifications applied since the last rebuild.</summary>
+    private int _sourceCount;
+
+    /// <summary>Non-zero while a drain owns the projection.</summary>
+    private int _draining;
+
+    /// <summary>Non-zero when a rebuild from the source was requested.</summary>
+    private int _resyncRequested;
+
+    /// <summary>Non-zero once disposed.</summary>
+    private int _disposed;
+
+    /// <summary>Initializes a new instance of the <see cref="StreamProjection{TSource, T}"/> class.</summary>
+    /// <param name="source">The source, or <see langword="null"/> for a bare stream.</param>
+    /// <param name="select">Converts a notification item to a projected element.</param>
+    /// <param name="rules">The initial rules.</param>
+    /// <param name="changedProperty">The property name raised after each applied drain.</param>
+    internal StreamProjection(
+        IReactiveSource<TSource>? source,
+        Func<TSource, T> select,
+        ProjectionRules<T> rules,
+        string changedProperty)
+    {
+        ThrowHelper.ThrowIfNull(select);
+        ThrowHelper.ThrowIfNull(rules);
+
+        _source = source;
+        _select = select;
+        _rules = rules;
+        _changedArgs = new(changedProperty);
+        Target = [];
+        Items = new(Target);
+        CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Target);
+    }
+
+    /// <summary>Gets the observable stream of collection-change notifications.</summary>
+    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
+
+    /// <summary>Gets the observable stream of property-change notifications.</summary>
+    internal IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
+
+    /// <summary>Gets the read-only projection.</summary>
+    internal ReadOnlyObservableCollection<T> Items { get; }
+
+    /// <summary>Gets the mutable projection.</summary>
+    internal BatchObservableCollection<T> Target { get; }
+
+    /// <summary>Gets a value indicating whether the projection was disposed.</summary>
+    private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
+    /// <summary>Stops observing and releases retained notifications.</summary>
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        _dispatcher?.Dispose();
+        _disposables.Dispose();
+        lock (_gate)
+        {
+            while (_pending.Count > 0)
+            {
+                _pending.Dequeue().Batch?.Dispose();
+            }
+        }
+
+        _propertyChanges.Dispose();
+    }
+
+    /// <summary>Populates the projection from a snapshot taken before subscribing, then observes the stream.</summary>
+    /// <param name="stream">The notification stream.</param>
+    /// <param name="initial">The items to filter into the projection.</param>
+    /// <param name="throttle">The coalescing window.</param>
+    /// <param name="scheduler">The scheduler that applies changes.</param>
+    internal void StartFromSnapshot(
+        IObservable<CacheNotify<TSource>> stream,
+        IEnumerable<T>? initial,
+        TimeSpan throttle,
+        ISequencer scheduler)
+    {
+        if (initial is not null)
+        {
+            foreach (var item in initial)
+            {
+                if (_rules.Matches(item))
+                {
+                    Target.Add(item);
+                }
+            }
+        }
+
+        Subscribe(stream, throttle, scheduler);
+    }
+
+    /// <summary>Observes the stream first and then builds the projection from the source so no change is lost.</summary>
+    /// <param name="stream">The notification stream.</param>
+    /// <param name="throttle">The coalescing window.</param>
+    /// <param name="scheduler">The scheduler that applies changes.</param>
+    internal void StartFromSource(IObservable<CacheNotify<TSource>> stream, TimeSpan throttle, ISequencer scheduler)
+    {
+        Subscribe(stream, throttle, scheduler);
+        Refresh();
+    }
+
+    /// <summary>Queues new rules and rebuilds the projection from the source.</summary>
+    /// <param name="rules">The new rules.</param>
+    internal void SetRules(ProjectionRules<T> rules)
+    {
+        Volatile.Write(ref _pendingRules, rules);
+        _dispatcher?.Notify();
+    }
+
+    /// <summary>Rebuilds the projection from the source on the calling thread.</summary>
+    internal void Refresh()
+    {
+        Volatile.Write(ref _resyncRequested, 1);
+        Drain();
+    }
+
+    /// <summary>Applies queued work on the calling thread.</summary>
+    internal void Drain()
+    {
+        while (!IsDisposed)
+        {
+            if (Interlocked.Exchange(ref _draining, 1) != 0)
+            {
+                return;
+            }
+
+            var changed = false;
+            try
+            {
+                changed = DrainCore();
+            }
+            finally
+            {
+                Volatile.Write(ref _draining, 0);
+            }
+
+            if (changed && _propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(_changedArgs);
+            }
+
+            if (!HasWork())
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Subscribes to the stream and prepares the dispatcher.</summary>
+    /// <param name="stream">The notification stream.</param>
+    /// <param name="throttle">The coalescing window.</param>
+    /// <param name="scheduler">The scheduler that applies changes.</param>
+    private void Subscribe(IObservable<CacheNotify<TSource>> stream, TimeSpan throttle, ISequencer scheduler)
+    {
+        ThrowHelper.ThrowIfNull(stream);
+        ThrowHelper.ThrowIfNull(scheduler);
+
+        _dispatcher = new(scheduler, throttle, Drain);
+        _disposables.Add(stream.Subscribe(OnNotification));
+    }
+
+    /// <summary>Retains a notification and asks for a drain.</summary>
+    /// <param name="notification">The notification.</param>
+    private void OnNotification(CacheNotify<TSource> notification)
+    {
+        bool accepted;
+        lock (_gate)
+        {
+            accepted = !IsDisposed;
+            if (accepted)
+            {
+                _pending.Enqueue(notification);
+            }
+        }
+
+        if (!accepted)
+        {
+            notification.Batch?.Dispose();
+            return;
+        }
+
+        _dispatcher?.Notify();
+    }
+
+    /// <summary>Gets whether more work arrived while draining.</summary>
+    /// <returns><see langword="true"/> when another drain pass is needed.</returns>
+    private bool HasWork()
+    {
+        if (Volatile.Read(ref _resyncRequested) != 0 || Volatile.Read(ref _pendingRules) is not null)
+        {
+            return true;
+        }
+
+        lock (_gate)
+        {
+            return _pending.Count > 0;
+        }
+    }
+
+    /// <summary>Takes the next retained notification.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns><see langword="true"/> when one was available.</returns>
+    private bool TryTake(out CacheNotify<TSource> notification)
+    {
+        lock (_gate)
+        {
+            if (_pending.Count > 0)
+            {
+                notification = _pending.Dequeue();
+                return true;
+            }
+        }
+
+        notification = null!;
+        return false;
+    }
+
+    /// <summary>Applies every queued change.</summary>
+    /// <returns><see langword="true"/> when the projection may have changed.</returns>
+    private bool DrainCore()
+    {
+        var changed = false;
+        do
+        {
+            if (Interlocked.Exchange(ref _pendingRules, null) is { } rules)
+            {
+                _rules = rules;
+                Volatile.Write(ref _resyncRequested, 1);
+            }
+
+            var anomaly = false;
+            while (!IsDisposed && TryTake(out var notification))
+            {
+                try
+                {
+                    anomaly |= Apply(notification);
+                }
+                finally
+                {
+                    notification.Batch?.Dispose();
+                }
+
+                changed = true;
+            }
+
+            if (anomaly || Volatile.Read(ref _resyncRequested) != 0 || NeedsVerificationRebuild())
+            {
+                _ = Interlocked.Exchange(ref _resyncRequested, 0);
+                Resync();
+                changed = true;
+            }
+        }
+        while (!IsDisposed && HasWork());
+
+        return changed;
+    }
+
+    /// <summary>Checks the projection against the source size once the retained notifications are applied.</summary>
+    /// <returns><see langword="true"/> when the projection has drifted and must be rebuilt.</returns>
+    /// <remarks>A mismatch can also mean later notifications are still in flight. A rebuild is then harmless because the
+    /// next notification triggers another check, so the projection settles once the source goes quiet.</remarks>
+    private bool NeedsVerificationRebuild()
+    {
+        if (_source is null || _rules.Snapshot is null)
+        {
+            return false;
+        }
+
+        return _rules.ExpectedCount is { } expected
+            ? Target.Count != expected()
+            : _sourceCount != _source.Count;
+    }
+
+    /// <summary>Rebuilds the projection from the source.</summary>
+    private void Resync()
+    {
+        if (_rules.Snapshot is not { } snapshot)
+        {
+            return;
+        }
+
+        var result = snapshot();
+        Target.ReconcileTo(result.Items);
+        _sourceCount = result.SourceCount;
+    }
+
+    /// <summary>Applies one notification to the projection.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns><see langword="true"/> when the projection can no longer be trusted and must be rebuilt.</returns>
+    private bool Apply(CacheNotify<TSource> notification) =>
+        notification.Action switch
+        {
+            CacheAction.Added => ApplyAdded(notification),
+            CacheAction.Removed => ApplyRemoved(notification),
+            CacheAction.Updated => ApplyUpdated(notification),
+            CacheAction.Refreshed => ApplyRefreshed(notification),
+            CacheAction.Cleared => ApplyCleared(),
+            CacheAction.BatchAdded => ApplyBatch(notification, adding: true),
+            CacheAction.BatchRemoved => ApplyBatch(notification, adding: false),
+            CacheAction.BatchOperation => ApplyBatchOperation(notification),
+            _ => false
+        };
+
+    /// <summary>Applies an added item.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns>Whether a rebuild is needed.</returns>
+    private bool ApplyAdded(CacheNotify<TSource> notification)
+    {
+        if (notification.Item is not { } raw)
+        {
+            return false;
+        }
+
+        _sourceCount++;
+        var item = _select(raw);
+        if (_rules.Matches(item))
+        {
+            Target.Add(item);
+        }
+
+        return false;
+    }
+
+    /// <summary>Applies a removed item.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns>Whether a rebuild is needed.</returns>
+    private bool ApplyRemoved(CacheNotify<TSource> notification)
+    {
+        if (notification.Item is not { } raw)
+        {
+            return false;
+        }
+
+        _sourceCount--;
+        return !RemoveOne(_select(raw)) && _source is not null && _rules.Matches(_select(raw));
+    }
+
+    /// <summary>Applies an updated item.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns>Whether a rebuild is needed.</returns>
+    private bool ApplyUpdated(CacheNotify<TSource> notification)
+    {
+        var previousRaw = notification.Previous;
+        if (previousRaw is null && _source is not null)
+        {
+            return true;
+        }
+
+        var current = notification.Item is { } raw ? _select(raw) : default(T?);
+        var lookup = previousRaw is not null ? _select(previousRaw) : current;
+        var index = lookup is null ? -1 : IndexOf(lookup);
+        return StoreUpdate(index, current, previousRaw is not null);
+    }
+
+    /// <summary>Stores the outcome of an update.</summary>
+    /// <param name="index">The index of the replaced occurrence, or -1.</param>
+    /// <param name="current">The new item, or <see langword="null"/> when the update carried none.</param>
+    /// <param name="hadPrevious">Whether the update identified the item it replaced.</param>
+    /// <returns>Whether a rebuild is needed.</returns>
+    private bool StoreUpdate(int index, T? current, bool hadPrevious)
+    {
+        if (current is null || !_rules.Matches(current))
+        {
+            if (index >= 0)
+            {
+                Target.RemoveAt(index);
+            }
+
+            return false;
+        }
+
+        if (index >= 0)
+        {
+            Target[index] = current;
+            return false;
+        }
+
+        if (!hadPrevious)
+        {
+            return false;
+        }
+
+        Target.Add(current);
+        return _source is not null;
+    }
+
+    /// <summary>Applies an in-place refresh.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns>Whether a rebuild is needed.</returns>
+    private bool ApplyRefreshed(CacheNotify<TSource> notification)
+    {
+        if (notification.Item is not { } raw)
+        {
+            return false;
+        }
+
+        var item = _select(raw);
+        var index = IndexOf(item);
+        var matches = _rules.Matches(item);
+        if (index < 0 && matches)
+        {
+            Target.Add(item);
+        }
+        else if (index >= 0 && !matches)
+        {
+            Target.RemoveAt(index);
+        }
+
+        return false;
+    }
+
+    /// <summary>Applies a clear.</summary>
+    /// <returns>Always <see langword="false"/>.</returns>
+    private bool ApplyCleared()
+    {
+        _sourceCount = 0;
+        Target.Clear();
+        return false;
+    }
+
+    /// <summary>Applies a batch of added or removed items.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <param name="adding">Whether the items were added.</param>
+    /// <returns>Whether a rebuild is needed.</returns>
+    private bool ApplyBatch(CacheNotify<TSource> notification, bool adding)
+    {
+        if (notification.Batch is not { } batch)
+        {
+            return _source is not null;
+        }
+
+        var anomaly = false;
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var item = _select(batch.Items[i]);
+            if (adding)
+            {
+                if (_rules.Matches(item))
+                {
+                    Target.Add(item);
+                }
+            }
+            else if (!RemoveOne(item) && _source is not null && _rules.Matches(item))
+            {
+                anomaly = true;
+            }
+        }
+
+        _sourceCount += adding ? batch.Count : -batch.Count;
+        return anomaly;
+    }
+
+    /// <summary>Applies a whole-collection operation, which carries no usable detail when the source is known.</summary>
+    /// <param name="notification">The notification.</param>
+    /// <returns>Whether a rebuild is needed.</returns>
+    private bool ApplyBatchOperation(CacheNotify<TSource> notification)
+    {
+        if (_source is not null)
+        {
+            return true;
+        }
+
+        if (notification.Batch is not { } batch)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < batch.Count; i++)
+        {
+            var item = _select(batch.Items[i]);
+            if (_rules.Matches(item))
+            {
+                Target.Add(item);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Removes the first occurrence of an item, preferring reference identity.</summary>
+    /// <param name="item">The item to remove.</param>
+    /// <returns><see langword="true"/> when an occurrence was removed.</returns>
+    private bool RemoveOne(T item)
+    {
+        var index = IndexOf(item);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        Target.RemoveAt(index);
+        return true;
+    }
+
+    /// <summary>Finds an occurrence, preferring reference identity over value equality.</summary>
+    /// <param name="item">The item to find.</param>
+    /// <returns>The index, or -1.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int IndexOf(T item) => ViewChangeBuffer<T>.FindIndex(Target, item);
+}

@@ -12,6 +12,12 @@ public class ReactiveViewFuzzTests
     /// <summary>The number of generated cases per property.</summary>
     private const int Iterations = 150;
 
+    /// <summary>The number of generated cases per throttled property.</summary>
+    private const int ThrottledIterations = 25;
+
+    /// <summary>The coalescing window for throttled cases, in milliseconds.</summary>
+    private const int ThrottleMilliseconds = 5;
+
     /// <summary>The longest generated mutation sequence.</summary>
     private const int MaxOps = 25;
 
@@ -26,7 +32,7 @@ public class ReactiveViewFuzzTests
             {
                 using var list = new ReactiveList<int>();
                 list.AddRange(initial);
-                using var view = ((IReactiveSource<int>)list).CreateView(ViewFuzzSupport.Passes, Sequencer.Immediate, 0);
+                using var view = new ReactiveView<int>(list, ViewFuzzSupport.Passes, TimeSpan.Zero, Sequencer.Immediate);
 
                 foreach (var op in ops)
                 {
@@ -53,7 +59,7 @@ public class ReactiveViewFuzzTests
             {
                 using var list = new QuaternaryList<int>();
                 list.AddRange(initial);
-                using var view = list.CreateView(ViewFuzzSupport.Passes, Sequencer.Immediate, 0);
+                using var view = new ReactiveView<int>(list, ViewFuzzSupport.Passes, TimeSpan.Zero, Sequencer.Immediate);
 
                 foreach (var op in ops)
                 {
@@ -67,6 +73,33 @@ public class ReactiveViewFuzzTests
                 await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
             },
             iter: Iterations,
+            threads: 1);
+
+    /// <summary>A throttled view on a background scheduler over a quaternary list converges to the filtered source.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task ReactiveView_OverQuaternaryList_Throttled_ConvergesToFilteredSource() =>
+        Check.SampleAsync(
+            Gen.Select(ViewFuzzSupport.InitialGen, ViewFuzzSupport.OpsGen(MaxOps)),
+            static async (initial, ops) =>
+            {
+                using var list = new QuaternaryList<int>();
+                list.AddRange(initial);
+                using var view = new ReactiveView<int>(list, ViewFuzzSupport.Passes, TimeSpan.FromMilliseconds(ThrottleMilliseconds), ReactiveListScheduler.Default);
+
+                foreach (var op in ops)
+                {
+                    ViewFuzzSupport.Apply(list, op);
+                }
+
+                list.Add(ViewFuzzSupport.Sentinel);
+                await ViewFuzzSupport.SettleAsync(() => view.Items.Contains(ViewFuzzSupport.Sentinel));
+
+                var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
+                await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
+            },
+            iter: ThrottledIterations,
             threads: 1);
 
     /// <summary>A filtered view over a reactive list matches the source in source order.</summary>
