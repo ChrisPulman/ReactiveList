@@ -957,6 +957,7 @@ namespace ReactiveList.Reactive.Queries
         public readonly System.IObservable<int> Count() { }
         public readonly System.IObservable<int> Count(System.Func<T, bool> predicate) { }
         public readonly ReactiveList.Reactive.Queries.GroupedLiveQuery<TKey, T> GroupBy<TKey>(System.Func<T, TKey> keySelector) where TKey : notnull { }
+        public readonly ReactiveList.Reactive.Queries.GroupedLiveQuery<TKey, TElement> GroupBy<TKey, TElement>(System.Func<T, TKey> keySelector, System.Func<T, TElement> elementSelector) where TKey : notnull where TElement : notnull { }
         public readonly ReactiveList.Reactive.Queries.OrderedLiveQuery<T> OrderBy<TKey>(System.Func<T, TKey> keySelector) { }
         public readonly ReactiveList.Reactive.Queries.OrderedLiveQuery<T> OrderBy<TKey>(System.Func<T, TKey> keySelector, System.Collections.Generic.IComparer<TKey> comparer) { }
         public readonly ReactiveList.Reactive.Queries.OrderedLiveQuery<T> OrderByDescending<TKey>(System.Func<T, TKey> keySelector) { }
@@ -1029,6 +1030,8 @@ namespace ReactiveList.Reactive.Queries
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public readonly System.IObservable<int> Count() { }
         public readonly ReactiveList.Reactive.Queries.GroupedLiveQuery<TKey, T> GroupBy<TKey>(System.Func<T, TKey> keySelector) where TKey : notnull { }
+        public readonly ReactiveList.Reactive.Queries.GroupedLiveQuery<TKey, TElement> GroupBy<TKey, TElement>(System.Func<T, TKey> keySelector, System.Func<T, TElement> elementSelector) where TKey : notnull where TElement : notnull { }
+        public readonly ReactiveList.Reactive.Queries.LiveQuery<TResult> Select<TResult>(System.Func<T, TResult> selector) where TResult : notnull { }
         public readonly System.IObservable<TResult> SelectMany<TResult>(System.Func<T, System.IObservable<TResult>> selector) { }
         public readonly System.IObservable<TResult> SelectMany<TCollection, TResult>(System.Func<T, System.IObservable<TCollection>> collectionSelector, System.Func<T, TCollection, TResult> resultSelector) { }
         public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Skip(System.IObservable<int> count) { }
@@ -1047,10 +1050,14 @@ namespace ReactiveList.Reactive.Queries
         public readonly ReactiveList.Reactive.Queries.LiveView<T> ToView(int throttleMs) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public readonly ReactiveList.Reactive.Queries.LiveView<T> ToView(System.Reactive.Concurrency.IScheduler? scheduler, int throttleMs) { }
+        public readonly ReactiveList.Reactive.Queries.OrderedLiveQuery<T> Where(System.Func<T, bool> predicate) { }
     }
     [System.Diagnostics.DebuggerDisplay("WindowedLiveQuery")]
     public readonly record struct WindowedLiveQuery<T> : System.IEquatable<ReactiveList.Reactive.Queries.WindowedLiveQuery<T>> where T : notnull
     {
+        public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Skip(System.IObservable<int> count) { }
+        public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Skip(int count) { }
+        public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<TResult> Select<TResult>(System.Func<T, TResult> selector) where TResult : notnull { }
         public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Take(System.IObservable<int> count) { }
         public readonly ReactiveList.Reactive.Queries.WindowedLiveQuery<T> Take(int count) { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
