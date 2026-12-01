@@ -51,7 +51,7 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
 
         lock (_locks[s])
         {
-            DictionaryCompat.GetOrAdd(_shards[s], key).Add(new(item));
+            AddToBucket(DictionaryCompat.GetOrAdd(_shards[s], key), _shards[s], key, new(item));
         }
     }
 
@@ -133,6 +133,28 @@ public sealed class SecondaryIndex<T, TKey>(Func<T, TKey> selector) : ISecondary
     /// to 3.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(TKey item) => ShardHash.GetShardIndex4(item);
+
+    /// <summary>Adds one copy of an item to a bucket; a bucket that stays empty because hashing the item threw is dropped again.</summary>
+    /// <param name="bucket">The bucket for the key, created if it was missing.</param>
+    /// <param name="shard">The shard dictionary, which the caller has locked.</param>
+    /// <param name="key">The key of the bucket.</param>
+    /// <param name="item">The item to add.</param>
+    private static void AddToBucket(Bucket bucket, Dictionary<TKey, Bucket> shard, TKey key, ItemKey item)
+    {
+        var added = false;
+        try
+        {
+            bucket.Add(item);
+            added = true;
+        }
+        finally
+        {
+            if (!added && bucket.Total == 0)
+            {
+                _ = shard.Remove(key);
+            }
+        }
+    }
 
     /// <summary>Removes one copy of an item from the bucket of a key, dropping the bucket when it empties.</summary>
     /// <param name="shard">The shard dictionary, which the caller has locked.</param>

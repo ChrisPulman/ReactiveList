@@ -128,13 +128,16 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         var idx = GetShardIndex(item);
         var shardLock = _locks[idx];
         bool notify;
+        Exception? failure;
         shardLock.EnterWriteLock();
         try
         {
             QuaternaryCore.ThrowIfDisposed(_state);
             _quads[idx].Add(item);
             QuaternaryCore.AddToShardCount(_state, idx, 1);
-            QuaternaryCore.IndexAdded(_state, item);
+
+            // A throwing key selector must not stop the change from being committed and announced.
+            failure = QuaternaryCore.IndexAdded(_state, item);
             QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, item);
             notify = _state.DeferralDepth == 0;
         }
@@ -144,6 +147,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
     }
 
     /// <summary>Removes the specified item from the collection.</summary>
@@ -156,6 +160,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         var shardLock = _locks[idx];
         bool removed;
         var notify = false;
+        Exception? failure = null;
         shardLock.EnterWriteLock();
         try
         {
@@ -164,7 +169,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             if (removed)
             {
                 QuaternaryCore.AddToShardCount(_state, idx, -1);
-                QuaternaryCore.IndexRemoved(_state, item);
+                failure = QuaternaryCore.IndexRemoved(_state, item);
                 QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, item);
                 notify = _state.DeferralDepth == 0;
             }
@@ -175,6 +180,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
 
         return removed;
     }
@@ -313,7 +319,9 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     /// <param name="keySelector">A function that extracts the key from each item for indexing.</param>
     /// <exception cref="ArgumentNullException"><paramref name="indexName"/> or <paramref name="keySelector"/> is <see langword="null"/>.</exception>
     /// <remarks>The index is built and registered while every shard is write-locked, so no item is missed. An existing
-    /// index with the same name is replaced.</remarks>
+    /// index with the same name is replaced. If <paramref name="keySelector"/> throws while the index is built, the index is not registered.
+    /// If it throws later, during a mutation, the mutation is still committed and announced, the index does not hold that item,
+    /// and the exception propagates to the caller after the change is complete.</remarks>
     public void AddIndex<TIndexKey>(string indexName, Func<T, TIndexKey> keySelector)
         where TIndexKey : notnull
     {
@@ -585,6 +593,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         }
 
         bool notify;
+        Exception? failure = null;
         var rentedShardIndexes = (int[]?)null;
         var shardIndexes = count <= StackAllocationThreshold
             ? stackalloc int[count]
@@ -608,7 +617,10 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
                 for (var i = 0; i < count; i++)
                 {
                     _quads[shardIndexes[i]].AddAssumeCapacity(items[i]);
-                    QuaternaryCore.IndexAdded(_state, items[i]);
+
+                    // A throwing key selector must not leave the rest of the batch unstored or the change unannounced.
+                    var indexFailure = QuaternaryCore.IndexAdded(_state, items[i]);
+                    failure ??= indexFailure;
                 }
 
                 QuaternaryCore.SyncShardCounts(_state);
@@ -637,6 +649,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         }
 
         QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
     }
 
     /// <summary>Clears every shard, the count, and the indexes while all shard locks are held.</summary>
@@ -692,58 +705,77 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             AddRemoveCount(shard, items[i], counts, shardTotals[shard]);
         }
 
-        int removed;
-        bool notify;
-        QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
+        var removed = 0;
+        var notify = false;
+        Exception? failure = null;
         try
         {
-            QuaternaryCore.ThrowIfDisposed(_state);
-            removed = RemoveCountedItemsLocked(counts, items.Length);
-            notify = removed > 0 && _state.DeferralDepth == 0;
+            QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
+            try
+            {
+                QuaternaryCore.ThrowIfDisposed(_state);
+                var before = QuaternaryCore.SumShardCounts(_state);
+                try
+                {
+                    removed = RemoveCountedItemsLocked(counts, items.Length, out failure);
+                }
+                finally
+                {
+                    // Hashing a stored item runs user code, so a removal can stop part-way and still have changed the list.
+                    notify = QuaternaryCore.SumShardCounts(_state) != before && _state.DeferralDepth == 0;
+                }
+            }
+            finally
+            {
+                QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
+            }
         }
         finally
         {
-            QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
+            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
         }
 
-        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
-
+        QuaternaryCore.RethrowIfFailed(failure);
         return removed;
     }
 
     /// <summary>Removes the counted items from every shard and publishes one notification; the caller holds all write locks.</summary>
     /// <param name="counts">How many copies of each item to remove, per shard.</param>
     /// <param name="requested">The total number of copies requested.</param>
+    /// <param name="failure">Receives the first exception a key selector threw while the indexes were updated, or <see langword="null"/>.</param>
     /// <returns>The number of items removed.</returns>
-    private int RemoveCountedItemsLocked(Dictionary<T, int>?[] counts, int requested)
+    /// <remarks>If user code throws part-way, the items removed so far are still counted, indexed and announced before the exception propagates.</remarks>
+    private int RemoveCountedItemsLocked(Dictionary<T, int>?[] counts, int requested, out Exception? failure)
     {
+        failure = null;
         var observed = QuaternaryCore.HasChangeObservers(_state);
-        var limit = Math.Min(requested, QuaternaryCore.SumShardCounts(_state));
-        var buffer = RentRemovalBuffer(observed, limit);
+        var before = QuaternaryCore.SumShardCounts(_state);
+        var buffer = RentRemovalBuffer(observed, Math.Min(requested, before));
+        var removed = 0;
         try
         {
-            var removed = 0;
             for (var shard = 0; shard < QuaternaryCore.FixedShardCount; shard++)
             {
                 removed += RemoveCountedFromShard(shard, counts[shard], buffer, removed);
             }
-
-            if (removed > 0)
-            {
-                QuaternaryCore.SyncShardCounts(_state);
-                IndexRemovedItems(buffer, removed);
-                PublishRemoved(observed ? buffer : null, removed);
-            }
-
-            return removed;
         }
         finally
         {
+            removed = before - QuaternaryCore.SumShardCounts(_state);
+            if (removed > 0)
+            {
+                QuaternaryCore.SyncShardCounts(_state);
+                failure = IndexRemovedItems(buffer, removed);
+                PublishRemoved(observed ? buffer : null, removed);
+            }
+
             if (buffer is not null && !observed)
             {
                 ArrayPool<T>.Shared.Return(buffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
             }
         }
+
+        return removed;
     }
 
     /// <summary>Gets the buffer that collects removed items, or <see langword="null"/> when nobody needs them.</summary>
@@ -772,17 +804,22 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     /// <summary>Notifies the indexes of every removed item.</summary>
     /// <param name="buffer">The buffer holding the removed items, or <see langword="null"/>.</param>
     /// <param name="removed">The number of removed items.</param>
-    private void IndexRemovedItems(T[]? buffer, int removed)
+    /// <returns>The first exception a key selector threw, or <see langword="null"/>; every item is still removed from the indexes that can key it.</returns>
+    private Exception? IndexRemovedItems(T[]? buffer, int removed)
     {
         if (buffer is null || _state.IndexList.Length == 0)
         {
-            return;
+            return null;
         }
 
+        Exception? failure = null;
         for (var i = 0; i < removed; i++)
         {
-            QuaternaryCore.IndexRemoved(_state, buffer[i]);
+            var indexFailure = QuaternaryCore.IndexRemoved(_state, buffer[i]);
+            failure ??= indexFailure;
         }
+
+        return failure;
     }
 
     /// <summary>Publishes a removal batch when the buffer is publishable; otherwise only advances the version.</summary>
@@ -821,7 +858,9 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
         public void Add(T item)
         {
             _parent._quads[GetShardIndex(item)].Add(item);
-            QuaternaryCore.IndexAdded(_parent._state, item);
+
+            // The edit still commits and announces what it changed when the exception leaves the action.
+            QuaternaryCore.RethrowIfFailed(QuaternaryCore.IndexAdded(_parent._state, item));
         }
 
         /// <summary>Removes the specified item from the collection.</summary>
@@ -834,7 +873,7 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
                 return false;
             }
 
-            QuaternaryCore.IndexRemoved(_parent._state, item);
+            QuaternaryCore.RethrowIfFailed(QuaternaryCore.IndexRemoved(_parent._state, item));
             return true;
         }
 

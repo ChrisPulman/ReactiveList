@@ -246,41 +246,71 @@ public sealed class QuadList<T> : IQuad<T>
         var count = _count;
         var writeIndex = 0;
         var removed = 0;
+        var readIndex = 0;
 
-        for (var readIndex = 0; readIndex < count; readIndex++)
+        try
         {
-            var item = items[readIndex];
-            if (DictionaryCompat.TryConsume(removeCounts, item))
+            for (; readIndex < count; readIndex++)
             {
-                if (!removedItems.IsEmpty)
+                var item = items[readIndex];
+                if (DictionaryCompat.TryConsume(removeCounts, item))
                 {
-                    removedItems[removed] = item;
+                    if (!removedItems.IsEmpty)
+                    {
+                        removedItems[removed] = item;
+                    }
+
+                    removed++;
+                    continue;
                 }
 
-                removed++;
-                continue;
-            }
+                if (writeIndex != readIndex)
+                {
+                    items[writeIndex] = item;
+                }
 
-            if (writeIndex != readIndex)
+                writeIndex++;
+            }
+        }
+        finally
+        {
+            // Hashing a stored item runs user code. If it throws, the items already examined stay compacted and the rest are
+            // kept as they are, so the shard never holds a duplicated or lost item.
+            writeIndex = KeepUnexamined(items, readIndex, count, writeIndex);
+            if (removed != 0)
             {
-                items[writeIndex] = item;
+                if (ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>())
+                {
+                    Array.Clear(items, writeIndex, count - writeIndex);
+                }
+
+                _count = writeIndex;
             }
-
-            writeIndex++;
         }
 
-        if (removed == 0)
-        {
-            return 0;
-        }
-
-        if (ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>())
-        {
-            Array.Clear(items, writeIndex, removed);
-        }
-
-        _count = writeIndex;
         return removed;
+    }
+
+    /// <summary>Moves the items that a removal did not examine down to the write position.</summary>
+    /// <param name="items">The backing array.</param>
+    /// <param name="readIndex">The first item that was not examined; equal to <paramref name="count"/> when the pass finished.</param>
+    /// <param name="count">The number of items before the removal.</param>
+    /// <param name="writeIndex">The number of items kept so far.</param>
+    /// <returns>The number of items that remain.</returns>
+    private static int KeepUnexamined(T[] items, int readIndex, int count, int writeIndex)
+    {
+        var tail = count - readIndex;
+        if (tail <= 0)
+        {
+            return writeIndex;
+        }
+
+        if (writeIndex != readIndex)
+        {
+            Array.Copy(items, readIndex, items, writeIndex, tail);
+        }
+
+        return writeIndex + tail;
     }
 
     /// <summary>Throws the exception for an index outside the list.</summary>

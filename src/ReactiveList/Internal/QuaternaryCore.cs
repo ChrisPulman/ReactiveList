@@ -275,15 +275,14 @@ internal static class QuaternaryCore
     /// <typeparam name="TValue">The secondary index value type.</typeparam>
     /// <param name="state">The collection state.</param>
     /// <param name="item">The value that was added.</param>
+    /// <returns>The first exception a key selector threw, or <see langword="null"/>; the caller commits and announces the change and then rethrows it.</returns>
+    /// <remarks>An index whose selector throws does not hold the value, and the other indexes are still updated.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void IndexAdded<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue item)
+    internal static Exception? IndexAdded<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue item)
         where TItem : notnull
     {
         var indexes = state.IndexList;
-        for (var i = 0; i < indexes.Length; i++)
-        {
-            indexes[i].OnAdded(item);
-        }
+        return indexes.Length == 0 ? null : IndexAddedSlow(indexes, item);
     }
 
     /// <summary>Notifies every index of a removed value without allocating.</summary>
@@ -291,14 +290,39 @@ internal static class QuaternaryCore
     /// <typeparam name="TValue">The secondary index value type.</typeparam>
     /// <param name="state">The collection state.</param>
     /// <param name="item">The value that was removed.</param>
+    /// <returns>The first exception a key selector threw, or <see langword="null"/>; the caller commits and announces the change and then rethrows it.</returns>
+    /// <remarks>An index whose selector throws keeps its entry, and the other indexes are still updated.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void IndexRemoved<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue item)
+    internal static Exception? IndexRemoved<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue item)
         where TItem : notnull
     {
         var indexes = state.IndexList;
-        for (var i = 0; i < indexes.Length; i++)
+        return indexes.Length == 0 ? null : IndexRemovedSlow(indexes, item);
+    }
+
+    /// <summary>Notifies every index that one value replaced another.</summary>
+    /// <typeparam name="TItem">The item type.</typeparam>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="state">The collection state.</param>
+    /// <param name="previous">The value that was replaced.</param>
+    /// <param name="item">The value that replaced it.</param>
+    /// <returns>The first exception a key selector threw, or <see langword="null"/>; the caller commits and announces the change and then rethrows it.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Exception? IndexReplaced<TItem, TValue>(QuaternaryState<TItem, TValue> state, TValue previous, TValue item)
+        where TItem : notnull
+    {
+        var indexes = state.IndexList;
+        return indexes.Length == 0 ? null : IndexReplacedSlow(indexes, previous, item);
+    }
+
+    /// <summary>Throws a captured exception, keeping its original stack trace; does nothing for <see langword="null"/>.</summary>
+    /// <param name="failure">The captured exception, if any.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void RethrowIfFailed(Exception? failure)
+    {
+        if (failure is not null)
         {
-            indexes[i].OnRemoved(item);
+            Rethrow(failure);
         }
     }
 
@@ -403,6 +427,73 @@ internal static class QuaternaryCore
         }
 
         return observed;
+    }
+
+    /// <summary>Rethrows a captured exception with its original stack trace.</summary>
+    /// <param name="failure">The captured exception.</param>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Rethrow(Exception failure) => ExceptionDispatchInfo.Capture(failure).Throw();
+
+    /// <summary>Adds a value to every index, continuing past an index whose key selector throws.</summary>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="indexes">The registered indexes.</param>
+    /// <param name="item">The value that was added.</param>
+    /// <returns>The first exception thrown, or <see langword="null"/>.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Exception? IndexAddedSlow<TValue>(ISecondaryIndex<TValue>[] indexes, TValue item)
+    {
+        Exception? failure = null;
+        for (var i = 0; i < indexes.Length; i++)
+        {
+            try
+            {
+                indexes[i].OnAdded(item);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                failure ??= ex;
+            }
+        }
+
+        return failure;
+    }
+
+    /// <summary>Removes a value from every index, continuing past an index whose key selector throws.</summary>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="indexes">The registered indexes.</param>
+    /// <param name="item">The value that was removed.</param>
+    /// <returns>The first exception thrown, or <see langword="null"/>.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Exception? IndexRemovedSlow<TValue>(ISecondaryIndex<TValue>[] indexes, TValue item)
+    {
+        Exception? failure = null;
+        for (var i = 0; i < indexes.Length; i++)
+        {
+            try
+            {
+                indexes[i].OnRemoved(item);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                failure ??= ex;
+            }
+        }
+
+        return failure;
+    }
+
+    /// <summary>Replaces a value in every index, continuing past an index whose key selector throws.</summary>
+    /// <typeparam name="TValue">The secondary index value type.</typeparam>
+    /// <param name="indexes">The registered indexes.</param>
+    /// <param name="previous">The value that was replaced.</param>
+    /// <param name="item">The value that replaced it.</param>
+    /// <returns>The first exception thrown, or <see langword="null"/>.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Exception? IndexReplacedSlow<TValue>(ISecondaryIndex<TValue>[] indexes, TValue previous, TValue item)
+    {
+        var removal = IndexRemovedSlow(indexes, previous);
+        var addition = IndexAddedSlow(indexes, item);
+        return removal ?? addition;
     }
 
     /// <summary>Throws the exception for use after disposal.</summary>
