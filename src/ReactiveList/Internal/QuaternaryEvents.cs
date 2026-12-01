@@ -74,6 +74,10 @@ internal static class QuaternaryEvents
         {
             subscription.Attach(pipeline.Subscribe(subscription));
         }
+        catch (ObjectDisposedException) when (Volatile.Read(ref state.Disposed) != 0)
+        {
+            subscription.OnCompleted();
+        }
         catch
         {
             subscription.Dispose();
@@ -106,8 +110,12 @@ internal static class QuaternaryEvents
             return;
         }
 
+        if (!EnsureEventProcessorStarted(state))
+        {
+            return;
+        }
+
         _ = Interlocked.CompareExchange(ref state.Owner, owner, null);
-        _ = EnsureEventProcessorStarted(state);
         var current = Volatile.Read(ref state.CollectionChanged);
         while (true)
         {
@@ -203,8 +211,16 @@ internal static class QuaternaryEvents
             Volatile.Write(ref state.Pipeline, pipeline);
             Volatile.Write(ref state.VersionedPipeline, versionedPipeline);
             Volatile.Write(ref state.EventChannel, channel);
-            Volatile.Write(ref state.EventProcessorStarted, 1);
             _ = ProcessEventsAsync(state, channel, pipeline, versionedPipeline);
+
+            // Disposal can complete before the channel is published. Once published, either side can close it.
+            if (Volatile.Read(ref state.Disposed) != 0)
+            {
+                _ = channel.Writer.TryComplete();
+                return false;
+            }
+
+            Volatile.Write(ref state.EventProcessorStarted, 1);
             return true;
         }
     }

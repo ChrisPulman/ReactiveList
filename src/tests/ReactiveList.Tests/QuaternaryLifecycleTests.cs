@@ -182,6 +182,25 @@ public sealed class QuaternaryLifecycleTests
         }
     }
 
+    /// <summary>Checks that disposal completes a stream whose first subscriber starts concurrently.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Stream_FirstSubscribeRacesSourceDisposal_Completes()
+    {
+        const int rounds = 128;
+        await Parallel.ForAsync(0, rounds, static async (_, cancellationToken) =>
+        {
+            var source = new QuaternaryList<int>();
+            var observer = new LiveQueryRecorder<CacheNotify<int>>();
+            var subscribe = Task.Run(() => source.Stream.Subscribe(observer), cancellationToken);
+            var dispose = Task.Run(source.Dispose, cancellationToken);
+            using var subscription = await subscribe;
+            await dispose;
+            await TestWaitHelpers.WaitUntilAsync(() => observer.Completed || observer.Error is not null);
+            await Assert.That(observer.Error).IsNull();
+        });
+    }
+
     /// <summary>Verifies that Count, Version, and Dispose stay usable after disposal.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
