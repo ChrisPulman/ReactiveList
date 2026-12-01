@@ -115,6 +115,7 @@
     <Compile Include="..\ReactiveList.Tests\LiveQuerySubscriptionCounter.cs" Link="Shared\LiveQuerySubscriptionCounter.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryCountingList.cs" Link="Shared\LiveQueryCountingList.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryCountingSource.cs" Link="Shared\LiveQueryCountingSource.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryVersionedSource.cs" Link="Shared\LiveQueryVersionedSource.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQuerySyntaxTests.cs" Link="Shared\LiveQuerySyntaxTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryStateTests.cs" Link="Shared\LiveQueryStateTests.cs" />
     <Compile Include="..\ReactiveList.Tests\NotificationDeferralTests.cs" Link="Shared\NotificationDeferralTests.cs" />

@@ -128,6 +128,9 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
     /// <summary>Subscribes to the source and reports the first value.</summary>
     internal void Start()
     {
+        // The first count must come from a copy of the source. A notification that arrives while the subscription is being made would
+        // otherwise be applied to a count that has not been taken yet.
+        Volatile.Write(ref _resync, 1);
         _sequenceBase = _source.Version;
         try
         {
@@ -140,7 +143,6 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
             Volatile.Write(ref _completed, 1);
         }
 
-        Volatile.Write(ref _resync, 1);
         Signal();
     }
 

@@ -136,6 +136,43 @@ public class LiveQueryStateTests
         }
     }
 
+    /// <summary>A write that lands between subscribing to the source and the first count never makes a count negative or wrong.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Count_WriteDuringStart_FirstValueIsARealState()
+    {
+        using var inner = new QuaternaryList<LiveQueryRow>();
+        LiveQueryRow[] rows = [new(0, KeptTag, 0), new(1, KeptTag, 0), new(TestData.TestValueTwo, KeptTag, 0), new(TestData.TestValueThree, KeptTag, 0), new(TestData.TestValueFour, KeptTag, 0)];
+        inner.AddRange(rows);
+        var source = new LiveQueryVersionedSource<LiveQueryRow>(inner);
+        source.AfterNextSubscribe(() => inner.Remove(rows[0]));
+        var recorder = new LiveQueryRecorder<int>();
+
+        using var subscription = source.Live.Count(static r => r.Tag == KeptTag).Subscribe(recorder);
+
+        await TestWaitHelpers.WaitUntilAsync(() => recorder.Last == rows.Length - 1);
+        await Assert.That(Array.TrueForAll(recorder.Values, static count => count is >= TestData.TestValueFour and <= TestData.TestValueFive)).IsTrue();
+        await Assert.That(recorder.Values[0]).IsGreaterThanOrEqualTo(TestData.TestValueFour);
+    }
+
+    /// <summary>A write that lands between subscribing to the source and the first answer never makes Any report a false negative.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Any_WriteDuringStart_NeverReportsFalseWhileMatchesExist()
+    {
+        using var inner = new QuaternaryList<LiveQueryRow>();
+        LiveQueryRow[] rows = [new(0, KeptTag, 0), new(1, KeptTag, 0)];
+        inner.AddRange(rows);
+        var source = new LiveQueryVersionedSource<LiveQueryRow>(inner);
+        source.AfterNextSubscribe(() => inner.Remove(rows[0]));
+        var recorder = new LiveQueryRecorder<bool>();
+
+        using var subscription = source.Live.Any(static r => r.Tag == KeptTag).Subscribe(recorder);
+
+        await TestWaitHelpers.WaitUntilAsync(() => recorder.Values.Length > 0);
+        await Assert.That(Array.TrueForAll(recorder.Values, static value => value)).IsTrue();
+    }
+
     /// <summary>ObserveValue rejects a query that is not a plain filtered dictionary.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
