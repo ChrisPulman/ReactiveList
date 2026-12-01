@@ -7,130 +7,43 @@ namespace ReactiveList.Reactive.Collections;
 #else
 namespace ReactiveList.Collections;
 #endif
+
 /// <summary>
 /// Represents a thread-safe, observable list that provides reactive notifications for item additions, removals, and
 /// changes.
 /// </summary>
 /// <typeparam name="T">The type of elements in the list. Must be non-nullable.</typeparam>
-/// <remarks><see cref="ReactiveList{T}"/> combines the features of a standard list with reactive extensions, allowing consumers
-/// to observe changes to the collection in real time. It implements standard collection interfaces and supports batch
-/// operations, making it suitable for scenarios where both collection manipulation and change tracking are required.
-/// The class raises collection and property change notifications, and exposes observables for added, removed, and
-/// changed items. All public methods are thread-safe. This type is not read-only or fixed-size, and supports dynamic
-/// modification.</remarks>
+/// <remarks>
+/// All public members are thread-safe. Mutations are applied under an internal lock, and notifications (<see cref="CollectionChanged"/>,
+/// <see cref="PropertyChanged"/>, <see cref="Stream"/>, <see cref="CurrentItems"/> and the observable collections) are queued in commit
+/// order and delivered after the lock is released by one thread at a time. A mutation made from inside a handler is therefore applied
+/// immediately but its notifications are delivered after the current handler returns, and a mutation made while another thread is
+/// delivering may return before its own notifications have been delivered. Predicates passed to <see cref="RemoveMany"/> and the action
+/// passed to <see cref="Edit"/> run under the lock, must not block on other threads, and must not mutate the list.
+/// </remarks>
 [Serializable]
 [DebuggerDisplay("Count = {Count}")]
-public class ReactiveList<T> : IReactiveList<T>
+public partial class ReactiveList<T> : IReactiveList<T>
     where T : notnull
 {
-    /// <summary>The multiplier used when growing pooled buffers.</summary>
-    private const int BufferGrowthFactor = 2;
-
-    /// <summary>The property name used for indexed item notifications.</summary>
-    private const string ItemArray = "Item[]";
-
-    /// <summary>The smallest pooled buffer rented for bulk removals.</summary>
-    private const int MinimumRemovalBufferSize = 16;
-
-    /// <summary>The divisor used to estimate an initial bulk-removal buffer size.</summary>
-    private const int RemovalBufferSizingDivisor = 4;
-
-    /// <summary>The cached property-change arguments for count updates.</summary>
-    private static readonly PropertyChangedEventArgs CountPropertyChangedEventArgs = new(nameof(Count));
-
-    /// <summary>The cached property-change arguments for indexed item updates.</summary>
-    private static readonly PropertyChangedEventArgs ItemArrayPropertyChangedEventArgs = new(ItemArray);
-
-    /// <summary>The cached collection-reset event arguments.</summary>
-    private static readonly NotifyCollectionChangedEventArgs ResetCollectionChangedEventArgs = new(NotifyCollectionChangedAction.Reset);
+    /// <summary>The largest number of requested items matched by scanning instead of hashing.</summary>
+    private const int SmallRemovalThreshold = 8;
 
     /// <summary>The serialized list that stores the collection contents.</summary>
     private readonly List<T> _internalList = [];
 
-    /// <summary>The synchronization primitive recreated lazily after deserialization.</summary>
-    [NonSerialized]
-    private Lock? _lock = new();
-
-    /// <summary>The lazily created stream of added items.</summary>
-    [NonSerialized]
-    private IObservable<IEnumerable<T>>? _added;
-
-    /// <summary>The lazily created stream of changed items.</summary>
-    [NonSerialized]
-    private IObservable<IEnumerable<T>>? _changed;
-
-    /// <summary>The signal containing the latest collection snapshot.</summary>
-    [NonSerialized]
-    private BehaviorSignal<IEnumerable<T>>? _currentItems;
-
-    /// <summary>The lazily created stream of removed items.</summary>
-    [NonSerialized]
-    private IObservable<IEnumerable<T>>? _removed;
-
-    /// <summary>The public read-only observable view of all items.</summary>
-    [NonSerialized]
-    private ReadOnlyObservableCollection<T>? _items;
-
-    /// <summary>The public read-only observable view of recently added items.</summary>
-    [NonSerialized]
-    private ReadOnlyObservableCollection<T>? _itemsAdded;
-
-    /// <summary>The mutable collection backing <see cref="ItemsAdded"/>.</summary>
-    [NonSerialized]
-    private RangeObservableCollection? _itemsAddedCollection;
-
-    /// <summary>The public read-only observable view of recently changed items.</summary>
-    [NonSerialized]
-    private ReadOnlyObservableCollection<T>? _itemsChanged;
-
-    /// <summary>The mutable collection backing <see cref="ItemsChanged"/>.</summary>
-    [NonSerialized]
-    private RangeObservableCollection? _itemsChangedCollection;
-
-    /// <summary>The public read-only observable view of recently removed items.</summary>
-    [NonSerialized]
-    private ReadOnlyObservableCollection<T>? _itemsRemoved;
-
-    /// <summary>The mutable collection backing <see cref="ItemsRemoved"/>.</summary>
-    [NonSerialized]
-    private RangeObservableCollection? _itemsRemovedCollection;
-
-    /// <summary>The mutable observable collection mirroring the serialized list.</summary>
-    [NonSerialized]
-    private RangeObservableCollection? _observableItems;
-
-    /// <summary>The signal pipeline that publishes cache notifications.</summary>
-    [NonSerialized]
-    private Signal<CacheNotify<T>>? _streamPipeline;
-
-    /// <summary>Indicates whether this list has been disposed.</summary>
-    [NonSerialized]
-    private bool _disposed;
-
-    /// <summary>The monotonically increasing collection version.</summary>
-    [NonSerialized]
-    private long _version;
-
     /// <summary>Initializes a new instance of the <see cref="ReactiveList{T}"/> class.</summary>
-    public ReactiveList() => InitializeNonSerializedFields();
+    public ReactiveList() => InitializeRuntimeState();
 
     /// <summary>Initializes a new instance of the <see cref="ReactiveList{T}"/> class.</summary>
     /// <param name="items">The items.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
     public ReactiveList(IEnumerable<T> items)
     {
-        var itemArray = (items as T[]) ?? [.. items];
-        if (itemArray.Length > 0)
-        {
-            _internalList.AddRange(itemArray);
-        }
+        ThrowHelper.ThrowIfNull(items);
 
-        InitializeNonSerializedFields();
-        if (itemArray.Length == 0)
-        {
-            return;
-        }
-
-        _currentItems!.OnNext(_internalList);
+        _internalList.AddRange(items);
+        InitializeRuntimeState();
     }
 
     /// <summary>Initializes a new instance of the <see cref="ReactiveList{T}"/> class.</summary>
@@ -138,8 +51,7 @@ public class ReactiveList<T> : IReactiveList<T>
     public ReactiveList(T item)
     {
         _internalList.Add(item);
-        InitializeNonSerializedFields();
-        _currentItems!.OnNext(_internalList);
+        InitializeRuntimeState();
     }
 
     /// <inheritdoc/>
@@ -148,42 +60,11 @@ public class ReactiveList<T> : IReactiveList<T>
     /// <inheritdoc/>
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    /// <summary>Defines the bulk-removal contract used by the observable collection helper.</summary>
-    private interface IRangeRemovable
-    {
-        /// <summary>Removes a contiguous range of items.</summary>
-        /// <param name="index">The index of the first item to remove.</param>
-        /// <param name="count">The number of items to remove.</param>
-        void RemoveRange(int index, int count);
-    }
-
-    /// <summary>Gets the added during the last change as an Observable.</summary>
-    /// <value>The added.</value>
-    public IObservable<IEnumerable<T>> Added => _added ??= Stream
-        .Keep(static n => n.Action is CacheAction.Added or CacheAction.BatchAdded)
-        .Map(GetItemsFromNotification);
-
-    /// <summary>Gets the changed during the last change as an Observable.</summary>
-    /// <value>The changed.</value>
-    public IObservable<IEnumerable<T>> Changed => _changed ??= Stream.Map(GetItemsFromNotification);
-
-    /// <summary>Gets the current items during the last change as an Observable.</summary>
-    /// <value>
-    /// The current items.
-    /// </value>
-    public IObservable<IEnumerable<T>> CurrentItems => _currentItems!;
-
-    /// <summary>Gets the removed items during the last change as an Observable.</summary>
-    /// <value>The removed.</value>
-    public IObservable<IEnumerable<T>> Removed => _removed ??= Stream
-        .Keep(static n => n.Action is CacheAction.Removed or CacheAction.BatchRemoved or CacheAction.Cleared)
-        .Map(GetItemsFromNotification);
+    /// <inheritdoc/>
+    public int Count => Volatile.Read(ref _count);
 
     /// <inheritdoc/>
-    public int Count => _internalList.Count;
-
-    /// <inheritdoc/>
-    public bool IsDisposed => _disposed;
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
     /// <inheritdoc/>
     public bool IsFixedSize => false;
@@ -194,74 +75,36 @@ public class ReactiveList<T> : IReactiveList<T>
     /// <inheritdoc/>
     public bool IsSynchronized => false;
 
-    /// <summary>Gets the items.</summary>
-    /// <value>The items.</value>
-    public ReadOnlyObservableCollection<T> Items => _items ??= new(_observableItems!);
-
-    /// <summary>Gets the items added during the last change.</summary>
-    /// <value>The items added.</value>
-    public ReadOnlyObservableCollection<T> ItemsAdded => _itemsAdded ??= new(_itemsAddedCollection!);
-
-    /// <summary>Gets the items changed during the last change.</summary>
-    /// <value>The items changed.</value>
-    public ReadOnlyObservableCollection<T> ItemsChanged => _itemsChanged ??= new(_itemsChangedCollection!);
-
-    /// <summary>Gets the items removed during the last change.</summary>
-    /// <value>The items removed.</value>
-    public ReadOnlyObservableCollection<T> ItemsRemoved => _itemsRemoved ??= new(_itemsRemovedCollection!);
-
-    /// <summary>Gets an observable sequence that emits cache change notifications as they occur.</summary>
-    /// <remarks>
-    /// This is the primary observable for change notifications. It provides all change information
-    /// including single item changes and batch operations. The Stream uses a channel-based pipeline
-    /// for efficient, low-allocation event delivery.
-    /// </remarks>
-    public IObservable<CacheNotify<T>> Stream => _streamPipeline!.AsObservable();
-
     /// <summary>Gets the current version number of the collection, which is incremented on each modification.</summary>
-    /// <remarks>
-    /// This property can be used for efficient change detection without acquiring locks.
-    /// The version is incremented atomically using <see cref="Interlocked.Increment(ref long)"/>.
-    /// </remarks>
+    /// <remarks>This property can be read without taking the list lock.</remarks>
     public long Version => Interlocked.Read(ref _version);
 
     /// <inheritdoc/>
     public object SyncRoot => this;
 
-    /// <summary>Gets the stable synchronization primitive, creating it once when deserialization left it unset.</summary>
-    private Lock SynchronizationLock => LazyInitializer.EnsureInitialized(ref _lock)!;
-
     /// <inheritdoc/>
     object? IList.this[int index]
     {
-        get => _internalList[index];
-        set => SetItem(index, (T)value!);
+        get => GetItem(index);
+        set => SetItem(index, CoerceItem(value));
     }
 
     /// <inheritdoc/>
     public T this[int index]
     {
-        get => _internalList[index];
+        get => GetItem(index);
         set => SetItem(index, value);
     }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Add(T item)
-    {
-        lock (SynchronizationLock)
-        {
-            _internalList.Add(item);
-            _observableItems!.Add(item);
-            NotifyAdded(item);
-        }
-    }
+    public void Add(T item) => _ = AddCore(item);
 
     /// <inheritdoc/>
     public int Add(object? value)
     {
-        Add((T)value!);
-        return Count - 1;
+        var item = CoerceItem(value);
+        return AddCore(item);
     }
 
     /// <summary>Creates a snapshot of current items as an array.</summary>
@@ -271,7 +114,7 @@ public class ReactiveList<T> : IReactiveList<T>
     {
         lock (SynchronizationLock)
         {
-            return [.. _internalList];
+            return _internalList.ToArray();
         }
     }
 
@@ -284,44 +127,25 @@ public class ReactiveList<T> : IReactiveList<T>
             return;
         }
 
-        var itemArray = items.ToArray();
-        lock (SynchronizationLock)
-        {
-            var requiredCapacity = _internalList.Count + itemArray.Length;
-            if (_internalList.Capacity < requiredCapacity)
-            {
-                _internalList.Capacity = requiredCapacity;
-            }
-
-            _internalList.AddRange(itemArray);
-            _observableItems!.AddRange(itemArray);
-            NotifyAddedRange(itemArray);
-        }
+        AddRangeCore(items.ToArray());
     }
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
     public void AddRange(IEnumerable<T> items)
     {
-        var itemArray = (items as T[]) ?? [.. items];
+        ThrowHelper.ThrowIfNull(items);
+
+        var itemArray = CopyToArray(items);
         if (itemArray.Length == 0)
         {
             return;
         }
 
-        lock (SynchronizationLock)
-        {
-#if NET6_0_OR_GREATER
-            // Use AddRange with capacity hint for List
-            _ = _internalList.EnsureCapacity(_internalList.Count + itemArray.Length);
-#endif
-            _internalList.AddRange(itemArray);
-            _observableItems!.AddRange(itemArray);
-
-            NotifyAddedRange(itemArray);
-        }
+        AddRangeCore(itemArray);
     }
 
-    /// <summary>Copies items to the specified span.</summary>
+    /// <summary>Copies the items to the specified span.</summary>
     /// <param name="destination">The destination span.</param>
     /// <exception cref="ArgumentException">Thrown when destination is too small.</exception>
     public void CopyTo(Span<T> destination)
@@ -333,27 +157,22 @@ public class ReactiveList<T> : IReactiveList<T>
                 throw new ArgumentException("Destination span is too small.", nameof(destination));
             }
 
-#if NET6_0_OR_GREATER
-            CollectionsMarshal.AsSpan(_internalList).CopyTo(destination);
-#else
             for (var i = 0; i < _internalList.Count; i++)
             {
                 destination[i] = _internalList[i];
             }
-#endif
         }
     }
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="array"/> is <see langword="null"/>.</exception>
     public void CopyTo(T[] array, int arrayIndex)
     {
+        ThrowHelper.ThrowIfNull(array);
+
         lock (SynchronizationLock)
         {
-#if NET6_0_OR_GREATER
-            CollectionsMarshal.AsSpan(_internalList).CopyTo(array.AsSpan(arrayIndex));
-#else
             _internalList.CopyTo(array, arrayIndex);
-#endif
         }
     }
 
@@ -361,115 +180,75 @@ public class ReactiveList<T> : IReactiveList<T>
     public void CopyTo(Array array, int index)
     {
         ThrowHelper.ThrowIfNull(array);
-
-        if (array.Rank != 1)
-        {
-            throw new ArgumentException("Only single dimensional arrays are supported for the requested action.", nameof(array));
-        }
-
-        if (array.GetLowerBound(0) != 0)
-        {
-            throw new ArgumentException("The lower bound of target array must be zero.", nameof(array));
-        }
-
-#if NET8_0_OR_GREATER
-        ArgumentOutOfRangeException.ThrowIfNegative(index);
-#else
-        if (index < 0)
-        {
-            throw new ArgumentOutOfRangeException(nameof(index), "Index is less than zero.");
-        }
-#endif
-
-        if (array.Length - index < Count)
-        {
-            throw new ArgumentException("The number of elements in the source collection is greater than the available space from index to the end of the destination array.", nameof(array));
-        }
+        ValidateNonGenericCopyTarget(array, index);
 
         if (array is T[] tArray)
         {
+            ValidateSpace(array, index, Count);
             CopyTo(tArray, index);
         }
         else if (array is object[] objects)
         {
-            try
-            {
-                lock (SynchronizationLock)
-                {
-                    foreach (var item in _internalList)
-                    {
-                        objects[index] = item;
-                        index++;
-                    }
-                }
-            }
-            catch (ArrayTypeMismatchException)
-            {
-                throw new ArgumentException("Invalid array type.");
-            }
+            CopyToObjects(objects, index);
+        }
+        else
+        {
+            throw new ArgumentException("Invalid array type.", nameof(array));
         }
     }
 
-    /// <summary>Gets a read-only span over the internal list for zero-copy access.</summary>
-    /// <returns>A read-only span over the internal items.</returns>
+    /// <summary>Gets a read-only span over an immutable snapshot of the items.</summary>
+    /// <returns>A span over the items as they were when this method ran.</returns>
     /// <remarks>
-    /// WARNING: This method does not acquire a lock. The caller must ensure thread safety.
-    /// The returned span is only valid while no modifications are made to the list.
+    /// The snapshot is shared by every caller until the next mutation, so repeated calls between mutations do not copy.
+    /// Later mutations are not reflected in a span that was already returned.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ReadOnlySpan<T> AsSpan() =>
-#if NET6_0_OR_GREATER
-        CollectionsMarshal.AsSpan(_internalList);
-#else
-        new([.. _internalList]);
-#endif
-
-    /// <summary>Gets a memory region over the internal list for async operations.</summary>
-    /// <returns>A read-only memory region over the internal items.</returns>
-    /// <remarks>
-    /// WARNING: This method does not acquire a lock. The caller must ensure thread safety.
-    /// The returned memory is only valid while no modifications are made to the list.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ReadOnlyMemory<T> AsMemory() => _internalList.ToArray().AsMemory();
-
-    /// <summary>Clears all items from the list without releasing the internal array capacity.</summary>
-    /// <remarks>
-    /// This method is more efficient than Clear() when you plan to add items back to the list,
-    /// as it avoids the overhead of reallocating the internal array. The capacity is preserved.
-    /// </remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void ClearWithoutDeallocation() => ClearWithoutDeallocation(notifyChange: true);
-
-    /// <summary>Clears all items from the list without releasing the internal array capacity.</summary>
-    /// <param name="notifyChange">Whether to emit change notifications.</param>
-    public void ClearWithoutDeallocation(bool notifyChange)
+    public ReadOnlySpan<T> AsSpan()
     {
         lock (SynchronizationLock)
         {
-            if (_internalList.Count == 0)
-            {
-                if (notifyChange)
-                {
-                    ClearHistory();
-                }
+            return SnapshotLocked();
+        }
+    }
 
+    /// <summary>Gets a memory region over an immutable snapshot of the items.</summary>
+    /// <returns>A read-only memory region over the items as they were when this method ran.</returns>
+    /// <remarks>The snapshot is shared with <see cref="AsSpan"/> and enumeration until the next mutation.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ReadOnlyMemory<T> AsMemory()
+    {
+        lock (SynchronizationLock)
+        {
+            return SnapshotLocked();
+        }
+    }
+
+    /// <summary>Clears all items from the list; the internal array capacity is kept for reuse.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void ClearWithoutDeallocation() => Clear();
+
+    /// <summary>Clears all items from the list; the internal array capacity is kept for reuse.</summary>
+    /// <param name="notifyChange">Whether to notify observers; when <see langword="false"/> only the <see cref="Items"/> mirror is updated.</param>
+    public void ClearWithoutDeallocation(bool notifyChange)
+    {
+        ListChange<T> change;
+        bool owner;
+        lock (SynchronizationLock)
+        {
+            EnterMutation();
+            if (_internalList.Count == 0 && !notifyChange)
+            {
                 return;
             }
 
-            var clearedItems = notifyChange ? [.. _internalList] : Array.Empty<T>();
-            var capacity = _internalList.Capacity;
+            change = ClearLocked(notifyChange);
+            owner = Publish(in change);
+        }
 
-            _internalList.Clear();
-            _observableItems!.Clear();
-
-            // Restore capacity to avoid reallocation on next add
-            _internalList.Capacity = capacity;
-
-            if (notifyChange)
-            {
-                NotifyCleared(clearedItems);
-            }
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
@@ -486,25 +265,11 @@ public class ReactiveList<T> : IReactiveList<T>
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    void IList.Clear() => Clear();
+    void IList.Clear() => ClearWithoutDeallocation();
 
     /// <inheritdoc/>
-    public void Clear()
-    {
-        lock (SynchronizationLock)
-        {
-            if (_internalList.Count == 0)
-            {
-                ClearHistory();
-                return;
-            }
-
-            var clearedItems = _internalList.ToArray();
-            _internalList.Clear();
-            _observableItems!.Clear();
-            NotifyCleared(clearedItems);
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Clear() => ClearWithoutDeallocation(notifyChange: true);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -519,45 +284,57 @@ public class ReactiveList<T> : IReactiveList<T>
     /// <inheritdoc/>
     public bool Contains(object? value) => IsCompatibleObject(value) && Contains((T)value!);
 
-    /// <summary>Executes a batch edit operation on the list.</summary>
-    /// <param name="editAction">The action to perform on the internal list.</param>
+    /// <summary>Applies several changes as one notification.</summary>
+    /// <param name="editAction">The action to perform on the list; it runs under the list lock and must not mutate the list directly.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="editAction"/> is <see langword="null"/>.</exception>
+    /// <exception cref="InvalidOperationException">Thrown, from the action, when it mutates this list instead of the supplied editor.</exception>
+    /// <remarks>
+    /// Observers receive the net change: the items that were added and the items that were removed. If the action throws, the changes
+    /// it already made are kept and announced before the exception propagates.
+    /// </remarks>
     public void Edit(Action<IEditableList<T>> editAction)
     {
         ThrowHelper.ThrowIfNull(editAction);
 
-        lock (SynchronizationLock)
+        var change = default(ListChange<T>);
+        var owner = false;
+        try
         {
-            var snapshot = _internalList.ToArray();
-            var wrapper = new EditableListWrapper<T>(_internalList);
-            editAction(wrapper);
-
-            _observableItems!.ReplaceAll(_internalList);
-
-            var added = GetMultisetDifference(_internalList, snapshot);
-            var removed = GetMultisetDifference(snapshot, _internalList);
-
-            if (added.Length > 0)
+            lock (SynchronizationLock)
             {
-                NotifyAddedRange(added, notifyINPC: false);
+                EnterMutation();
+                var before = SnapshotLocked();
+                _inCallback = true;
+                try
+                {
+                    editAction(new EditableListWrapper<T>(_internalList));
+                }
+                finally
+                {
+                    _inCallback = false;
+                    owner = PublishEdit(before, out change);
+                }
             }
-
-            if (removed.Length > 0)
+        }
+        finally
+        {
+            if (owner)
             {
-                NotifyRemovedRange(removed, notifyINPC: false);
+                Drain(in change);
             }
-
-            OnPropertyChanged(nameof(Count));
-            OnPropertyChanged(ItemArray);
         }
     }
 
     /// <inheritdoc/>
     public IEnumerator<T> GetEnumerator()
     {
+        T[] snapshot;
         lock (SynchronizationLock)
         {
-            return ((IEnumerable<T>)_internalList.ToArray()).GetEnumerator();
+            snapshot = SnapshotLocked();
         }
+
+        return ((IEnumerable<T>)snapshot).GetEnumerator();
     }
 
     /// <inheritdoc/>
@@ -578,70 +355,94 @@ public class ReactiveList<T> : IReactiveList<T>
     public int IndexOf(object? value) => IsCompatibleObject(value) ? IndexOf((T)value!) : -1;
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is negative or greater than <see cref="Count"/>.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Insert(int index, T item)
     {
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
+            EnterMutation();
             _internalList.Insert(index, item);
-            _observableItems?.Insert(index, item);
-            NotifyAdded(item, index);
+            change = CreateAdded(item, index);
+            owner = Publish(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void Insert(int index, object? value) => Insert(index, (T)value!);
+    public void Insert(int index, object? value) => Insert(index, CoerceItem(value));
 
-    /// <summary>Inserts the range.</summary>
-    /// <param name="index">The index.</param>
+    /// <summary>Inserts a range of items at an index.</summary>
+    /// <param name="index">The index at which to insert the first item.</param>
     /// <param name="items">The items.</param>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is negative or greater than <see cref="Count"/>.</exception>
     public void InsertRange(int index, IEnumerable<T> items)
     {
-        var itemArray = (items as T[]) ?? [.. items];
-        if (itemArray.Length == 0)
-        {
-            return;
-        }
+        ThrowHelper.ThrowIfNull(items);
 
+        var itemArray = CopyToArray(items);
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
-            _internalList.InsertRange(index, itemArray);
-            _observableItems?.InsertRange(index, itemArray);
+            EnterMutation();
+            if (index < 0 || index > _internalList.Count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(index));
+            }
 
-            NotifyAddedRange(itemArray, index);
+            if (itemArray.Length == 0)
+            {
+                return;
+            }
+
+            _internalList.InsertRange(index, itemArray);
+            change = CreateAddedRange(itemArray, index);
+            owner = Publish(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
     /// <summary>Moves an item from one index to another.</summary>
     /// <param name="oldIndex">The current index of the item.</param>
     /// <param name="newIndex">The new index for the item.</param>
-    /// <exception cref="ArgumentOutOfRangeException">Thrown when <c>oldIndex &lt; 0 || oldIndex &gt;= Count</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when either index is outside the list.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Move(int oldIndex, int newIndex)
     {
-        if (oldIndex < 0 || oldIndex >= Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(oldIndex));
-        }
-
-        if (newIndex < 0 || newIndex >= Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(newIndex));
-        }
-
-        if (oldIndex == newIndex)
-        {
-            return;
-        }
-
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
+            EnterMutation();
+            ValidateMoveIndexes(oldIndex, newIndex);
+            if (oldIndex == newIndex)
+            {
+                return;
+            }
+
             var item = _internalList[oldIndex];
             _internalList.RemoveAt(oldIndex);
             _internalList.Insert(newIndex, item);
-            _observableItems!.Move(oldIndex, newIndex);
-            NotifyChangedSingle(item, ChangeReason.Move, newIndex, oldIndex);
+            change = CreateMoved(item, newIndex, oldIndex);
+            owner = Publish(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
@@ -649,50 +450,62 @@ public class ReactiveList<T> : IReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool Remove(T item)
     {
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
+            EnterMutation();
             var index = _internalList.IndexOf(item);
             if (index < 0)
             {
                 return false;
             }
 
+            var removed = _internalList[index];
             _internalList.RemoveAt(index);
-            _observableItems!.RemoveAt(index);
-            NotifyRemoved(item, index);
-            return true;
+            change = CreateRemoved(removed, index);
+            owner = Publish(in change);
         }
+
+        if (owner)
+        {
+            Drain(in change);
+        }
+
+        return true;
     }
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
+    /// <remarks>Each requested item removes one matching occurrence, earliest first, in a single pass.</remarks>
     public void Remove(IEnumerable<T> items)
     {
-        var itemArray = (items as T[]) ?? [.. items];
-        if (itemArray.Length == 0)
+        ThrowHelper.ThrowIfNull(items);
+
+        var requested = CopyToArray(items);
+        if (requested.Length == 0)
         {
             return;
         }
 
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
-            var removed = new List<T>();
-            foreach (var item in itemArray)
+            EnterMutation();
+            var removed = RemoveRequestedLocked(requested);
+            if (removed.Length == 0)
             {
-                var index = _internalList.IndexOf(item);
-                if (index < 0)
-                {
-                    continue;
-                }
-
-                _internalList.RemoveAt(index);
-                removed.Add(item);
+                return;
             }
 
-            if (removed.Count > 0)
-            {
-                _observableItems!.ReplaceAll(_internalList);
-                NotifyRemovedRange([.. removed]);
-            }
+            change = CreateRemovedRange(removed, -1);
+            owner = Publish(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
@@ -708,70 +521,41 @@ public class ReactiveList<T> : IReactiveList<T>
     }
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="predicate"/> is <see langword="null"/>.</exception>
+    /// <remarks>The predicate runs exactly once per item, under the list lock, and the list is unchanged if it throws.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public int RemoveMany(Func<T, bool> predicate)
     {
         ThrowHelper.ThrowIfNull(predicate);
 
+        ListChange<T> change;
+        bool owner;
+        int removedCount;
         lock (SynchronizationLock)
         {
+            EnterMutation();
             if (_internalList.Count == 0)
             {
                 return 0;
             }
 
-            var removedBuffer = ArrayPool<T>.Shared.Rent(
-                Math.Max(MinimumRemovalBufferSize, _internalList.Count / RemovalBufferSizingDivisor));
-            var removedCount = 0;
-
-            try
+            var removed = RemoveMatchingLocked(predicate);
+            if (removed.Length == 0)
             {
-                // Iterate in reverse to avoid index shifting issues
-                for (var i = _internalList.Count - 1; i >= 0; i--)
-                {
-                    var item = _internalList[i];
-                    if (!predicate(item))
-                    {
-                        continue;
-                    }
-
-                    _internalList.RemoveAt(i);
-
-                    // Grow buffer if needed
-                    if (removedCount >= removedBuffer.Length)
-                    {
-                        var newBuffer = ArrayPool<T>.Shared.Rent(removedBuffer.Length * BufferGrowthFactor);
-                        Array.Copy(removedBuffer, newBuffer, removedCount);
-                        ArrayPool<T>.Shared.Return(
-                            removedBuffer,
-                            clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-                        removedBuffer = newBuffer;
-                    }
-
-                    removedBuffer[removedCount] = item;
-                    removedCount++;
-                }
-
-                if (removedCount > 0)
-                {
-                    _observableItems!.ReplaceAll(_internalList);
-
-                    // Reverse in-place to maintain original order
-                    Array.Reverse(removedBuffer, 0, removedCount);
-                    var removedItems = new T[removedCount];
-                    Array.Copy(removedBuffer, removedItems, removedCount);
-                    NotifyRemovedRange(removedItems);
-                }
-
-                return removedCount;
+                return 0;
             }
-            finally
-            {
-                ArrayPool<T>.Shared.Return(
-                    removedBuffer,
-                    clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-            }
+
+            removedCount = removed.Length;
+            change = CreateRemovedRange(removed, -1);
+            owner = Publish(in change);
         }
+
+        if (owner)
+        {
+            Drain(in change);
+        }
+
+        return removedCount;
     }
 
     /// <inheritdoc/>
@@ -783,122 +567,133 @@ public class ReactiveList<T> : IReactiveList<T>
     void IList.RemoveAt(int index) => RemoveAt(index);
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is outside the list.</exception>
     public void RemoveAt(int index)
     {
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
-            if (index < 0 || index >= _internalList.Count)
+            EnterMutation();
+            if ((uint)index >= (uint)_internalList.Count)
             {
                 throw new ArgumentOutOfRangeException(nameof(index));
             }
 
             var item = _internalList[index];
             _internalList.RemoveAt(index);
-            _observableItems!.RemoveAt(index);
-            NotifyRemoved(item, index);
+            change = CreateRemoved(item, index);
+            owner = Publish(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> or <paramref name="count"/> is negative, or the range extends past the end of the list.</exception>
     public void RemoveRange(int index, int count)
     {
-        if (count == 0)
-        {
-            return;
-        }
-
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
-            if (index < 0 || index >= _internalList.Count)
+            EnterMutation();
+            ValidateRange(index, count);
+            if (count == 0)
             {
-                throw new ArgumentOutOfRangeException(nameof(index));
+                return;
             }
 
-            if (index + count > _internalList.Count)
-            {
-                throw new ArgumentOutOfRangeException(nameof(count));
-            }
-
-#if NET6_0_OR_GREATER
             var removed = new T[count];
             _internalList.CopyTo(index, removed, 0, count);
             _internalList.RemoveRange(index, count);
-            _observableItems!.RemoveRange(index, count);
-#else
-            var removed = new T[count];
-            for (var i = 0; i < count; i++)
-            {
-                removed[i] = _internalList[index];
-                _internalList.RemoveAt(index);
-                _observableItems!.RemoveAt(index);
-            }
-#endif
+            change = CreateRemovedRange(removed, index);
+            owner = Publish(in change);
+        }
 
-            NotifyRemovedRange(removed);
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
     /// <inheritdoc/>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="items"/> is <see langword="null"/>.</exception>
     public void ReplaceAll(IEnumerable<T> items)
     {
-        var itemArray = (items as T[]) ?? [.. items];
+        ThrowHelper.ThrowIfNull(items);
 
+        var itemArray = CopyToArray(items);
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
-            var oldItems = _internalList.ToArray();
+            EnterMutation();
+            var old = SnapshotLocked();
             _internalList.Clear();
-
-#if NET6_0_OR_GREATER
-            _ = _internalList.EnsureCapacity(itemArray.Length);
-#endif
             _internalList.AddRange(itemArray);
-            _observableItems!.ReplaceAll(itemArray);
+            change = CreateReplaced(itemArray, old);
+            owner = Publish(in change);
+        }
 
-            _ = Interlocked.Increment(ref _version);
-
-            TrackReplacement(oldItems, itemArray);
-
-            OnPropertyChanged(nameof(Count));
-            OnPropertyChanged(ItemArray);
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
-    /// <summary>Subscribes the specified observer to the CurrentItems.</summary>
-    /// <param name="observer">The observer.</param>
-    /// <returns>An IDisposable to release the subscription.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IDisposable Subscribe(IObserver<IEnumerable<T>> observer) => _currentItems!.Subscribe(observer);
-
     /// <inheritdoc/>
+    /// <remarks>Nothing happens when <paramref name="item"/> is not in the list.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Update(T item, T newValue)
     {
+        ListChange<T> change;
+        bool owner;
         lock (SynchronizationLock)
         {
+            EnterMutation();
             var index = _internalList.IndexOf(item);
-            if (index >= 0)
+            if (index < 0)
             {
-                var oldValue = _internalList[index];
-                _internalList[index] = newValue;
-                _observableItems![index] = newValue;
-                NotifyChangedSingle(newValue, ChangeReason.Update, index, index, previous: oldValue);
+                return;
             }
+
+            var previous = _internalList[index];
+            _internalList[index] = newValue;
+            change = CreateUpdated(newValue, previous, index);
+            owner = Publish(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
-    /// <summary>Disposes the specified disposables.</summary>
-    /// <param name="disposing">if set to <c>true</c> [disposing].</param>
+    /// <summary>Releases the stream and observable resources; calling it more than once, or from several threads, is safe.</summary>
+    /// <param name="disposing">Whether managed resources are released.</param>
+    /// <remarks>Reads keep working after disposal, mutations throw <see cref="ObjectDisposedException"/>.</remarks>
     protected virtual void Dispose(bool disposing)
     {
-        if (!disposing)
+        if (!disposing || Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
         }
 
-        _disposed = true;
-        _currentItems?.Dispose();
-        _streamPipeline?.OnCompleted();
-        _streamPipeline?.Dispose();
+        var change = new ListChange<T>(ListChangeKind.Complete, 0, default, default, null, null, -1, -1, null);
+        bool owner;
+        lock (SynchronizationLock)
+        {
+            owner = BeginDrainOrQueue(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
+        }
     }
 
     /// <summary>Raises a PropertyChanged event (per <see cref="INotifyPropertyChanged" />).</summary>
@@ -915,606 +710,470 @@ public class ReactiveList<T> : IReactiveList<T>
         PropertyChanged?.Invoke(this, args);
     }
 
-    /// <summary>Determines whether the specified object is compatible with the generic type parameter T.</summary>
-    /// <param name="value">The object to test for compatibility with type T. May be null.</param>
+    /// <summary>Determines whether the specified object can be stored in this list.</summary>
+    /// <param name="value">The object to test.</param>
     /// <returns>true if the object is of type T, or if both the object and the default value of T are null; otherwise, false.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool IsCompatibleObject(object? value) =>
         (value is T) || (value is null && default(T) is null);
 
-    /// <summary>Replaces all items in the specified observable collection with the elements from the provided array.</summary>
-    /// <param name="target">The observable collection to update. All existing items in this collection will be removed and replaced.</param>
-    /// <param name="items">The array of items to add to the collection. The collection will contain these items after the operation
-    /// completes.</param>
-    /// <remarks>The method clears the target collection before adding the new items. The order of items in
-    /// the collection will match the order in the provided array.</remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void UpdateTrackingCollection(RangeObservableCollection target, T[] items) => target.ReplaceAll(items);
-
-    /// <summary>Creates data for the CreateBatch operation.</summary>
-    /// <param name="items">The items value.</param>
-    /// <returns>A pooled batch wrapping a copy of the specified items.</returns>
-    private static PooledBatch<T> CreateBatch(T[] items)
+    /// <summary>Converts a non-generic value into an item, following the <see cref="IList"/> contract.</summary>
+    /// <param name="value">The value.</param>
+    /// <returns>The item.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="value"/> is null and <typeparamref name="T"/> cannot hold null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="value"/> is not a <typeparamref name="T"/>.</exception>
+    private static T CoerceItem(object? value)
     {
-        var batchItems = new T[items.Length];
-        Array.Copy(items, batchItems, items.Length);
-        return new(batchItems, items.Length, ReturnToPool: false);
+        if (value is T item)
+        {
+            return item;
+        }
+
+        if (value is null && default(T) is null)
+        {
+            return default!;
+        }
+
+        throw value is null
+            ? new ArgumentNullException(nameof(value))
+            : new ArgumentException($"The value is not of type {typeof(T)}.", nameof(value));
     }
 
-    /// <summary>Gets data for the GetMultisetDifference operation.</summary>
-    /// <param name="source">The source value.</param>
-    /// <param name="subtract">The subtract value.</param>
-    /// <returns>The source items after removing matching occurrences from the subtract list.</returns>
-    private static T[] GetMultisetDifference(IReadOnlyList<T> source, IReadOnlyList<T> subtract)
+    /// <summary>Copies a sequence into a new array that the list owns.</summary>
+    /// <param name="items">The items.</param>
+    /// <returns>The array.</returns>
+    private static T[] CopyToArray(IEnumerable<T> items) => [.. items];
+
+    /// <summary>Validates the destination of a non-generic copy.</summary>
+    /// <param name="array">The destination.</param>
+    /// <param name="index">The first destination index.</param>
+    /// <exception cref="ArgumentException">Thrown when the array is not one-dimensional with a zero lower bound.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is negative.</exception>
+    private static void ValidateNonGenericCopyTarget(Array array, int index)
     {
-        if (source.Count == 0)
+        if (array.Rank != 1)
         {
-            return [];
+            throw new ArgumentException("Only single dimensional arrays are supported for the requested action.", nameof(array));
         }
 
-        var counts = new Dictionary<T, int>(subtract.Count);
-        for (var i = 0; i < subtract.Count; i++)
+        if (array.GetLowerBound(0) != 0)
         {
-            var item = subtract[i];
-            _ = counts.TryGetValue(item, out var count);
-            counts[item] = count + 1;
+            throw new ArgumentException("The lower bound of target array must be zero.", nameof(array));
         }
 
-        List<T>? difference = null;
-        for (var i = 0; i < source.Count; i++)
+#if NET8_0_OR_GREATER
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+#else
+        if (index < 0)
         {
-            var item = source[i];
-            if (counts.TryGetValue(item, out var count) && count > 0)
+            throw new ArgumentOutOfRangeException(nameof(index), "Index is less than zero.");
+        }
+#endif
+    }
+
+    /// <summary>Checks that an array has room for items.</summary>
+    /// <param name="array">The destination.</param>
+    /// <param name="index">The first destination index.</param>
+    /// <param name="count">The number of items to copy.</param>
+    /// <exception cref="ArgumentException">Thrown when the array is too small.</exception>
+    private static void ValidateSpace(Array array, int index, int count)
+    {
+        if (array.Length - index < count)
+        {
+            throw new ArgumentException("The number of elements in the source collection is greater than the available space from index to the end of the destination array.", nameof(array));
+        }
+    }
+
+    /// <summary>Tests whether any item is <see langword="null"/>.</summary>
+    /// <param name="items">The items.</param>
+    /// <returns><see langword="true"/> when a null is present.</returns>
+    private static bool HasNull(T[] items)
+    {
+        for (var i = 0; i < items.Length; i++)
+        {
+            if (items[i] is null)
             {
-                counts[item] = count - 1;
-                continue;
+                return true;
             }
-
-            difference ??= [];
-            difference.Add(item);
         }
 
-        return difference is null ? [] : [.. difference];
+        return false;
     }
 
-    /// <summary>Extracts items from a cache notification.</summary>
-    /// <param name="notification">The cache notification.</param>
-    /// <returns>The items from the notification.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static T[] GetItemsFromNotification(CacheNotify<T> notification)
+    /// <summary>Finds an item in the first <paramref name="pending"/> entries of an array.</summary>
+    /// <param name="requested">The array.</param>
+    /// <param name="pending">The number of live entries.</param>
+    /// <param name="item">The item to find.</param>
+    /// <param name="comparer">The equality comparer.</param>
+    /// <returns>The index, or -1.</returns>
+    private static int IndexOfPending(T[] requested, int pending, T item, EqualityComparer<T> comparer)
     {
-        if (notification.Batch is not null)
+        for (var i = 0; i < pending; i++)
         {
-            // Return a copy to avoid issues with pooled array disposal
-            var batch = notification.Batch;
-            var result = new T[batch.Count];
-            Array.Copy(batch.Items, result, batch.Count);
-            return result;
+            if (comparer.Equals(requested[i], item))
+            {
+                return i;
+            }
         }
 
-        return notification.Item is not null ? [notification.Item] : [];
+        return -1;
     }
 
-    /// <summary>Updates change tracking and observers after replacing the complete list contents.</summary>
-    /// <param name="oldItems">The items that were replaced.</param>
-    /// <param name="newItems">The replacement items.</param>
-    private void TrackReplacement(T[] oldItems, T[] newItems)
+    /// <summary>Adds items that the list now owns.</summary>
+    /// <param name="itemArray">The items.</param>
+    private void AddRangeCore(T[] itemArray)
     {
-        // ReplaceAll semantics expose the new items as added and the old items as both removed and changed.
-        UpdateTrackingCollection(_itemsAddedCollection!, newItems);
-        UpdateTrackingCollection(_itemsRemovedCollection!, oldItems);
-        UpdateTrackingCollection(_itemsChangedCollection!, oldItems);
-        _currentItems!.OnNext(_internalList);
-
-        var hasObservers = _streamPipeline?.HasObservers == true;
-        EmitReplacementBatchIfObserved(CacheAction.BatchRemoved, oldItems, hasObservers);
-        EmitReplacementBatchIfObserved(CacheAction.BatchAdded, newItems, hasObservers);
-
-        if (oldItems.Length == 0 && newItems.Length == 0)
+        ListChange<T> change;
+        bool owner;
+        lock (SynchronizationLock)
         {
-            return;
+            EnterMutation();
+            var start = _internalList.Count;
+            _internalList.AddRange(itemArray);
+            change = CreateAddedRange(itemArray, start);
+            owner = Publish(in change);
         }
 
-        RaiseCollectionReset();
+        if (owner)
+        {
+            Drain(in change);
+        }
     }
 
-    /// <summary>Emits a replacement batch when the stream has observers and the batch contains items.</summary>
-    /// <param name="action">The batch action.</param>
-    /// <param name="items">The batch items.</param>
-    /// <param name="hasObservers">Whether the stream has observers.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void EmitReplacementBatchIfObserved(CacheAction action, T[] items, bool hasObservers)
+    /// <summary>Adds one item.</summary>
+    /// <param name="item">The item.</param>
+    /// <returns>The index of the item.</returns>
+    private int AddCore(T item)
     {
-        if (!hasObservers || items.Length == 0)
+        ListChange<T> change;
+        bool owner;
+        int index;
+        lock (SynchronizationLock)
         {
-            return;
+            EnterMutation();
+            index = _internalList.Count;
+            _internalList.Add(item);
+            change = CreateAdded(item, index);
+            owner = Publish(in change);
         }
 
-        EmitObservedStreamBatch(action, items);
+        if (owner)
+        {
+            Drain(in change);
+        }
+
+        return index;
     }
 
-    /// <summary>Sets data for the SetItem operation.</summary>
-    /// <param name="index">The index value.</param>
-    /// <param name="value">The new value.</param>
-    /// <exception cref="ArgumentOutOfRangeException">Thrown when <c>index &lt; 0 || index &gt;= _internalList.Count</c>.</exception>
-    private void SetItem(int index, T value)
+    /// <summary>Reads the item at an index under the lock.</summary>
+    /// <param name="index">The index.</param>
+    /// <returns>The item.</returns>
+    private T GetItem(int index)
     {
         lock (SynchronizationLock)
         {
-            if (index < 0 || index >= _internalList.Count)
+            return _internalList[index];
+        }
+    }
+
+    /// <summary>Replaces the item at an index.</summary>
+    /// <param name="index">The index.</param>
+    /// <param name="value">The new value.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="index"/> is outside the list.</exception>
+    private void SetItem(int index, T value)
+    {
+        ListChange<T> change;
+        bool owner;
+        lock (SynchronizationLock)
+        {
+            EnterMutation();
+            if ((uint)index >= (uint)_internalList.Count)
             {
                 throw new ArgumentOutOfRangeException(nameof(index));
             }
 
-            var oldValue = _internalList[index];
+            var previous = _internalList[index];
             _internalList[index] = value;
-            _observableItems![index] = value;
-            NotifyChangedSingle(value, ChangeReason.Update, index, index, previous: oldValue);
+            change = CreateUpdated(value, previous, index);
+            owner = Publish(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
         }
     }
 
-    /// <summary>Handles post-deserialization processing to restore the object's state after deserialization is complete.</summary>
-    /// <param name="context">The streaming context for the deserialization operation. Provides contextual information about the source or
-    /// destination of the serialization stream.</param>
-    /// <remarks>This method is automatically invoked by the deserialization infrastructure after the object
-    /// has been deserialized. It is used to reinitialize fields or properties that are not serialized.</remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    [OnDeserialized]
-    private void OnDeserialized(StreamingContext context) => InitializeNonSerializedFields();
-
-    /// <summary>Initializes fields that are not serialized during deserialization or object construction.</summary>
-    /// <remarks>Call this method after deserialization to ensure that all non-serialized fields are properly
-    /// initialized and the object is in a valid state. This method is intended for internal use and should not be
-    /// called directly in normal application code.</remarks>
-    private void InitializeNonSerializedFields()
+    /// <summary>Copies the items into an <see cref="object"/> array.</summary>
+    /// <param name="array">The destination.</param>
+    /// <param name="index">The first destination index.</param>
+    /// <exception cref="ArgumentException">Thrown when the array is too small or cannot hold the items.</exception>
+    private void CopyToObjects(object[] array, int index)
     {
-        _ = SynchronizationLock;
-        _disposed = false;
-        _observableItems = new(_internalList);
-        _itemsAddedCollection = [];
-        _itemsChangedCollection = [];
-        _itemsRemovedCollection = [];
-        _items = null;
-        _itemsAdded = null;
-        _itemsChanged = null;
-        _itemsRemoved = null;
-        _currentItems = new([]);
-        _streamPipeline = new();
-        _added = null;
-        _removed = null;
-        _changed = null;
-
-        OnPropertyChanged(nameof(Count));
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Raises collectionreset notifications.</summary>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RaiseCollectionReset() => CollectionChanged?.Invoke(this, ResetCollectionChangedEventArgs);
-
-    /// <summary>Raises collectionadded notifications.</summary>
-    /// <param name="item">The item value.</param>
-    /// <param name="index">The index value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RaiseCollectionAdded(T item, int index) =>
-        CollectionChanged?.Invoke(
-            this,
-            new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, index));
-
-    /// <summary>Raises collectionremoved notifications.</summary>
-    /// <param name="item">The item value.</param>
-    /// <param name="index">The index value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RaiseCollectionRemoved(T item, int index) =>
-        CollectionChanged?.Invoke(
-            this,
-            new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, item, index));
-
-    /// <summary>Raises collectionchanged notifications.</summary>
-    /// <param name="item">The item value.</param>
-    /// <param name="previous">The previous value.</param>
-    /// <param name="index">The index value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RaiseCollectionChanged(T item, T? previous, int index) =>
-        CollectionChanged?.Invoke(
-            this,
-            new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, item, previous, index));
-
-    /// <summary>Raises collectionmoved notifications.</summary>
-    /// <param name="item">The item value.</param>
-    /// <param name="currentIndex">The currentIndex value.</param>
-    /// <param name="previousIndex">The previousIndex value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void RaiseCollectionMoved(T item, int currentIndex, int previousIndex) =>
-        CollectionChanged?.Invoke(
-            this,
-            new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Move, item, currentIndex, previousIndex));
-
-    /// <summary>Performs the TrackAdded operation.</summary>
-    /// <param name="item">The item value.</param>
-    /// <param name="index">The index value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void TrackAdded(T item, int index)
-    {
-        _itemsAddedCollection!.ReplaceWithSingle(item);
-        _itemsRemovedCollection!.Clear();
-        _itemsChangedCollection!.ReplaceWithSingle(item);
-        _currentItems!.OnNext(_internalList);
-        RaiseCollectionAdded(item, index);
-    }
-
-    /// <summary>Performs the TrackAddedRange operation.</summary>
-    /// <param name="items">The items value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void TrackAddedRange(T[] items)
-    {
-        UpdateTrackingCollection(_itemsAddedCollection!, items);
-        _itemsRemovedCollection!.Clear();
-        UpdateTrackingCollection(_itemsChangedCollection!, items);
-        _currentItems!.OnNext(_internalList);
-        RaiseCollectionReset();
-    }
-
-    /// <summary>Performs the TrackRemoved operation.</summary>
-    /// <param name="item">The item value.</param>
-    /// <param name="index">The index value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void TrackRemoved(T item, int index)
-    {
-        _itemsRemovedCollection!.ReplaceWithSingle(item);
-        _itemsAddedCollection!.Clear();
-        _itemsChangedCollection!.ReplaceWithSingle(item);
-        _currentItems!.OnNext(_internalList);
-        RaiseCollectionRemoved(item, index);
-    }
-
-    /// <summary>Performs the TrackRemovedRange operation.</summary>
-    /// <param name="items">The items value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void TrackRemovedRange(T[] items)
-    {
-        UpdateTrackingCollection(_itemsRemovedCollection!, items);
-        _itemsAddedCollection!.Clear();
-        UpdateTrackingCollection(_itemsChangedCollection!, items);
-        _currentItems!.OnNext(_internalList);
-        RaiseCollectionReset();
-    }
-
-    /// <summary>Performs the TrackChanged operation.</summary>
-    /// <param name="item">The item value.</param>
-    /// <param name="action">The action value.</param>
-    /// <param name="currentIndex">The currentIndex value.</param>
-    /// <param name="previousIndex">The previousIndex value.</param>
-    /// <param name="previous">The previous value.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void TrackChanged(T item, CacheAction action, int currentIndex, int previousIndex, T? previous)
-    {
-        _itemsChangedCollection!.ReplaceWithSingle(item);
-        _currentItems!.OnNext(_internalList);
-        if (action == CacheAction.Moved)
-        {
-            RaiseCollectionMoved(item, currentIndex, previousIndex);
-        }
-        else
-        {
-            RaiseCollectionChanged(item, previous, currentIndex);
-        }
-    }
-
-    /// <summary>Notifies subscribers that an item has been added to the collection and raises the appropriate collection changed event.</summary>
-    /// <param name="item">The item that was added to the collection.</param>
-    /// <param name="index">The zero-based index at which the item was added, or -1 to indicate the item was added at the end of the
-    /// collection.</param>
-    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void NotifyAdded(T item, int index = -1, bool notifyINPC = true)
-    {
-        _ = Interlocked.Increment(ref _version);
-        var startIndex = index >= 0 ? index : _internalList.Count - 1;
-        TrackAdded(item, startIndex);
-        EmitStream(CacheAction.Added, item, currentIndex: startIndex);
-
-        if (!notifyINPC)
-        {
-            return;
-        }
-
-        OnPropertyChanged(nameof(Count));
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Notifies observers that a range of items has been added to the collection and updates tracking collections accordingly.</summary>
-    /// <param name="items">The array of items that were added to the collection. Cannot be null.</param>
-    /// <param name="index">The zero-based index at which the items were added, or -1 if the index is not specified.</param>
-    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void NotifyAddedRange(T[] items, int index = -1, bool notifyINPC = true)
-    {
-        _ = Interlocked.Increment(ref _version);
-        var startIndex = index >= 0 ? index : _internalList.Count - items.Length;
-        TrackAddedRange(items);
-        if (_streamPipeline?.HasObservers == true)
-        {
-            EmitObservedStreamBatch(CacheAction.BatchAdded, items, startIndex);
-        }
-
-        if (!notifyINPC)
-        {
-            return;
-        }
-
-        OnPropertyChanged(nameof(Count));
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Notifies subscribers that an item has been removed from the collection at the specified index.</summary>
-    /// <param name="item">The item that was removed from the collection.</param>
-    /// <param name="index">The zero-based index at which the item was removed.</param>
-    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void NotifyRemoved(T item, int index, bool notifyINPC = true)
-    {
-        _ = Interlocked.Increment(ref _version);
-        TrackRemoved(item, index);
-        EmitStream(CacheAction.Removed, item, currentIndex: index);
-
-        if (!notifyINPC)
-        {
-            return;
-        }
-
-        OnPropertyChanged(nameof(Count));
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Notifies observers that a range of items has been removed from the collection.</summary>
-    /// <param name="items">The array of items that were removed from the collection. Cannot be null.</param>
-    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
-    /// <remarks>This method updates internal tracking collections and raises collection change notifications
-    /// to observers. It should be called after items have been removed to ensure that all observers receive the
-    /// appropriate notifications.</remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void NotifyRemovedRange(T[] items, bool notifyINPC = true)
-    {
-        _ = Interlocked.Increment(ref _version);
-        TrackRemovedRange(items);
-        if (_streamPipeline?.HasObservers == true)
-        {
-            EmitObservedStreamBatch(CacheAction.BatchRemoved, items);
-        }
-
-        if (!notifyINPC)
-        {
-            return;
-        }
-
-        OnPropertyChanged(nameof(Count));
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Notifies subscribers that the collection has been cleared and provides the items that were removed.</summary>
-    /// <param name="clearedItems">An array containing the items that were removed from the collection when it was cleared. Cannot be null.</param>
-    /// <param name="notifyINPC">True to notify INotifyPropertyChanged subscribers; otherwise, false.</param>
-    /// <remarks>This method raises collection change notifications and updates internal tracking collections
-    /// to reflect the cleared state. It should be called after the collection is cleared to ensure that observers
-    /// receive accurate updates.</remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void NotifyCleared(T[] clearedItems, bool notifyINPC = true)
-    {
-        _ = Interlocked.Increment(ref _version);
-        TrackRemovedRange(clearedItems);
-        if (_streamPipeline?.HasObservers == true)
-        {
-            if (clearedItems.Length > 0)
-            {
-                EmitObservedStreamBatch(CacheAction.Cleared, clearedItems);
-            }
-            else
-            {
-                EmitStream(CacheAction.Cleared, default);
-            }
-        }
-
-        if (!notifyINPC)
-        {
-            return;
-        }
-
-        OnPropertyChanged(nameof(Count));
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Notifies observers that a single item has changed by updating the change collection and publishing the change event.</summary>
-    /// <param name="item">The item that has changed and should be reported to observers.</param>
-    /// <param name="reason">The reason for the change. Defaults to Refresh.</param>
-    /// <param name="currentIndex">The current index, if applicable.</param>
-    /// <param name="previousIndex">The previous index, if applicable (for moves).</param>
-    /// <param name="previous">The previous item value (for update operations), or default if not applicable.</param>
-    /// <remarks>This method is intended for scenarios where only one item has changed and should be
-    /// communicated as such to subscribers. It clears any previous change notifications before reporting the new
-    /// change.</remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void NotifyChangedSingle(T item, ChangeReason reason = ChangeReason.Refresh, int currentIndex = -1, int previousIndex = -1, T? previous = default)
-    {
-        _ = Interlocked.Increment(ref _version);
-        var cacheAction = reason switch
-        {
-            ChangeReason.Update => CacheAction.Updated,
-            ChangeReason.Move => CacheAction.Moved,
-            ChangeReason.Refresh => CacheAction.Refreshed,
-            _ => CacheAction.Updated
-        };
-        TrackChanged(item, cacheAction, currentIndex, previousIndex, previous);
-        EmitStream(cacheAction, item, currentIndex: currentIndex, previousIndex: previousIndex, previous: previous);
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Clears all tracked item history, removing records of added, changed, and removed items.</summary>
-    /// <remarks>Call this method to reset the internal collections that track item changes. After calling
-    /// this method, any previous history of item additions, modifications, or removals will be lost.</remarks>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void ClearHistory()
-    {
-        _itemsAddedCollection!.Clear();
-        _itemsChangedCollection!.Clear();
-        _itemsRemovedCollection!.Clear();
-        OnPropertyChanged(nameof(Count));
-        OnPropertyChanged(ItemArray);
-    }
-
-    /// <summary>Creates a pooled batch and emits it to the stream pipeline with disposal fallback.</summary>
-    /// <param name="action">The cache action type.</param>
-    /// <param name="items">The items to copy into the batch.</param>
-    /// <param name="currentIndex">The starting index for the batch, or -1 if not applicable.</param>
-    private void EmitObservedStreamBatch(CacheAction action, T[] items, int currentIndex = -1)
-    {
-        var batch = (PooledBatch<T>?)CreateBatch(items);
         try
         {
-            EmitStream(action, default, batch, currentIndex);
-            batch = null;
+            lock (SynchronizationLock)
+            {
+                ValidateSpace(array, index, _internalList.Count);
+                for (var i = 0; i < _internalList.Count; i++)
+                {
+                    array[index + i] = _internalList[i];
+                }
+            }
+        }
+        catch (ArrayTypeMismatchException)
+        {
+            throw new ArgumentException("Invalid array type.", nameof(array));
+        }
+    }
+
+    /// <summary>Checks both indexes of a move.</summary>
+    /// <param name="oldIndex">The source index.</param>
+    /// <param name="newIndex">The target index.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when either index is outside the list.</exception>
+    private void ValidateMoveIndexes(int oldIndex, int newIndex)
+    {
+        if ((uint)oldIndex >= (uint)_internalList.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(oldIndex));
+        }
+
+        if ((uint)newIndex >= (uint)_internalList.Count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(newIndex));
+        }
+    }
+
+    /// <summary>Checks a range against the list.</summary>
+    /// <param name="index">The first index.</param>
+    /// <param name="count">The number of items.</param>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when the range is not inside the list.</exception>
+    private void ValidateRange(int index, int count)
+    {
+#if NET8_0_OR_GREATER
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+#else
+        if (index < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+#endif
+
+        if (count < 0 || _internalList.Count - index < count)
+        {
+            throw new ArgumentOutOfRangeException(nameof(count));
+        }
+    }
+
+    /// <summary>Clears the list and describes the change.</summary>
+    /// <param name="notify">Whether observers are told.</param>
+    /// <returns>The change.</returns>
+    private ListChange<T> ClearLocked(bool notify)
+    {
+        if (_internalList.Count == 0)
+        {
+            return CreateHistoryReset();
+        }
+
+        var removed = notify ? SnapshotLocked() : null;
+        _internalList.Clear();
+        return notify ? CreateCleared(removed!) : CreateClearedSilent();
+    }
+
+    /// <summary>Removes the items matching a predicate in one pass.</summary>
+    /// <param name="predicate">The predicate.</param>
+    /// <returns>The removed items in list order.</returns>
+    private T[] RemoveMatchingLocked(Func<T, bool> predicate)
+    {
+        var count = _internalList.Count;
+        var flags = ArrayPool<bool>.Shared.Rent(count);
+        try
+        {
+            var matches = MarkMatches(predicate, flags, count);
+            if (matches == 0)
+            {
+                return [];
+            }
+
+            var removed = new T[matches];
+            Compact(flags, count, removed);
+            return removed;
         }
         finally
         {
-            batch?.Dispose();
+            ArrayPool<bool>.Shared.Return(flags);
         }
     }
 
-    /// <summary>Emits a cache event to the Stream pipeline.</summary>
-    /// <param name="action">The cache action type.</param>
-    /// <param name="item">The item associated with the action.</param>
-    /// <param name="batch">An optional batch of items.</param>
-    /// <param name="currentIndex">The current index of the item, or -1 if not applicable.</param>
-    /// <param name="previousIndex">The previous index of the item, or -1 if not applicable.</param>
-    /// <param name="previous">The previous item value (for update operations), or default if not applicable.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void EmitStream(CacheAction action, T? item, PooledBatch<T>? batch = null, int currentIndex = -1, int previousIndex = -1, T? previous = default)
+    /// <summary>Evaluates a predicate once for each item without changing the list.</summary>
+    /// <param name="predicate">The predicate.</param>
+    /// <param name="flags">Receives one flag per item.</param>
+    /// <param name="count">The number of items.</param>
+    /// <returns>The number of matches.</returns>
+    private int MarkMatches(Func<T, bool> predicate, bool[] flags, int count)
     {
-        if (_streamPipeline?.HasObservers != true)
+        var matches = 0;
+        _inCallback = true;
+        try
         {
-            batch?.Dispose();
-            return;
-        }
-
-        _streamPipeline.OnNext(new(action, item, batch, currentIndex, previousIndex, previous));
-    }
-
-    /// <summary>Provides the RangeObservableCollection implementation.</summary>
-    private sealed class RangeObservableCollection : ObservableCollection<T>, IRangeRemovable
-    {
-        /// <summary>Initializes a new instance of the <see cref="RangeObservableCollection"/> class.</summary>
-        public RangeObservableCollection()
-        {
-        }
-
-        /// <summary>Initializes a new instance of the <see cref="RangeObservableCollection"/> class.</summary>
-        /// <param name="items">The items value.</param>
-        public RangeObservableCollection(IEnumerable<T> items)
-            : base([.. items])
-        {
-        }
-
-        /// <summary>Adds data for the AddRange operation.</summary>
-        /// <param name="items">The items value.</param>
-        public void AddRange(T[] items)
-        {
-            if (items.Length == 0)
-            {
-                return;
-            }
-
-            CheckReentrancy();
-            EnsureCapacity(Items.Count + items.Length);
-            for (var i = 0; i < items.Length; i++)
-            {
-                Items.Add(items[i]);
-            }
-
-            RaiseReset();
-        }
-
-        /// <summary>Inserts data for the InsertRange operation.</summary>
-        /// <param name="index">The index value.</param>
-        /// <param name="items">The items value.</param>
-        public void InsertRange(int index, T[] items)
-        {
-            if (items.Length == 0)
-            {
-                return;
-            }
-
-            CheckReentrancy();
-            EnsureCapacity(Items.Count + items.Length);
-            for (var i = 0; i < items.Length; i++)
-            {
-                Items.Insert(index + i, items[i]);
-            }
-
-            RaiseReset();
-        }
-
-        /// <summary>Performs the ReplaceAll operation.</summary>
-        /// <param name="items">The items value.</param>
-        public void ReplaceAll(IReadOnlyList<T> items)
-        {
-            CheckReentrancy();
-            Items.Clear();
-            EnsureCapacity(items.Count);
-            for (var i = 0; i < items.Count; i++)
-            {
-                Items.Add(items[i]);
-            }
-
-            RaiseReset();
-        }
-
-        /// <summary>Performs the ReplaceWithSingle operation.</summary>
-        /// <param name="item">The item value.</param>
-        public void ReplaceWithSingle(T item)
-        {
-            CheckReentrancy();
-            Items.Clear();
-            Items.Add(item);
-            RaiseReset();
-        }
-
-        /// <summary>Removes data for the RemoveRange operation.</summary>
-        /// <param name="index">The index value.</param>
-        /// <param name="count">The count value.</param>
-        public void RemoveRange(int index, int count)
-        {
-            if (count == 0)
-            {
-                return;
-            }
-
-            CheckReentrancy();
             for (var i = 0; i < count; i++)
             {
-                Items.RemoveAt(index);
+                var match = predicate(_internalList[i]);
+                flags[i] = match;
+                if (match)
+                {
+                    matches++;
+                }
             }
-
-            RaiseReset();
+        }
+        finally
+        {
+            _inCallback = false;
         }
 
-        /// <summary>Raises reset notifications.</summary>
-        private void RaiseReset()
-        {
-            OnPropertyChanged(CountPropertyChangedEventArgs);
-            OnPropertyChanged(ItemArrayPropertyChangedEventArgs);
-            OnCollectionChanged(ResetCollectionChangedEventArgs);
-        }
+        return matches;
+    }
 
-        /// <summary>Ensures state for the EnsureCapacity operation.</summary>
-        /// <param name="capacity">The capacity value.</param>
-        private void EnsureCapacity(int capacity)
+    /// <summary>Moves the kept items to the front and copies the flagged items out.</summary>
+    /// <param name="flags">One flag per item; set for the items to remove.</param>
+    /// <param name="count">The number of items.</param>
+    /// <param name="removed">Receives the removed items.</param>
+    private void Compact(bool[] flags, int count, T[] removed)
+    {
+        var write = 0;
+        var removedIndex = 0;
+        for (var read = 0; read < count; read++)
         {
-            if (Items is not List<T> list || list.Capacity >= capacity)
+            var item = _internalList[read];
+            if (flags[read])
             {
-                return;
+                removed[removedIndex] = item;
+                removedIndex++;
+                continue;
             }
 
-            list.Capacity = capacity;
+            if (write != read)
+            {
+                _internalList[write] = item;
+            }
+
+            write++;
         }
+
+        _internalList.RemoveRange(write, count - write);
+    }
+
+    /// <summary>Removes one occurrence for each requested item, earliest first.</summary>
+    /// <param name="requested">The requested items; the array is reordered.</param>
+    /// <returns>The removed items in list order.</returns>
+    private T[] RemoveRequestedLocked(T[] requested)
+    {
+        var count = _internalList.Count;
+        if (count == 0)
+        {
+            return [];
+        }
+
+        var removed = new T[Math.Min(requested.Length, count)];
+        var removedCount = requested.Length <= SmallRemovalThreshold || HasNull(requested)
+            ? CompactByScan(requested, removed)
+            : CompactByCounts(requested, removed);
+        if (removedCount == removed.Length)
+        {
+            return removed;
+        }
+
+        Array.Resize(ref removed, removedCount);
+        return removed;
+    }
+
+    /// <summary>Compacts the list, matching list items against a short pending array.</summary>
+    /// <param name="requested">The pending items; matched entries are swapped out.</param>
+    /// <param name="removed">Receives the removed items.</param>
+    /// <returns>The number removed.</returns>
+    private int CompactByScan(T[] requested, T[] removed)
+    {
+        var comparer = EqualityComparer<T>.Default;
+        var pending = requested.Length;
+        var write = 0;
+        var removedCount = 0;
+        var count = _internalList.Count;
+        for (var read = 0; read < count; read++)
+        {
+            var item = _internalList[read];
+            var match = pending > 0 ? IndexOfPending(requested, pending, item, comparer) : -1;
+            if (match >= 0)
+            {
+                pending--;
+                requested[match] = requested[pending];
+                removed[removedCount] = item;
+                removedCount++;
+                continue;
+            }
+
+            if (write != read)
+            {
+                _internalList[write] = item;
+            }
+
+            write++;
+        }
+
+        _internalList.RemoveRange(write, count - write);
+        return removedCount;
+    }
+
+    /// <summary>Compacts the list, matching list items against a table of requested counts.</summary>
+    /// <param name="requested">The requested items.</param>
+    /// <param name="removed">Receives the removed items.</param>
+    /// <returns>The number removed.</returns>
+    private int CompactByCounts(T[] requested, T[] removed)
+    {
+        var counts = new Dictionary<T, int>(requested.Length);
+        for (var i = 0; i < requested.Length; i++)
+        {
+            _ = counts.TryGetValue(requested[i], out var existing);
+            counts[requested[i]] = existing + 1;
+        }
+
+        var write = 0;
+        var removedCount = 0;
+        var count = _internalList.Count;
+        for (var read = 0; read < count; read++)
+        {
+            var item = _internalList[read];
+            if (counts.TryGetValue(item, out var remaining) && remaining > 0)
+            {
+                counts[item] = remaining - 1;
+                removed[removedCount] = item;
+                removedCount++;
+                continue;
+            }
+
+            if (write != read)
+            {
+                _internalList[write] = item;
+            }
+
+            write++;
+        }
+
+        _internalList.RemoveRange(write, count - write);
+        return removedCount;
+    }
+
+    /// <summary>Computes and publishes the net change of an edit.</summary>
+    /// <param name="before">The contents before the edit.</param>
+    /// <param name="change">Receives the change.</param>
+    /// <returns><see langword="true"/> when the caller must deliver <paramref name="change"/>.</returns>
+    private bool PublishEdit(T[] before, out ListChange<T> change)
+    {
+        change = default;
+        if (!ListMultisetDifference.Compute(before, _internalList, out var added, out var removed))
+        {
+            return false;
+        }
+
+        change = CreateEdited(added, removed);
+        return Publish(in change);
     }
 }

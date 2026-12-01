@@ -94,12 +94,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     {
         ThrowHelper.ThrowIfNull(items);
 
-        if (outerIndex < 0 || outerIndex >= Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(outerIndex));
-        }
-
-        this[outerIndex].AddRange(items);
+        GetRow(outerIndex).AddRange(items);
     }
 
     /// <summary>Adds the specified item to the inner collection at the given outer index.</summary>
@@ -109,15 +104,7 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="outerIndex"/> is less than 0 or greater than or equal to the number of outer
     /// collections.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void AddToInner(int outerIndex, T item)
-    {
-        if (outerIndex < 0 || outerIndex >= Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(outerIndex));
-        }
-
-        this[outerIndex].Add(item);
-    }
+    public void AddToInner(int outerIndex, T item) => GetRow(outerIndex).Add(item);
 
     /// <summary>Removes all elements from the inner collection at the specified outer index.</summary>
     /// <param name="outerIndex">The zero-based index of the outer collection whose inner collection will be cleared. Must be greater than or
@@ -125,12 +112,8 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when outerIndex is less than 0 or greater than or equal to Count.</exception>
     public void ClearInner(int outerIndex)
     {
-        if (outerIndex < 0 || outerIndex >= Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(outerIndex));
-        }
-
-        this[outerIndex].Clear();
+        var row = GetRow(outerIndex);
+        row.Clear();
     }
 
     /// <summary>Returns a flattened sequence containing all items from each inner collection in the order they appear.</summary>
@@ -138,13 +121,13 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// there are no items.</returns>
     public IEnumerable<T> Flatten()
     {
-        foreach (var innerList in Items)
+        var result = new List<T>();
+        foreach (var innerList in ToArray())
         {
-            foreach (var item in innerList.Items)
-            {
-                yield return item;
-            }
+            result.AddRange(innerList.ToArray());
         }
+
+        return result;
     }
 
     /// <summary>Retrieves the element at the specified inner index within the list located at the specified outer index.</summary>
@@ -159,18 +142,15 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T GetItem(int outerIndex, int innerIndex)
     {
-        if (outerIndex < 0 || outerIndex >= Count)
+        var innerList = GetRow(outerIndex);
+        try
         {
-            throw new ArgumentOutOfRangeException(nameof(outerIndex));
+            return innerList[innerIndex];
         }
-
-        var innerList = this[outerIndex];
-        if (innerIndex < 0 || innerIndex >= innerList.Count)
+        catch (ArgumentOutOfRangeException)
         {
             throw new ArgumentOutOfRangeException(nameof(innerIndex));
         }
-
-        return innerList[innerIndex];
     }
 
     /// <summary>Inserts an item into the collection at the specified index.</summary>
@@ -215,12 +195,8 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// collections.</exception>
     public void RemoveFromInner(int outerIndex, int innerIndex)
     {
-        if (outerIndex < 0 || outerIndex >= Count)
-        {
-            throw new ArgumentOutOfRangeException(nameof(outerIndex));
-        }
-
-        this[outerIndex].RemoveAt(innerIndex);
+        var row = GetRow(outerIndex);
+        row.RemoveAt(innerIndex);
     }
 
     /// <summary>Sets the element at the specified inner index within the inner list at the given outer index.</summary>
@@ -234,18 +210,15 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// specified inner list.</exception>
     public void SetItem(int outerIndex, int innerIndex, T value)
     {
-        if (outerIndex < 0 || outerIndex >= Count)
+        var innerList = GetRow(outerIndex);
+        try
         {
-            throw new ArgumentOutOfRangeException(nameof(outerIndex));
+            innerList[innerIndex] = value;
         }
-
-        var innerList = this[outerIndex];
-        if (innerIndex < 0 || innerIndex >= innerList.Count)
+        catch (ArgumentOutOfRangeException)
         {
             throw new ArgumentOutOfRangeException(nameof(innerIndex));
         }
-
-        innerList[innerIndex] = value;
     }
 
     /// <summary>Calculates the total number of items contained in all inner lists.</summary>
@@ -253,9 +226,9 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     public int TotalCount()
     {
         var count = 0;
-        for (var i = 0; i < Items.Count; i++)
+        foreach (var innerList in ToArray())
         {
-            count += Items[i].Count;
+            count += innerList.Count;
         }
 
         return count;
@@ -264,10 +237,10 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     /// <inheritdoc/>
     protected override void Dispose(bool disposing)
     {
-        if (disposing)
+        if (disposing && !IsDisposed)
         {
-            // Dispose all inner lists before disposing base
-            foreach (var innerList in Items)
+            // Dispose all inner lists before disposing base; disposing an inner list twice is harmless.
+            foreach (var innerList in ToArray())
             {
                 innerList.Dispose();
             }
@@ -307,30 +280,10 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
     {
         ThrowHelper.ThrowIfNull(items);
 
-        if (items is ICollection<TSource> collection)
-        {
-            var rows = new ReactiveList<T>[collection.Count];
-            var index = 0;
-            try
-            {
-                foreach (var item in collection)
-                {
-                    rows[index] = rowFactory(item);
-                    index++;
-                }
-
-                return rows;
-            }
-            catch
-            {
-                DisposeCreatedRows(rows, index);
-                throw;
-            }
-        }
-
-        var result = items is IReadOnlyCollection<TSource> readOnlyCollection
-            ? new List<ReactiveList<T>>(readOnlyCollection.Count)
+        var result = items is ICollection<TSource> collection
+            ? new List<ReactiveList<T>>(collection.Count)
             : [];
+        var completed = false;
         try
         {
             foreach (var item in items)
@@ -338,27 +291,41 @@ public class Reactive2DList<T> : ReactiveList<ReactiveList<T>>
                 result.Add(rowFactory(item));
             }
 
+            completed = true;
             return result.ToArray();
         }
-        catch
+        finally
         {
-            for (var i = 0; i < result.Count; i++)
+            if (!completed)
             {
-                result[i].Dispose();
+                DisposeCreatedRows(result);
             }
-
-            throw;
         }
     }
 
-    /// <summary>Disposes the first <paramref name="count"/> rows in an array after an initialization failure.</summary>
-    /// <param name="rows">The partially populated row array.</param>
-    /// <param name="count">The number of initialized rows.</param>
-    private static void DisposeCreatedRows(ReactiveList<T>[] rows, int count)
+    /// <summary>Disposes the rows created before an initialization failure.</summary>
+    /// <param name="rows">The rows created so far.</param>
+    private static void DisposeCreatedRows(List<ReactiveList<T>> rows)
     {
-        for (var i = 0; i < count; i++)
+        for (var i = 0; i < rows.Count; i++)
         {
             rows[i].Dispose();
+        }
+    }
+
+    /// <summary>Gets the row at an index, reporting the outer index when it is out of range.</summary>
+    /// <param name="outerIndex">The row index.</param>
+    /// <returns>The row.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="outerIndex"/> is outside the list.</exception>
+    private ReactiveList<T> GetRow(int outerIndex)
+    {
+        try
+        {
+            return this[outerIndex];
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            throw new ArgumentOutOfRangeException(nameof(outerIndex));
         }
     }
 }
