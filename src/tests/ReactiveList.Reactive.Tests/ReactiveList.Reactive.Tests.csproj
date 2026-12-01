@@ -33,6 +33,7 @@
     <Using Include="ReactiveList.Reactive.Queries" />
     <Using Include="ReactiveList.Reactive.Views" />
     <Using Include="ReactiveUI.Primitives.Disposables" />
+    <Using Include="ReactiveUI.Primitives.Reactive.Signals" />
     <Using Include="ReactiveUI.Primitives.Signals" />
     <Using Include="TUnit.Assertions.Enums" />
     <Using Include="System.Reactive.Concurrency.Scheduler" Alias="Sequencer" />
