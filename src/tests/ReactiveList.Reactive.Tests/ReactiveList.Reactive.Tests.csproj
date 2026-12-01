@@ -130,6 +130,7 @@
     <Compile Include="..\ReactiveList.Tests\LiveQueryWindowTests.cs" Link="Shared\LiveQueryWindowTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryComposeTests.cs" Link="Shared\LiveQueryComposeTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryResetLimitTests.cs" Link="Shared\LiveQueryResetLimitTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryVersionedList.cs" Link="Shared\LiveQueryVersionedList.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQuerySourceFailureTests.cs" Link="Shared\LiveQuerySourceFailureTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQuerySyntaxTests.cs" Link="Shared\LiveQuerySyntaxTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryStateTests.cs" Link="Shared\LiveQueryStateTests.cs" />

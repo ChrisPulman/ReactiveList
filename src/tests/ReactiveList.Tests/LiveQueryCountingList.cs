@@ -4,9 +4,9 @@
 
 namespace ReactiveList.Tests;
 
-/// <summary>Wraps an ordered list and counts how often either of its streams is subscribed, forwarding its versioned snapshots as the list does.</summary>
+/// <summary>Wraps an ordered list and counts how often its stream is subscribed.</summary>
 /// <typeparam name="T">The item type.</typeparam>
-internal sealed class LiveQueryCountingList<T> : IReactiveList<T>, IVersionedSnapshotSource<T>
+internal sealed class LiveQueryCountingList<T> : IReactiveList<T>
     where T : notnull
 {
     /// <summary>The wrapped list.</summary>
@@ -24,7 +24,6 @@ internal sealed class LiveQueryCountingList<T> : IReactiveList<T>, IVersionedSna
     {
         _inner = inner;
         Stream = Signal.Create<CacheNotify<T>>(Subscribe);
-        VersionedStream = Signal.Create<VersionedNotification<T>>(SubscribeVersioned);
     }
 
     /// <inheritdoc/>
@@ -55,9 +54,6 @@ internal sealed class LiveQueryCountingList<T> : IReactiveList<T>, IVersionedSna
 
     /// <inheritdoc/>
     public IObservable<CacheNotify<T>> Stream { get; }
-
-    /// <inheritdoc/>
-    public IObservable<VersionedNotification<T>> VersionedStream { get; }
 
     /// <inheritdoc/>
     public IObservable<IEnumerable<T>> Added => _inner.Added;
@@ -115,10 +111,6 @@ internal sealed class LiveQueryCountingList<T> : IReactiveList<T>, IVersionedSna
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T[] ToArray() => _inner.ToArray();
-
-    /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public T[] CopyVersioned(out long version) => ((IVersionedSnapshotSource<T>)_inner).CopyVersioned(out version);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -223,20 +215,6 @@ internal sealed class LiveQueryCountingList<T> : IReactiveList<T>, IVersionedSna
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
-
-    /// <summary>Subscribes to the wrapped versioned stream and counts the subscription.</summary>
-    /// <param name="observer">The observer.</param>
-    /// <returns>The subscription.</returns>
-    private IDisposable SubscribeVersioned(IObserver<VersionedNotification<T>> observer)
-    {
-        _ = Interlocked.Increment(ref _subscriptions);
-        var inner = ((IVersionedSnapshotSource<T>)_inner).VersionedStream.Subscribe(observer);
-        return Scope.Create((inner, this), static state =>
-        {
-            state.inner.Dispose();
-            _ = Interlocked.Increment(ref state.Item2._disposedSubscriptions);
-        });
-    }
 
     /// <summary>Subscribes to the wrapped stream and counts the subscription.</summary>
     /// <param name="observer">The observer.</param>

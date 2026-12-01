@@ -58,6 +58,27 @@ public class LiveQueryPlanningTests
         }
     }
 
+    /// <summary>Every terminal over an ordered list that publishes versioned snapshots subscribes to its stream exactly once and releases it on dispose.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task VersionedOrderedList_EveryTerminalSubscribesOnce()
+    {
+        foreach (var plan in Plans)
+        {
+            using var inner = new ReactiveList<LiveQueryRow>();
+            var source = new LiveQueryVersionedList<LiveQueryRow>(inner);
+            var terminal = plan.Value(source);
+
+            await Assert.That(source.Subscriptions).IsEqualTo(1).Because(plan.Key);
+            Populate(inner);
+            await Task.Yield();
+            await Assert.That(source.Subscriptions).IsEqualTo(1).Because(plan.Key);
+
+            terminal.Dispose();
+            await Assert.That(source.ActiveSubscriptions).IsEqualTo(0).Because(plan.Key);
+        }
+    }
+
     /// <summary>Every terminal over an unordered source subscribes to its stream exactly once and releases it on dispose.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
