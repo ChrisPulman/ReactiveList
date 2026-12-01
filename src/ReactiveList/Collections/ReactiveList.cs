@@ -112,10 +112,9 @@ public partial class ReactiveList<T> : IReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public T[] ToArray()
     {
-        lock (SynchronizationLock)
-        {
-            return _internalList.ToArray();
-        }
+        // An existing snapshot is immutable and already describes the latest committed contents, so copying it needs no lock.
+        var snapshot = Volatile.Read(ref _snapshot);
+        return snapshot is null ? ToArraySlow() : (T[])snapshot.Clone();
     }
 
     /// <summary>Adds a range of items from a <see cref="ReadOnlySpan{T}"/>.</summary>
@@ -204,25 +203,13 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// Later mutations are not reflected in a span that was already returned.
     /// </remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ReadOnlySpan<T> AsSpan()
-    {
-        lock (SynchronizationLock)
-        {
-            return SnapshotLocked();
-        }
-    }
+    public ReadOnlySpan<T> AsSpan() => AsMemory().Span;
 
     /// <summary>Gets a memory region over an immutable snapshot of the items.</summary>
     /// <returns>A read-only memory region over the items as they were when this method ran.</returns>
     /// <remarks>The snapshot is shared with <see cref="AsSpan"/> and enumeration until the next mutation.</remarks>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ReadOnlyMemory<T> AsMemory()
-    {
-        lock (SynchronizationLock)
-        {
-            return SnapshotLocked();
-        }
-    }
+    public ReadOnlyMemory<T> AsMemory() => Volatile.Read(ref _snapshot) ?? SnapshotSlow();
 
     /// <summary>Clears all items from the list; the internal array capacity is kept for reuse.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -864,14 +851,55 @@ public partial class ReactiveList<T> : IReactiveList<T>
         return index;
     }
 
-    /// <summary>Reads the item at an index under the lock.</summary>
+    /// <summary>Reads the item at an index, without locking when an immutable snapshot already exists.</summary>
     /// <param name="index">The index.</param>
     /// <returns>The item.</returns>
     private T GetItem(int index)
     {
+        var snapshot = Volatile.Read(ref _snapshot);
+        return snapshot is not null && (uint)index < (uint)snapshot.Length ? snapshot[index] : GetItemSlow(index);
+    }
+
+    /// <summary>Reads the item at an index under the lock, which also reports an out-of-range index.</summary>
+    /// <param name="index">The index.</param>
+    /// <returns>The item.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T GetItemSlow(int index)
+    {
         lock (SynchronizationLock)
         {
-            return _internalList[index];
+            var item = _internalList[index];
+
+            // Repeated reads with no mutation in between earn a snapshot, so later reads skip the lock; a write-then-read loop never pays the copy.
+            _readsSinceMutation++;
+            if (_readsSinceMutation == SnapshotAfterReads)
+            {
+                _ = SnapshotLocked();
+            }
+
+            return item;
+        }
+    }
+
+    /// <summary>Copies the contents under the lock.</summary>
+    /// <returns>A new array.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T[] ToArraySlow()
+    {
+        lock (SynchronizationLock)
+        {
+            return _internalList.ToArray();
+        }
+    }
+
+    /// <summary>Gets the shared snapshot under the lock, creating it when a mutation invalidated it.</summary>
+    /// <returns>The snapshot.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private T[] SnapshotSlow()
+    {
+        lock (SynchronizationLock)
+        {
+            return SnapshotLocked();
         }
     }
 

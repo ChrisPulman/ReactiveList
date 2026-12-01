@@ -14,6 +14,9 @@ public partial class ReactiveList<T>
     /// <summary>The property name used for indexed item notifications.</summary>
     private const string ItemArray = "Item[]";
 
+    /// <summary>The number of locked indexer reads without a mutation after which a snapshot is built for lock-free reads.</summary>
+    private const int SnapshotAfterReads = 3;
+
     /// <summary>The cached property-change arguments for count updates.</summary>
     private static readonly PropertyChangedEventArgs CountPropertyChangedEventArgs = new(nameof(Count));
 
@@ -34,6 +37,10 @@ public partial class ReactiveList<T>
     /// <summary>The immutable copy of the contents shared by enumeration and spans until the next mutation; guarded by the list lock.</summary>
     [NonSerialized]
     private T[]? _snapshot;
+
+    /// <summary>The number of locked indexer reads since the last mutation; guarded by the list lock.</summary>
+    [NonSerialized]
+    private int _readsSinceMutation;
 
     /// <summary>The last change that replaced the added and removed history; guarded by the list lock.</summary>
     [NonSerialized]
@@ -128,13 +135,25 @@ public partial class ReactiveList<T>
 
     /// <summary>Gets the shared immutable copy of the contents, creating it when a mutation invalidated it.</summary>
     /// <returns>The snapshot; callers must not modify it.</returns>
-    private T[] SnapshotLocked() => _snapshot ??= _internalList.Count == 0 ? [] : _internalList.ToArray();
+    private T[] SnapshotLocked()
+    {
+        var snapshot = _snapshot;
+        if (snapshot is not null)
+        {
+            return snapshot;
+        }
+
+        snapshot = _internalList.Count == 0 ? [] : _internalList.ToArray();
+        Volatile.Write(ref _snapshot, snapshot);
+        return snapshot;
+    }
 
     /// <summary>Publishes the new count and version after a mutation.</summary>
     /// <returns>The new version.</returns>
     private long Touch()
     {
-        _snapshot = null;
+        Volatile.Write(ref _snapshot, null);
+        _readsSinceMutation = 0;
         Volatile.Write(ref _count, _internalList.Count);
         var version = _version + 1;
         Volatile.Write(ref _version, version);
