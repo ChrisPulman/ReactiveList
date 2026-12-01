@@ -127,6 +127,12 @@ internal static class ItemComparison
     /// <returns>The matching index, or -1.</returns>
     private static int FindLastValueIndex<T>(IList<T> items, T item)
     {
+        // The list search is vectorized for primitive items, which matters when the item is absent and the whole list is scanned.
+        if (items is List<T> list)
+        {
+            return list.LastIndexOf(item);
+        }
+
         for (var i = items.Count - 1; i >= 0; i--)
         {
             if (EqualityComparer<T>.Default.Equals(items[i], item))

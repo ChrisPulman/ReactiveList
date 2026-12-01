@@ -61,7 +61,7 @@ where TKey : notnull
         var initial = ReactiveViewHelpers.ProbeInitialValue(keysObservable);
         _projection = new(source, static item => item, RulesFor(initial.Value), CountPropertyName);
         Items = _projection.Items;
-        _projection.StartFromSource(throttle, scheduler);
+        _projection.StartFromSource(throttle, scheduler, quietFirstFill: true);
 
         var keyChanges = initial.HasValue ? keysObservable.Skip(1) : keysObservable;
         _ = keyChanges

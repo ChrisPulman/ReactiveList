@@ -27,6 +27,9 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     /// <summary>The observable collection backing the public group view.</summary>
     private readonly BatchObservableCollection<ReactiveGroup<TKey, T>> _groupCollection;
 
+    /// <summary>The observable stream of collection-change notifications, created when something first asks for it.</summary>
+    private IObservable<NotifyCollectionChangedEventArgs>? _collectionChanges;
+
     /// <summary>Whether the batch being applied is larger than <see cref="ResetLimit"/> and is applied silently.</summary>
     private bool _quietBatch;
 
@@ -41,10 +44,10 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
         _pump = new(source);
         _groupCollection = new() { Gate = _pump.Gate };
         Groups = new(_groupCollection);
-        CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
         try
         {
-            MirrorReset();
+            // Nobody can listen yet, so the first fill raises no events.
+            Rebuild(quietly: true);
         }
         catch
         {
@@ -55,7 +58,8 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
-    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
+    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges =>
+        _collectionChanges ??= FacadeNotificationHelper.ObserveCollectionChanges(_groupCollection);
 
     /// <summary>Gets the observable stream of property-change notifications.</summary>
     internal IObservable<PropertyChangedEventArgs> PropertyChanges => _pump.PropertyChanges;
@@ -179,15 +183,8 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     }
 
     /// <inheritdoc/>
-    public void MirrorReset()
-    {
-        MirrorCleared();
-        var items = Buffer.Items;
-        for (var i = 0; i < items.Count; i++)
-        {
-            AddToGroup(items[i]);
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void MirrorReset() => Rebuild(quietly: false);
 
     /// <summary>Starts observing the source.</summary>
     /// <param name="throttle">The coalescing window.</param>
@@ -288,9 +285,22 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
         return -1;
     }
 
+    /// <summary>Rebuilds every group from the mirror.</summary>
+    /// <param name="quietly">Whether to raise no events, for the first fill before anyone can listen.</param>
+    private void Rebuild(bool quietly)
+    {
+        MirrorCleared();
+        var items = Buffer.Items;
+        for (var i = 0; i < items.Count; i++)
+        {
+            AddToGroup(items[i], quietly);
+        }
+    }
+
     /// <summary>Adds an item to the group for its key, creating the group when needed.</summary>
     /// <param name="item">The item to add.</param>
-    private void AddToGroup(T item)
+    /// <param name="quietly">Whether to raise no events.</param>
+    private void AddToGroup(T item, bool quietly = false)
     {
         var key = _keySelector(item);
         if (!_slots.TryGetValue(key, out var slot))
@@ -303,7 +313,20 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
 
             slot = new(key, members, new(key, members));
             _slots[key] = slot;
-            _groupCollection.Add(slot.Group);
+            if (quietly)
+            {
+                _groupCollection.AddQuietly(slot.Group);
+            }
+            else
+            {
+                _groupCollection.Add(slot.Group);
+            }
+        }
+
+        if (quietly)
+        {
+            slot.Items.AddQuietly(item);
+            return;
         }
 
         slot.Items.Add(item);

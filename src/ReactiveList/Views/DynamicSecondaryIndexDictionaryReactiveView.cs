@@ -225,7 +225,7 @@ where TKey : notnull
             _projection.SetRules(RulesFor(initial.Value ?? []));
         }
 
-        _projection.StartFromSource(throttle, scheduler);
+        _projection.StartFromSource(throttle, scheduler, quietFirstFill: true);
 
         var keyChanges = initial.HasValue ? keysObservable.Skip(1) : keysObservable;
         _ = keyChanges

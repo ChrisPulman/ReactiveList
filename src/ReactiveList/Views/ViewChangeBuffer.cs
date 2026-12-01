@@ -19,9 +19,6 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>Synchronizes notification producers with the consuming view.</summary>
     private readonly Lock _gate = new();
 
-    /// <summary>The notifications retained until the view drains them.</summary>
-    private readonly Queue<PendingNotification<T>> _pending = [];
-
     /// <summary>The source mirrored by <see cref="Items"/>.</summary>
     private readonly IReactiveSource<T> _source;
 
@@ -30,6 +27,9 @@ internal sealed class ViewChangeBuffer<T>
 
     /// <summary>Whether the source declares that items cannot change in place.</summary>
     private readonly bool _ignoreRefreshes;
+
+    /// <summary>The notifications retained until the view drains them, created when the first one has to wait.</summary>
+    private Queue<PendingNotification<T>>? _pending;
 
     /// <summary>The number of retained notifications, readable without the lock.</summary>
     private int _pendingCount;
@@ -109,8 +109,9 @@ internal sealed class ViewChangeBuffer<T>
         {
             if (!_disposed)
             {
-                _pending.Enqueue(new(notification, version));
-                Volatile.Write(ref _pendingCount, _pending.Count);
+                var pending = _pending ??= new();
+                pending.Enqueue(new(notification, version));
+                Volatile.Write(ref _pendingCount, pending.Count);
                 return true;
             }
         }
@@ -210,9 +211,9 @@ internal sealed class ViewChangeBuffer<T>
         lock (_gate)
         {
             _disposed = true;
-            while (_pending.Count > 0)
+            while (_pending is { Count: > 0 } pending)
             {
-                _pending.Dequeue().Notification.Batch?.Dispose();
+                pending.Dequeue().Notification.Batch?.Dispose();
             }
 
             Volatile.Write(ref _pendingCount, 0);
@@ -244,10 +245,10 @@ internal sealed class ViewChangeBuffer<T>
 
         lock (_gate)
         {
-            while (_pending.Count > 0)
+            while (_pending is { Count: > 0 } pendingQueue)
             {
-                var candidate = _pending.Dequeue();
-                Volatile.Write(ref _pendingCount, _pending.Count);
+                var candidate = pendingQueue.Dequeue();
+                Volatile.Write(ref _pendingCount, pendingQueue.Count);
                 if (candidate.Version <= _coveredVersion)
                 {
                     candidate.Notification.Batch?.Dispose();

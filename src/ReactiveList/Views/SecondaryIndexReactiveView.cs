@@ -106,7 +106,7 @@ where TKey : notnull
         var view = new SecondaryIndexReactiveView<TKey, TValue>(
             source,
             value => value is not null && source.ValueMatchesSecondaryIndex(indexName, value, indexKey));
-        view._projection.StartFromSource(throttle, scheduler);
+        view._projection.StartFromSource(throttle, scheduler, quietFirstFill: true);
         return view;
     }
 

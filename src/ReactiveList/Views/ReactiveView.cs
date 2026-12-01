@@ -74,7 +74,7 @@ where T : notnull
 
         _projection = new(source, static item => item, ViewSourceRules.Create(source, filter, sameEntry), ItemsPropertyName, synchronizeReads);
         Items = _projection.Items;
-        _projection.StartFromSource(throttle, scheduler);
+        _projection.StartFromSource(throttle, scheduler, quietFirstFill: true);
     }
 
     /// <summary>Occurs when a property value changes.</summary>

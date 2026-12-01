@@ -23,11 +23,11 @@ internal sealed class ViewDispatcher
     /// <summary>Whether the scheduler runs work inline on the calling thread.</summary>
     private readonly bool _immediate;
 
-    /// <summary>The callback run on the view scheduler.</summary>
-    private readonly Action _run;
+    /// <summary>The callback run on the view scheduler, created when a request first has to be scheduled.</summary>
+    private Action? _run;
 
-    /// <summary>The callback run when the coalescing window elapses.</summary>
-    private readonly Action _onWindowElapsed;
+    /// <summary>The callback run when the coalescing window elapses, created when a request first has to be scheduled.</summary>
+    private Action? _onWindowElapsed;
 
     /// <summary>Non-zero while a drain is waiting to run.</summary>
     private int _scheduled;
@@ -54,12 +54,15 @@ internal sealed class ViewDispatcher
         _throttle = throttle;
         _drain = drain;
         _immediate = ReferenceEquals(scheduler, ReactiveListScheduler.Immediate);
-        _run = Run;
-        _onWindowElapsed = OnWindowElapsed;
     }
 
-    /// <summary>Gets a value indicating whether a request drains on the calling thread at once, with no timer and no scheduling.</summary>
-    internal bool RunsInline => _throttle <= TimeSpan.Zero && _immediate;
+    /// <summary>Gets a value indicating whether a request drains on the calling thread at once, with no timer and no scheduling, so no dispatcher is needed.</summary>
+    /// <param name="scheduler">The scheduler that would run the drain.</param>
+    /// <param name="throttle">The coalescing window.</param>
+    /// <returns><see langword="true"/> when requests drain on the calling thread.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsImmediate(ISequencer scheduler, TimeSpan throttle) =>
+        throttle <= TimeSpan.Zero && ReferenceEquals(scheduler, ReactiveListScheduler.Immediate);
 
     /// <summary>Requests a drain after new work was captured.</summary>
     internal void Notify()
@@ -85,8 +88,8 @@ internal sealed class ViewDispatcher
         Track(
             ticket,
             _throttle <= TimeSpan.Zero
-                ? ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run)
-                : ReactiveListScheduler.Schedule(ReactiveListScheduler.Default, _throttle, _onWindowElapsed));
+                ? ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run ??= Run)
+                : ReactiveListScheduler.Schedule(ReactiveListScheduler.Default, _throttle, _onWindowElapsed ??= OnWindowElapsed));
     }
 
     /// <summary>Stops scheduling and cancels any drain or coalescing timer that has not run yet, so a scheduler does not keep the view alive.</summary>
@@ -142,7 +145,7 @@ internal sealed class ViewDispatcher
             return;
         }
 
-        Track(Interlocked.Increment(ref _tickets), ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run));
+        Track(Interlocked.Increment(ref _tickets), ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run ??= Run));
     }
 
     /// <summary>Clears the pending flag, then drains.</summary>

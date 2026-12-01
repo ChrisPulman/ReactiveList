@@ -70,7 +70,7 @@ where T : notnull
         var initial = ReactiveViewHelpers.ProbeInitialValue(filterObservable);
         _projection = new(source, static item => item, RulesFor(source, initial.Value), ItemsPropertyName);
         Items = _projection.Items;
-        _projection.StartFromSource(throttle, scheduler);
+        _projection.StartFromSource(throttle, scheduler, quietFirstFill: true);
 
         var filterChanges = initial.HasValue ? filterObservable.Skip(1) : filterObservable;
         _ = filterChanges

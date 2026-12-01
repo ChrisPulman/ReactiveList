@@ -19,6 +19,9 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <summary>The comparer that orders the projection.</summary>
     private readonly IComparer<T> _comparer;
 
+    /// <summary>The observable stream of collection-change notifications, created when something first asks for it.</summary>
+    private IObservable<NotifyCollectionChangedEventArgs>? _collectionChanges;
+
     /// <summary>Initializes a new instance of the <see cref="SortedViewEngine{T}"/> class.</summary>
     /// <param name="source">The source to project.</param>
     /// <param name="comparer">The comparer that orders the projection.</param>
@@ -30,10 +33,10 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
         _pump = new(source);
         Sorted = new() { Gate = _pump.Gate };
         Items = new(Sorted);
-        CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Sorted);
         try
         {
-            MirrorReset();
+            // Nobody can listen yet, so the first fill raises no events.
+            Sorted.Populate(SortMirror());
         }
         catch
         {
@@ -44,7 +47,8 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
-    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
+    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges =>
+        _collectionChanges ??= FacadeNotificationHelper.ObserveCollectionChanges(Sorted);
 
     /// <summary>Gets the observable stream of property-change notifications.</summary>
     internal IObservable<PropertyChangedEventArgs> PropertyChanges => _pump.PropertyChanges;
@@ -145,12 +149,8 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     public void MirrorCleared() => Sorted.Clear();
 
     /// <inheritdoc/>
-    public void MirrorReset()
-    {
-        var items = Buffer.Items.ToArray();
-        StableMergeSort.Sort(items, _comparer);
-        Sorted.ReconcileTo([.. items]);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void MirrorReset() => Sorted.ReconcileTo([.. SortMirror()]);
 
     /// <summary>Starts observing the source.</summary>
     /// <param name="throttle">The coalescing window.</param>
@@ -161,6 +161,15 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <summary>Rebuilds the projection from the live source on the calling thread.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Refresh() => _pump.Refresh();
+
+    /// <summary>Copies the mirror and sorts the copy.</summary>
+    /// <returns>The mirror items in order.</returns>
+    private T[] SortMirror()
+    {
+        var items = Buffer.Items.ToArray();
+        StableMergeSort.Sort(items, _comparer);
+        return items;
+    }
 
     /// <summary>Checks whether an item can occupy a position without breaking the order against its neighbours.</summary>
     /// <param name="position">The position whose current item is being replaced.</param>

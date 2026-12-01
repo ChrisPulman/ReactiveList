@@ -10,7 +10,7 @@ namespace ReactiveList.Internal;
 
 /// <summary>Drains retained source notifications into a sink with a single consumer at a time.</summary>
 /// <typeparam name="T">The non-nullable source element type.</typeparam>
-internal sealed class ViewMirrorPump<T> : IDisposable
+internal sealed class ViewMirrorPump<T> : IDisposable, IObserver<VersionedNotification<T>>, IObserver<CacheNotify<T>>
     where T : notnull
 {
     /// <summary>The cached count change notification.</summary>
@@ -19,11 +19,11 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>The source being projected.</summary>
     private readonly IReactiveSource<T> _source;
 
-    /// <summary>Publishes property-change notifications when subscribed.</summary>
-    private readonly Signal<PropertyChangedEventArgs> _propertyChanges = new();
+    /// <summary>Publishes property-change notifications, created when something first asks for them.</summary>
+    private Signal<PropertyChangedEventArgs>? _propertyChanges;
 
     /// <summary>The subscription to the source stream.</summary>
-    private readonly MultipleDisposable _disposables = [];
+    private IDisposable? _subscription;
 
     /// <summary>The sink that receives structural changes, set by <see cref="Start"/>.</summary>
     private IViewMirrorSink<T>? _sink;
@@ -36,6 +36,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
 
     /// <summary>The dispatcher that coalesces drains.</summary>
     private ViewDispatcher? _dispatcher;
+
+    /// <summary>Whether a request drains on the calling thread at once, so the pump has no dispatcher.</summary>
+    private bool _immediate;
 
     /// <summary>Whether notifications are applied on the calling thread at once, so they can skip the queue.</summary>
     private bool _runsInline;
@@ -63,7 +66,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         {
             // Subscribe before copying so every change after the copy is delivered with a version above the copy's.
             Buffer = new(source, takeSnapshot: false);
-            _disposables.Add(versioned.VersionedStream.Subscribe(OnVersionedNotification));
+            Volatile.Write(ref _subscription, versioned.VersionedStream.Subscribe((IObserver<VersionedNotification<T>>)this));
             try
             {
                 Buffer.Reset();
@@ -71,7 +74,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             catch
             {
                 // A constructor that throws leaves nobody to dispose the subscription.
-                _disposables.Dispose();
+                ReleaseSubscription();
                 throw;
             }
 
@@ -82,7 +85,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     }
 
     /// <summary>Gets the observable stream of property-change notifications.</summary>
-    internal IObservable<PropertyChangedEventArgs> PropertyChanges => _propertyChanges;
+    internal IObservable<PropertyChangedEventArgs> PropertyChanges => Volatile.Read(ref _propertyChanges) ?? CreatePropertyChanges();
 
     /// <summary>Gets the retained notifications and ordered source mirror.</summary>
     internal ViewChangeBuffer<T> Buffer { get; }
@@ -108,9 +111,44 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         // blocked in user code right now. It does not wait, so disposing from a handler or the scheduler thread is safe.
         Gate.Close();
         Volatile.Read(ref _dispatcher)?.Dispose();
-        _disposables.Dispose();
+        ReleaseSubscription();
         Buffer.Dispose();
-        _propertyChanges.Dispose();
+        Interlocked.Exchange(ref _propertyChanges, null)?.Dispose();
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnNext(VersionedNotification<T> value)
+    {
+        if (TryApplyInline(value.Notification, value.Version))
+        {
+            return;
+        }
+
+        if (Buffer.Capture(value.Notification, value.Version))
+        {
+            Notify();
+        }
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnNext(CacheNotify<T> value)
+    {
+        if (Buffer.Capture(value, _source.Version))
+        {
+            Notify();
+        }
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnError(Exception error) => ExceptionDispatchInfo.Capture(error).Throw();
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnCompleted()
+    {
     }
 
     /// <summary>Starts observing the source.</summary>
@@ -134,24 +172,27 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         _applyQueued = applyQueued;
         _hasQueued = hasQueued;
 
-        // The exchange is a full fence, so a request that saw no dispatcher is seen by the work check below.
-        var dispatcher = new ViewDispatcher(scheduler, throttle, Drain);
-        _ = Interlocked.Exchange(ref _dispatcher, dispatcher);
+        // Applying on the calling thread needs no dispatcher, so the view does not allocate one.
+        var immediate = ViewDispatcher.IsImmediate(scheduler, throttle);
+        Volatile.Write(ref _immediate, immediate);
+
+        // The exchange is a full fence, so a request that saw neither the flag nor a dispatcher is seen by the work check below.
+        _ = Interlocked.Exchange(ref _dispatcher, immediate ? null : new ViewDispatcher(scheduler, throttle, Drain));
 
         // Set after the sink, so a notification applied inline always finds it.
-        Volatile.Write(ref _runsInline, dispatcher.RunsInline && _source is IVersionedSnapshotSource<T>);
+        Volatile.Write(ref _runsInline, immediate && _source is IVersionedSnapshotSource<T>);
         if (_source is IVersionedSnapshotSource<T>)
         {
             // Already subscribed by the constructor; changes and requests that arrived since then are waiting.
             if (HasWork())
             {
-                dispatcher.Notify();
+                Notify();
             }
 
             return;
         }
 
-        _disposables.Add(_source.Stream.Subscribe(OnSourceNotification));
+        KeepSubscription(_source.Stream.Subscribe((IObserver<CacheNotify<T>>)this));
         if (coverSubscriptionGap)
         {
             Refresh();
@@ -170,7 +211,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     {
         // Pairs with the fence in Start: either this sees the dispatcher or Start sees the work that was queued first.
         Interlocked.MemoryBarrier();
-        Volatile.Read(ref _dispatcher)?.Notify();
+        Notify();
     }
 
     /// <summary>Applies queued work on the calling thread.</summary>
@@ -248,7 +289,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>Publishes a count change, tolerating a disposal that races with the publication.</summary>
     private void NotifyCountChanged()
     {
-        if (!_propertyChanges.HasObservers)
+        if (Volatile.Read(ref _propertyChanges) is not { HasObservers: true } signal)
         {
             return;
         }
@@ -261,9 +302,9 @@ internal sealed class ViewMirrorPump<T> : IDisposable
 
         try
         {
-            if (_propertyChanges.HasObservers)
+            if (signal.HasObservers)
             {
-                _propertyChanges.OnNext(CountChangedArgs);
+                signal.OnNext(CountChangedArgs);
             }
         }
         catch (ObjectDisposedException) when (IsDisposed)
@@ -276,29 +317,51 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         }
     }
 
-    /// <summary>Retains a source notification and asks for a drain.</summary>
-    /// <param name="notification">The source notification.</param>
-    private void OnSourceNotification(CacheNotify<T> notification)
+    /// <summary>Remembers the source subscription, releasing it at once when the pump already stopped.</summary>
+    /// <param name="subscription">The source subscription.</param>
+    private void KeepSubscription(IDisposable subscription)
     {
-        if (Buffer.Capture(notification, _source.Version))
+        Volatile.Write(ref _subscription, subscription);
+        if (IsStopped)
         {
-            Volatile.Read(ref _dispatcher)?.Notify();
+            ReleaseSubscription();
         }
     }
 
-    /// <summary>Retains a source notification together with the version the source published for it, and asks for a drain.</summary>
-    /// <param name="versioned">The notification and its version.</param>
-    private void OnVersionedNotification(VersionedNotification<T> versioned)
+    /// <summary>Releases the source subscription once.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ReleaseSubscription() => Interlocked.Exchange(ref _subscription, null)?.Dispose();
+
+    /// <summary>Creates the property-change signal, or returns the one another thread created first.</summary>
+    /// <returns>The signal.</returns>
+    private Signal<PropertyChangedEventArgs> CreatePropertyChanges()
     {
-        if (TryApplyInline(versioned.Notification, versioned.Version))
+        Signal<PropertyChangedEventArgs> created = new();
+        if (Interlocked.CompareExchange(ref _propertyChanges, created, null) is { } existing)
         {
+            created.Dispose();
+            return existing;
+        }
+
+        // A signal created after disposal is disposed at once, the way a signal that was disposed with the pump behaves.
+        if (IsDisposed)
+        {
+            created.Dispose();
+        }
+
+        return created;
+    }
+
+    /// <summary>Asks for a drain, on the calling thread when the view applies changes immediately and otherwise on the view scheduler.</summary>
+    private void Notify()
+    {
+        if (Volatile.Read(ref _immediate))
+        {
+            Drain();
             return;
         }
 
-        if (Buffer.Capture(versioned.Notification, versioned.Version))
-        {
-            Volatile.Read(ref _dispatcher)?.Notify();
-        }
+        Volatile.Read(ref _dispatcher)?.Notify();
     }
 
     /// <summary>Gets whether more work arrived while draining.</summary>
@@ -319,7 +382,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
             // The view keeps its last items. Nothing more can be read, so release the subscription and drop what is queued.
             Volatile.Write(ref _sourceGone, 1);
             Volatile.Read(ref _dispatcher)?.Dispose();
-            _disposables.Dispose();
+            ReleaseSubscription();
             Buffer.Dispose();
             return false;
         }

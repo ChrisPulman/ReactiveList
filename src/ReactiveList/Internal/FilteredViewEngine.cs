@@ -19,6 +19,9 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <summary>Whether each mirror item is currently part of the projection.</summary>
     private readonly List<bool> _flags = [];
 
+    /// <summary>The observable stream of collection-change notifications, created when something first asks for it.</summary>
+    private IObservable<NotifyCollectionChangedEventArgs>? _collectionChanges;
+
     /// <summary>The active filter.</summary>
     private Func<T, bool> _filter;
 
@@ -45,10 +48,11 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
         _pump = new(source);
         Filtered = new() { Gate = _pump.Gate };
         Items = new(Filtered);
-        CollectionChanges = FacadeNotificationHelper.ObserveCollectionChanges(Filtered);
         try
         {
-            MirrorReset();
+            // Nobody can listen yet, so the first fill raises no events.
+            var matched = EvaluateMirror();
+            Filtered.Populate(Project(matched));
         }
         catch
         {
@@ -59,7 +63,8 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     }
 
     /// <summary>Gets the observable stream of collection-change notifications.</summary>
-    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges { get; }
+    internal IObservable<NotifyCollectionChangedEventArgs> CollectionChanges =>
+        _collectionChanges ??= FacadeNotificationHelper.ObserveCollectionChanges(Filtered);
 
     /// <summary>Gets the observable stream of property-change notifications.</summary>
     internal IObservable<PropertyChangedEventArgs> PropertyChanges => _pump.PropertyChanges;
@@ -98,7 +103,14 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     public void ItemsInserted(int index, int count)
     {
         _cursorIndex = -1;
-        _flags.InsertRange(index, new bool[count]);
+        if (count == 1)
+        {
+            _flags.Insert(index, false);
+        }
+        else
+        {
+            _flags.InsertRange(index, new bool[count]);
+        }
 
         // Every flag in the inserted range is still clear, so each included item lands right after the previous one.
         var position = IncludedBefore(index);
@@ -184,19 +196,8 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <inheritdoc/>
     public void MirrorReset()
     {
-        var items = Buffer.Items;
-        _flags.Clear();
-        for (var i = 0; i < items.Count; i++)
-        {
-            _flags.Add(false);
-        }
-
-        for (var i = 0; i < items.Count; i++)
-        {
-            _flags[i] = _filter(items[i]);
-        }
-
-        Filtered.ReconcileTo(Project());
+        var matched = EvaluateMirror();
+        Filtered.ReconcileTo(Project(matched));
     }
 
     /// <summary>Queues a filter replacement.</summary>
@@ -222,7 +223,8 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <returns><see langword="true"/> when the projection changed.</returns>
     private bool ApplyQueuedChanges()
     {
-        if (Interlocked.Exchange(ref _pendingFilter, null) is not { } filter)
+        // The plain read keeps the exchange, which is a full fence, off every drain that has no filter queued.
+        if (Volatile.Read(ref _pendingFilter) is null || Interlocked.Exchange(ref _pendingFilter, null) is not { } filter)
         {
             return false;
         }
@@ -338,7 +340,7 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
         {
             _flags.Clear();
             _flags.AddRange(newFlags);
-            Filtered.ReplaceAll(Project());
+            Filtered.ReplaceAll(Project(Filtered.Count));
             return;
         }
 
@@ -364,12 +366,39 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
         }
     }
 
-    /// <summary>Builds the projected sequence from the mirror and flags.</summary>
-    /// <returns>The included items in source order.</returns>
-    private List<T> Project()
+    /// <summary>Evaluates the filter for every mirror item and records the result.</summary>
+    /// <returns>The number of items that pass the filter.</returns>
+    private int EvaluateMirror()
     {
         var items = Buffer.Items;
-        var result = new List<T>(Filtered.Count);
+        _flags.Clear();
+        ListCompat.EnsureCapacity(_flags, items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            _flags.Add(false);
+        }
+
+        var matched = 0;
+        for (var i = 0; i < items.Count; i++)
+        {
+            var included = _filter(items[i]);
+            _flags[i] = included;
+            if (included)
+            {
+                matched++;
+            }
+        }
+
+        return matched;
+    }
+
+    /// <summary>Builds the projected sequence from the mirror and flags.</summary>
+    /// <param name="capacity">The number of included items.</param>
+    /// <returns>The included items in source order.</returns>
+    private List<T> Project(int capacity)
+    {
+        var items = Buffer.Items;
+        var result = new List<T>(capacity);
         for (var i = 0; i < items.Count; i++)
         {
             if (_flags[i])
