@@ -10,6 +10,12 @@ public class LiveQuerySelectManyTests
     /// <summary>The tag the filtered queries keep.</summary>
     private const int KeptTag = TestData.TestValueTwo;
 
+    /// <summary>The tag of an item whose observable fails.</summary>
+    private const int FailingTag = TestData.TestValueNine;
+
+    /// <summary>The number of items that makes a rebuild replace the whole collection in one notification.</summary>
+    private const int ResetItems = 40;
+
     /// <summary>Subscriptions balance the included items after any mutation sequence on an ordered list, and reach zero on dispose.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -91,10 +97,29 @@ public class LiveQuerySelectManyTests
         await Assert.That(counter.Subscribed).IsEqualTo(TestData.TestValueThree);
     }
 
-    /// <summary>Replacing an item with an equal one keeps its subscription, and replacing it with a different one swaps it.</summary>
+    /// <summary>Setting an item to the instance it already holds keeps its subscription.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Replace_SwapsOnlyWhenTheItemDiffers()
+    public async Task Replace_WithTheSameInstance_KeepsTheSubscription()
+    {
+        var row = new LiveQueryRow(0, 0, 0);
+        using var list = new ReactiveList<LiveQueryRow>([row]);
+        var counter = new LiveQuerySubscriptionCounter();
+        using var subscription = list.Live.SelectMany(counter.Observe).Subscribe(new LiveQueryRecorder<int>());
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Subscribed == 1);
+
+        list[0] = row;
+
+        // The sentinel is applied after the replacement, so once it is subscribed the replacement was handled.
+        list.Add(new(1, 0, 0));
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Subscribed == TestData.TestValueTwo);
+        await Assert.That(counter.Unsubscribed).IsEqualTo(0);
+    }
+
+    /// <summary>Replacing an item with an equal copy that is a different instance swaps the subscription.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Replace_WithAnEqualCopy_SwapsTheSubscription()
     {
         using var list = new ReactiveList<LiveQueryRow>([new(0, 0, 0)]);
         var counter = new LiveQuerySubscriptionCounter();
@@ -102,11 +127,183 @@ public class LiveQuerySelectManyTests
         await TestWaitHelpers.WaitUntilAsync(() => counter.Subscribed == 1);
 
         list[0] = new(0, 0, 0);
-        await Assert.That(list[0].Id).IsEqualTo(0);
-        list[0] = new(1, 0, 0);
 
-        await TestWaitHelpers.WaitUntilAsync(() => counter.Subscribed == counter.Unsubscribed + 1 && counter.Subscribed >= TestData.TestValueTwo);
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Subscribed == TestData.TestValueTwo && counter.Unsubscribed == 1);
         await Assert.That(counter.Active).IsEqualTo(1);
+    }
+
+    /// <summary>An item whose observable fails synchronously while the query is rebuilt ends the merge and releases every subscription.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task InnerError_DuringReset_ReleasesEverySubscription()
+    {
+        var rows = new LiveQueryRow[ResetItems];
+        for (var i = 0; i < rows.Length; i++)
+        {
+            rows[i] = new(i, 0, 0);
+        }
+
+        using var list = new ReactiveList<LiveQueryRow>(rows);
+        var counter = new LiveQuerySubscriptionCounter();
+        var recorder = new LiveQueryRecorder<int>();
+        using var subscription = list.Live.SelectMany(r => r.Tag == FailingTag ? counter.ObserveFailing(r) : counter.Observe(r)).Subscribe(recorder);
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == ResetItems);
+
+        var replacement = (LiveQueryRow[])rows.Clone();
+        replacement[ResetItems / TestData.TestValueTwo] = new(ResetItems, FailingTag, 0);
+        list.ReplaceAll(replacement);
+
+        await TestWaitHelpers.WaitUntilAsync(() => recorder.Error is not null);
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == 0);
+        await Assert.That(counter.Subscribed).IsEqualTo(counter.Unsubscribed);
+    }
+
+    /// <summary>An item whose observable fails when it enters the query ends the merge and releases every subscription.</summary>
+    /// <param name="sharded">Whether to use a sharded source.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task InnerError_OnSubscribe_ReleasesEverySubscription(bool sharded)
+    {
+        using var source = CreateSource(sharded, [new(0, 0, 0), new(1, 0, 0)]);
+        var counter = new LiveQuerySubscriptionCounter();
+        var recorder = new LiveQueryRecorder<int>();
+        using var subscription = source.Live.SelectMany(r => r.Tag == FailingTag ? counter.ObserveFailing(r) : counter.Observe(r)).Subscribe(recorder);
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueTwo);
+
+        Add(source, new(TestData.TestValueTwo, FailingTag, 0));
+
+        await TestWaitHelpers.WaitUntilAsync(() => recorder.Error is not null && counter.Active == 0);
+        await Assert.That(counter.Subscribed).IsEqualTo(counter.Unsubscribed);
+    }
+
+    /// <summary>An item whose observable fails later ends the merge and releases every subscription.</summary>
+    /// <param name="sharded">Whether to use a sharded source.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task InnerError_AfterSubscribe_ReleasesEverySubscription(bool sharded)
+    {
+        using var source = CreateSource(sharded, [new(0, 0, 0), new(1, 0, 0), new(TestData.TestValueTwo, 0, 0)]);
+        var counter = new LiveQuerySubscriptionCounter();
+        var recorder = new LiveQueryRecorder<int>();
+        using var subscription = source.Live.SelectMany(counter.ObserveControlled).Subscribe(recorder);
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueThree);
+
+        counter.ControlFor(1).OnError(new InvalidOperationException("late failure"));
+
+        await TestWaitHelpers.WaitUntilAsync(() => recorder.Error is not null && counter.Active == 0);
+        await Assert.That(counter.Subscribed).IsEqualTo(counter.Unsubscribed);
+    }
+
+    /// <summary>An item's observable that completes does not end the merge, and its subscription is still released exactly once.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task InnerCompletion_KeepsTheMergeAndReleasesOnce()
+    {
+        LiveQueryRow[] rows = [new(0, 0, 0), new(1, 0, 0), new(TestData.TestValueTwo, 0, 0)];
+        using var list = new ReactiveList<LiveQueryRow>(rows);
+        var counter = new LiveQuerySubscriptionCounter();
+        var recorder = new LiveQueryRecorder<int>();
+        var subscription = list.Live.SelectMany(counter.ObserveCompleting).Subscribe(recorder);
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Subscribed == TestData.TestValueThree);
+
+        list.RemoveAt(0);
+        list.Add(new(TestData.TestValueThree, 0, 0));
+
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Subscribed == TestData.TestValueFour);
+        await Assert.That(recorder.Completed).IsFalse();
+        await Assert.That(recorder.Error).IsNull();
+        await Assert.That(counter.Unsubscribed).IsLessThanOrEqualTo(counter.Subscribed);
+
+        subscription.Dispose();
+        await Assert.That(counter.Subscribed).IsEqualTo(TestData.TestValueFour);
+        await Assert.That(counter.Unsubscribed).IsEqualTo(TestData.TestValueFour);
+    }
+
+    /// <summary>Source writes made from an item's observable while it is subscribed are applied in order and keep the subscriptions balanced.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ReentrantSourceWrites_KeepSubscriptionsBalanced()
+    {
+        const int LastId = 3;
+        using var list = new ReactiveList<LiveQueryRow>();
+        var counter = new LiveQuerySubscriptionCounter();
+        var recorder = new LiveQueryRecorder<int>();
+        var subscription = list.Live.SelectMany(r => counter.ObserveWith(r, row =>
+        {
+            if (row.Id < LastId)
+            {
+                list.Add(new(row.Id + 1, 0, 0));
+            }
+        })).Subscribe(recorder);
+
+        list.Add(new(0, 0, 0));
+
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == LastId + 1 && list.Count == LastId + 1);
+        await Assert.That(recorder.Values.Order()).IsEquivalentTo([0, 1, TestData.TestValueTwo, LastId], CollectionOrdering.Matching);
+
+        subscription.Dispose();
+        await Assert.That(counter.Active).IsEqualTo(0);
+    }
+
+    /// <summary>Disposing the subscription from inside an item's observable releases that item and every other one.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DisposeInsideACallback_ReleasesEverySubscription()
+    {
+        using var list = new ReactiveList<LiveQueryRow>([new(0, 0, 0), new(1, 0, 0)]);
+        var counter = new LiveQuerySubscriptionCounter();
+        IDisposable? subscription = null;
+        subscription = list.Live.SelectMany(r => counter.ObserveWith(r, row =>
+        {
+            if (row.Id == TestData.TestValueTwo)
+            {
+                subscription?.Dispose();
+            }
+        })).Subscribe(new LiveQueryRecorder<int>());
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueTwo);
+
+        list.Add(new(TestData.TestValueTwo, 0, 0));
+        list.Add(new(TestData.TestValueThree, 0, 0));
+
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == 0);
+        await Assert.That(counter.Subscribed).IsEqualTo(counter.Unsubscribed);
+    }
+
+    /// <summary>Disposing on another thread while a drain is still subscribing an item releases every subscription once the drain ends.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task DisposeOnAnotherThread_DuringADrain_ReleasesEverySubscription()
+    {
+        using var list = new ReactiveList<LiveQueryRow>([new(0, 0, 0), new(1, 0, 0)]);
+        var counter = new LiveQuerySubscriptionCounter();
+        using var entered = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var subscription = list.Live.SelectMany(r => counter.ObserveWith(r, row =>
+        {
+            if (row.Id != TestData.TestValueTwo)
+            {
+                return;
+            }
+
+            entered.Set();
+
+            // A bounded wait, so the drain finishes even when disposal waits for it.
+            _ = release.Wait(TimeSpan.FromSeconds(TestData.TestValueTwo));
+        })).Subscribe(new LiveQueryRecorder<int>());
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueTwo);
+
+        var writer = Task.Run(() => list.AddRange([new(TestData.TestValueTwo, 0, 0), new(TestData.TestValueThree, 0, 0)]));
+        await TestWaitHelpers.WaitUntilAsync(() => entered.IsSet);
+        await Task.Run(subscription.Dispose);
+        release.Set();
+        await writer;
+
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == 0);
+        await Assert.That(counter.Subscribed).IsEqualTo(counter.Unsubscribed);
     }
 
     /// <summary>The result selector form combines each value with its item.</summary>
@@ -148,6 +345,36 @@ public class LiveQuerySelectManyTests
         var reference = CreateAndDispose();
 
         await TestWaitHelpers.WaitUntilAsync(() => !CollectAndCheck(reference));
+    }
+
+    /// <summary>Creates a source holding items.</summary>
+    /// <param name="sharded">Whether to create a sharded list.</param>
+    /// <param name="rows">The items.</param>
+    /// <returns>The source.</returns>
+    private static IReactiveSource<LiveQueryRow> CreateSource(bool sharded, LiveQueryRow[] rows)
+    {
+        if (!sharded)
+        {
+            return new ReactiveList<LiveQueryRow>(rows);
+        }
+
+        var list = new QuaternaryList<LiveQueryRow>();
+        list.AddRange(rows);
+        return list;
+    }
+
+    /// <summary>Adds an item to a source made by <see cref="CreateSource(bool, LiveQueryRow[])"/>.</summary>
+    /// <param name="source">The source.</param>
+    /// <param name="row">The item.</param>
+    private static void Add(IReactiveSource<LiveQueryRow> source, LiveQueryRow row)
+    {
+        if (source is QuaternaryList<LiveQueryRow> quaternary)
+        {
+            quaternary.Add(row);
+            return;
+        }
+
+        ((ReactiveList<LiveQueryRow>)source).Add(row);
     }
 
     /// <summary>Creates items held only by a list and returns weak references to them.</summary>

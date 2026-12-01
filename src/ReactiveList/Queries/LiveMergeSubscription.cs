@@ -40,6 +40,9 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
     /// <summary>The included entries in the order the projection holds them.</summary>
     private readonly List<LiveEntry<TRaw, T>> _mirror = [];
 
+    /// <summary>Non-zero while a change or a disposal owns the mirror.</summary>
+    private int _mirrorOwner;
+
     /// <summary>Non-zero once disposed.</summary>
     private int _disposed;
 
@@ -77,16 +80,9 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         }
 
         _projection.Target.CollectionChanged -= OnTargetChanged;
-
-        // Disposing the projection waits for a drain on another thread, so nothing changes the mirror afterwards.
         _projection.Dispose();
         _output.Stop();
-        for (var i = 0; i < _mirror.Count; i++)
-        {
-            Detach(_mirror[i]);
-        }
-
-        _mirror.Clear();
+        SweepMirror();
     }
 
     /// <summary>Starts observing the source.</summary>
@@ -165,10 +161,62 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         }
     }
 
+    /// <summary>
+    /// Unsubscribes from every entry of the mirror unless a change is being applied to it, in which case that change does so when it ends.
+    /// Whoever holds the mirror is the only one that touches it, so a disposal on another thread cannot race a drain.
+    /// </summary>
+    private void SweepMirror()
+    {
+        if (Interlocked.CompareExchange(ref _mirrorOwner, 1, 0) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            for (var i = 0; i < _mirror.Count; i++)
+            {
+                Detach(_mirror[i]);
+            }
+
+            _mirror.Clear();
+        }
+        finally
+        {
+            _ = Interlocked.Exchange(ref _mirrorOwner, 0);
+        }
+    }
+
     /// <summary>Mirrors one change of the projection's entries into the subscriptions.</summary>
     /// <param name="sender">The projection's collection.</param>
     /// <param name="e">The change.</param>
     private void OnTargetChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (Interlocked.CompareExchange(ref _mirrorOwner, 1, 0) != 0)
+        {
+            // A disposal is sweeping the mirror.
+            return;
+        }
+
+        try
+        {
+            ApplyChange(e);
+        }
+        finally
+        {
+            // The full fence orders the release before the disposal check, which pairs with the disposer's claim after it sets the flag.
+            _ = Interlocked.Exchange(ref _mirrorOwner, 0);
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            SweepMirror();
+        }
+    }
+
+    /// <summary>Applies one change of the projection's entries to the mirror and the subscriptions.</summary>
+    /// <param name="e">The change.</param>
+    private void ApplyChange(NotifyCollectionChangedEventArgs e)
     {
         if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is not null)
         {
@@ -224,7 +272,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         replacement.Resolve();
         var old = _mirror[index];
         _mirror[index] = replacement;
-        if (_binding.Comparer.Equals(old.Raw, replacement.Raw) && old.Subscription is not null)
+        if (_binding.Identity.Equals(old.Raw, replacement.Raw) && old.Subscription is not null)
         {
             replacement.Subscription = old.Subscription;
             old.Subscription = null;
@@ -238,7 +286,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
     /// <summary>Matches the subscriptions to a rebuilt projection, keeping those of items that are still present.</summary>
     private void Reset()
     {
-        var previous = new Dictionary<TRaw, Queue<LiveEntry<TRaw, T>>>(_binding.Comparer);
+        var previous = new Dictionary<TRaw, Queue<LiveEntry<TRaw, T>>>(_binding.Identity);
         for (var i = 0; i < _mirror.Count; i++)
         {
             var old = _mirror[i];
@@ -255,7 +303,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
 
         _mirror.Clear();
         var target = _projection.Target;
-        for (var i = 0; i < target.Count; i++)
+        for (var i = 0; i < target.Count && Volatile.Read(ref _disposed) == 0; i++)
         {
             var entry = target[i];
             entry.Resolve();

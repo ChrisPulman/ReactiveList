@@ -24,6 +24,7 @@ internal sealed class LiveBinding<TRaw, T>
         Map = map;
         Comparer = comparer;
         SameRaw = sameRaw;
+        Identity = new(comparer);
     }
 
     /// <summary>Gets the recorded filters and projections.</summary>
@@ -31,6 +32,9 @@ internal sealed class LiveBinding<TRaw, T>
 
     /// <summary>Gets the comparer that tells whether two source items are equal.</summary>
     internal IEqualityComparer<TRaw> Comparer { get; }
+
+    /// <summary>Gets the comparer that tells whether two source items are the same occurrence: the same instance for reference types.</summary>
+    internal LiveIdentityComparer<TRaw> Identity { get; }
 
     /// <summary>Gets the test for two source items being the same entry of a keyed source, or <see langword="null"/>.</summary>
     internal Func<TRaw, TRaw, bool>? SameRaw { get; }
