@@ -383,6 +383,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>Publishes the change notification, tolerating a disposal that races with the publication.</summary>
     private void NotifyChanged()
     {
+        // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
+        if (!_closeGate.TryEnter())
+        {
+            return;
+        }
+
         try
         {
             if (_propertyChanges.HasObservers)
@@ -393,6 +399,10 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
         {
             // The view was disposed while this drain was publishing, so nobody is listening any more.
+        }
+        finally
+        {
+            _closeGate.Exit();
         }
     }
 

@@ -13,10 +13,9 @@ namespace ReactiveList.Internal;
 /// <see cref="Exit"/>. Once <see cref="Close"/> has returned, <see cref="TryEnter"/> always fails, so no new unit of work starts.
 /// </summary>
 /// <remarks>
-/// <see cref="Close"/> never waits, so it is safe to call from inside a unit of work, from a handler it raised, or from the
-/// scheduler thread. A unit of work that started before <see cref="Close"/> may still be running when it returns.
-/// An owner that must not touch shared state until that work has finished keeps its units short and free of user callbacks,
-/// closes the gate, and then waits until <see cref="IsIdle"/> is <see langword="true"/> from a thread that is not inside a unit of work.
+/// When <see cref="Close"/> returns, no unit of work is running on another thread and none can start, so nothing runs after disposal.
+/// It skips the wait when the calling thread is inside a unit, so disposing from a handler raised by a unit, or from the
+/// scheduler thread, returns at once. Units must stay short, because <see cref="Close"/> waits for them.
 /// </remarks>
 internal sealed class DisposalGate
 {
@@ -25,6 +24,9 @@ internal sealed class DisposalGate
 
     /// <summary>The closed bit and the number of units of work in progress.</summary>
     private int _state;
+
+    /// <summary>The managed thread id that most recently started a unit of work.</summary>
+    private int _enteredThread;
 
     /// <summary>Gets a value indicating whether the gate was closed.</summary>
     internal bool IsClosed => Volatile.Read(ref _state) < 0;
@@ -44,6 +46,7 @@ internal sealed class DisposalGate
                 return false;
             }
 
+            Volatile.Write(ref _enteredThread, Environment.CurrentManagedThreadId);
             if (Interlocked.CompareExchange(ref _state, state + 1, state) == state)
             {
                 return true;
@@ -55,7 +58,10 @@ internal sealed class DisposalGate
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Exit() => Interlocked.Decrement(ref _state);
 
-    /// <summary>Closes the gate so that no further unit of work starts. Does not wait for work in progress.</summary>
+    /// <summary>
+    /// Closes the gate so that no further unit of work starts, then waits for units that other threads already started.
+    /// It does not wait when the calling thread is itself inside a unit, so disposing from a handler is safe.
+    /// </summary>
     internal void Close()
     {
         while (true)
@@ -63,8 +69,23 @@ internal sealed class DisposalGate
             var state = Volatile.Read(ref _state);
             if (state < 0 || Interlocked.CompareExchange(ref _state, state | ClosedBit, state) == state)
             {
-                return;
+                break;
             }
+        }
+
+        if (Volatile.Read(ref _enteredThread) != Environment.CurrentManagedThreadId)
+        {
+            WaitUntilIdle();
+        }
+    }
+
+    /// <summary>Waits for units started on other threads. A unit is only a few collection operations and the events they raise, so this ends as soon as those return.</summary>
+    private void WaitUntilIdle()
+    {
+        SpinWait spinner = default;
+        while (!IsIdle)
+        {
+            spinner.SpinOnce(-1);
         }
     }
 }

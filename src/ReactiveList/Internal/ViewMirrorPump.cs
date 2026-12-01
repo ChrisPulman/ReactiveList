@@ -200,6 +200,12 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <summary>Publishes a count change, tolerating a disposal that races with the publication.</summary>
     private void NotifyCountChanged()
     {
+        // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
+        if (!Gate.TryEnter())
+        {
+            return;
+        }
+
         try
         {
             if (_propertyChanges.HasObservers)
@@ -210,6 +216,10 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         catch (ObjectDisposedException) when (IsDisposed)
         {
             // The view was disposed while this drain was publishing, so nobody is listening any more.
+        }
+        finally
+        {
+            Gate.Exit();
         }
     }
 
