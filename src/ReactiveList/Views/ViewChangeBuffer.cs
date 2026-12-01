@@ -104,13 +104,7 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>Replaces the mirror with a consistent snapshot of the source and excludes already covered queued notifications.</summary>
     internal void Reset()
     {
-        var version = _source.Version;
-        T[] snapshot = [.. _source];
-        while (version != _source.Version)
-        {
-            version = _source.Version;
-            snapshot = [.. _source];
-        }
+        var (snapshot, version) = ViewSourceRules.ReadVersioned(_source);
 
         lock (_gate)
         {
@@ -140,7 +134,7 @@ internal sealed class ViewChangeBuffer<T>
             return;
         }
 
-        T[] snapshot = [.. _source];
+        var snapshot = ViewSourceRules.ReadSource(_source);
         if (version != _source.Version)
         {
             return;

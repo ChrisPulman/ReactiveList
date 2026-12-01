@@ -132,15 +132,31 @@ internal sealed class ViewMirrorPump<T> : IDisposable
                 Volatile.Write(ref _draining, 0);
             }
 
-            if (changed && _propertyChanges.HasObservers)
+            if (changed)
             {
-                _propertyChanges.OnNext(CountChangedArgs);
+                NotifyCountChanged();
             }
 
             if (!HasWork())
             {
                 return;
             }
+        }
+    }
+
+    /// <summary>Publishes a count change, tolerating a disposal that races with the publication.</summary>
+    private void NotifyCountChanged()
+    {
+        try
+        {
+            if (_propertyChanges.HasObservers)
+            {
+                _propertyChanges.OnNext(CountChangedArgs);
+            }
+        }
+        catch (ObjectDisposedException) when (IsDisposed)
+        {
+            // The view was disposed while this drain was publishing, so nobody is listening any more.
         }
     }
 

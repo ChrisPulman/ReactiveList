@@ -192,7 +192,11 @@ public sealed class ViewChangeBufferTests
         public IObservable<CacheNotify<int>> Stream => _source.Stream;
 
         /// <inheritdoc/>
-        public IEnumerator<int> GetEnumerator()
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public IEnumerator<int> GetEnumerator() => ((IEnumerable<int>)ToArray()).GetEnumerator();
+
+        /// <inheritdoc/>
+        public int[] ToArray()
         {
             var snapshot = _source.ToArray();
             if (!_mutated)
@@ -201,12 +205,8 @@ public sealed class ViewChangeBufferTests
                 _source[0] = ReplacementValue;
             }
 
-            return ((IEnumerable<int>)snapshot).GetEnumerator();
+            return snapshot;
         }
-
-        /// <inheritdoc/>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public int[] ToArray() => _source.ToArray();
 
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

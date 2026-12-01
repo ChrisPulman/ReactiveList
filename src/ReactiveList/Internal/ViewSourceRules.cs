@@ -73,6 +73,30 @@ internal static class ViewSourceRules
         return source.ToArray();
     }
 
+    /// <summary>Copies a source and the revision it had, retrying while the revision moves during the copy.</summary>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="source">The source to copy.</param>
+    /// <returns>The copied items and their revision.</returns>
+    internal static (T[] Items, long Version) ReadVersioned<T>(IReactiveSource<T> source)
+        where T : notnull
+    {
+        var items = Array.Empty<T>();
+        var version = 0L;
+        for (var attempt = 0; attempt < CopyAttempts; attempt++)
+        {
+            // Reporting the earlier revision when it keeps moving errs towards re-applying a change, which the
+            // projection's size check repairs, rather than skipping one.
+            version = source.Version;
+            items = ReadSource(source);
+            if (version == source.Version)
+            {
+                break;
+            }
+        }
+
+        return (items, version);
+    }
+
     /// <summary>Reads the matching items of a source together with its size.</summary>
     /// <typeparam name="TSource">The source item type.</typeparam>
     /// <typeparam name="T">The projected element type.</typeparam>
@@ -95,29 +119,5 @@ internal static class ViewSourceRules
         }
 
         return new(matching, all.Length, version);
-    }
-
-    /// <summary>Copies a source and the revision it had, retrying while the revision moves during the copy.</summary>
-    /// <typeparam name="T">The item type.</typeparam>
-    /// <param name="source">The source to copy.</param>
-    /// <returns>The copied items and their revision.</returns>
-    private static (T[] Items, long Version) ReadVersioned<T>(IReactiveSource<T> source)
-        where T : notnull
-    {
-        var items = Array.Empty<T>();
-        var version = 0L;
-        for (var attempt = 0; attempt < CopyAttempts; attempt++)
-        {
-            // Reporting the earlier revision when it keeps moving errs towards re-applying a change, which the
-            // projection's size check repairs, rather than skipping one.
-            version = source.Version;
-            items = ReadSource(source);
-            if (version == source.Version)
-            {
-                break;
-            }
-        }
-
-        return (items, version);
     }
 }

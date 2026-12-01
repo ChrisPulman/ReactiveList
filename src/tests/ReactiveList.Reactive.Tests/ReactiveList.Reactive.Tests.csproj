@@ -86,6 +86,7 @@
     <Compile Include="..\ReactiveList.Tests\GroupedReactiveViewFuzzTests.cs" Link="Shared\GroupedReactiveViewFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\DynamicViewFuzzTests.cs" Link="Shared\DynamicViewFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\SecondaryIndexViewFuzzTests.cs" Link="Shared\SecondaryIndexViewFuzzTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewConcurrencyFuzzTests.cs" Link="Shared\ViewConcurrencyFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveViewStreamTests.cs" Link="Shared\ReactiveViewStreamTests.cs" />
     <Compile Include="..\ReactiveList.Tests\CoreCoverageTests.cs" Link="Shared\CoreCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\InternalDeduplicationHelpersTests.cs" Link="Shared\InternalDeduplicationHelpersTests.cs" />
