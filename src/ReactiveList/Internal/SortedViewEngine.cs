@@ -90,7 +90,7 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     public void ItemReplaced(int index, T previous, T current)
     {
         var position = LocateSorted(previous);
-        if (position >= 0 && _comparer.Compare(previous, current) == 0)
+        if (position >= 0 && FitsAt(position, current))
         {
             Sorted[position] = current;
             return;
@@ -152,6 +152,14 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <summary>Rebuilds the projection from the live source on the calling thread.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void Refresh() => _pump.Refresh();
+
+    /// <summary>Checks whether an item can occupy a position without breaking the order against its neighbours.</summary>
+    /// <param name="position">The position whose current item is being replaced.</param>
+    /// <param name="item">The item that would take the position.</param>
+    /// <returns><see langword="true"/> when the neighbours still compare in order.</returns>
+    private bool FitsAt(int position, T item) =>
+        (position == 0 || _comparer.Compare(Sorted[position - 1], item) <= 0)
+        && (position + 1 >= Sorted.Count || _comparer.Compare(item, Sorted[position + 1]) <= 0);
 
     /// <summary>Inserts an item after every item that compares less than or equal to it.</summary>
     /// <param name="item">The item to insert.</param>
