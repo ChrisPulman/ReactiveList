@@ -371,31 +371,13 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     }
 
     /// <inheritdoc/>
-    internal override T[] CopyToArray()
+    internal override void CopyShardsLocked(T[] destination)
     {
-        QuaternaryShardHelpers.EnterAllReadLocks(Locks);
-        try
+        var offset = 0;
+        for (var i = 0; i < FixedShardCount; i++)
         {
-            ThrowIfDisposed();
-            var total = SumShardCounts();
-            if (total == 0)
-            {
-                return [];
-            }
-
-            var result = new T[total];
-            var offset = 0;
-            for (var i = 0; i < FixedShardCount; i++)
-            {
-                Quads[i].CopyTo(result, offset);
-                offset += Quads[i].Count;
-            }
-
-            return result;
-        }
-        finally
-        {
-            QuaternaryShardHelpers.ExitAllReadLocks(Locks);
+            Quads[i].CopyTo(destination, offset);
+            offset += Quads[i].Count;
         }
     }
 
