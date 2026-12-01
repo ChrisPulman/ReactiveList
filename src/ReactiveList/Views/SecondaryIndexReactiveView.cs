@@ -34,7 +34,7 @@ where TKey : notnull
     /// <exception cref="ArgumentNullException">Thrown when <c>source</c> is <see langword="null"/>.</exception>
     private SecondaryIndexReactiveView(QuaternaryDictionary<TKey, TValue> source, Func<TValue, bool> matches)
     {
-        ThrowHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(source);
 
         _projection = new(
             source,
@@ -87,8 +87,8 @@ where TKey : notnull
         TimeSpan throttle)
         where TIndexKey : notnull
     {
-        ThrowHelper.ThrowIfNull(source);
-        ThrowHelper.ThrowIfNull(indexName);
+        ArgumentExceptionHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
 
         var view = new SecondaryIndexReactiveView<TKey, TValue>(
             source,
@@ -120,7 +120,7 @@ where TKey : notnull
     /// as a view model property, in a reactive UI pattern.</remarks>
     public SecondaryIndexReactiveView<TKey, TValue> ToProperty(Action<ReadOnlyObservableCollection<TValue>> propertySetter)
     {
-        ThrowHelper.ThrowIfNull(propertySetter);
+        ArgumentExceptionHelper.ThrowIfNull(propertySetter);
         propertySetter(Items);
         return this;
     }

@@ -62,9 +62,9 @@ where T : notnull
     public DynamicReactiveView(IReactiveSource<T> source, IObservable<Func<T, bool>> filterObservable, TimeSpan throttle, ISequencer scheduler)
 #endif
     {
-        ThrowHelper.ThrowIfNull(source);
-        ThrowHelper.ThrowIfNull(filterObservable);
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(filterObservable);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
         _source = source;
         var initial = ReactiveViewHelpers.ProbeInitialValue(filterObservable);

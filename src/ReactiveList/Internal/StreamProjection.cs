@@ -97,8 +97,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         ProjectionRules<T> rules,
         string changedProperty)
     {
-        ThrowHelper.ThrowIfNull(select);
-        ThrowHelper.ThrowIfNull(rules);
+        ArgumentExceptionHelper.ThrowIfNull(select);
+        ArgumentExceptionHelper.ThrowIfNull(rules);
 
         _source = source;
         _select = select;
@@ -261,8 +261,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <param name="scheduler">The scheduler that applies changes.</param>
     private void Subscribe(IObservable<CacheNotify<TSource>> stream, TimeSpan throttle, ISequencer scheduler)
     {
-        ThrowHelper.ThrowIfNull(stream);
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(stream);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
         _dispatcher = new(scheduler, throttle, Drain);
         _sequenceBase = _source?.Version ?? 0;

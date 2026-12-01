@@ -37,7 +37,7 @@ where TKey : notnull
         ISequencer scheduler,
         TimeSpan throttle)
     {
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
         _engine = new(source, keySelector);
         _engine.Start(throttle, scheduler);
     }

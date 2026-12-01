@@ -135,7 +135,7 @@ public partial class ReactiveList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public IDisposable Subscribe(IObserver<IEnumerable<T>> observer)
     {
-        ThrowHelper.ThrowIfNull(observer);
+        ArgumentExceptionHelper.ThrowIfNull(observer);
 
         var subscription = EnsureCurrentSignal().Subscribe(observer);
         RefreshCurrentIfStale();

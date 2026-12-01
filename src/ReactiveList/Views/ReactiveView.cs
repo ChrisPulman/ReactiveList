@@ -49,8 +49,8 @@ where T : notnull
     public ReactiveView(IObservable<CacheNotify<T>> stream, IEnumerable<T> snapshot, Func<T, bool> filter, TimeSpan throttle, ISequencer sheduler)
 #endif
     {
-        ThrowHelper.ThrowIfNull(stream);
-        ThrowHelper.ThrowIfNull(filter);
+        ArgumentExceptionHelper.ThrowIfNull(stream);
+        ArgumentExceptionHelper.ThrowIfNull(filter);
 
         _projection = new(null, static item => item, new(filter, null, null), ItemsPropertyName);
         Items = _projection.Items;
@@ -72,8 +72,8 @@ where T : notnull
     internal ReactiveView(IReactiveSource<T> source, Func<T, bool> filter, TimeSpan throttle, ISequencer scheduler, Func<T, T, bool>? sameEntry = null)
 #endif
     {
-        ThrowHelper.ThrowIfNull(source);
-        ThrowHelper.ThrowIfNull(filter);
+        ArgumentExceptionHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(filter);
 
         _projection = new(source, static item => item, ViewSourceRules.Create(source, filter, sameEntry), ItemsPropertyName);
         Items = _projection.Items;

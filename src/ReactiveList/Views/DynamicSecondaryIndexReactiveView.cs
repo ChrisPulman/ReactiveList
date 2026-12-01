@@ -51,10 +51,10 @@ where TKey : notnull
         ISequencer scheduler,
         TimeSpan throttle)
     {
-        ThrowHelper.ThrowIfNull(source);
-        ThrowHelper.ThrowIfNull(indexName);
-        ThrowHelper.ThrowIfNull(keysObservable);
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
+        ArgumentExceptionHelper.ThrowIfNull(keysObservable);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
         _source = source;
         _indexName = indexName;

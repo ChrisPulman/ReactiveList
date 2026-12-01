@@ -35,9 +35,9 @@ where T : notnull
         ISequencer scheduler,
         TimeSpan throttle)
     {
-        ThrowHelper.ThrowIfNull(source);
-        ThrowHelper.ThrowIfNull(filterObservable);
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(filterObservable);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
         _engine = new(source, static _ => true);
         _engine.Start(throttle, scheduler);

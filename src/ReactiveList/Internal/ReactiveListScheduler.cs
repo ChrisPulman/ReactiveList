@@ -43,8 +43,8 @@ internal static class ReactiveListScheduler
     /// <returns>The scheduled action disposable.</returns>
     internal static IDisposable Schedule(ISequencer scheduler, TimeSpan dueTime, Action action)
     {
-        ThrowHelper.ThrowIfNull(scheduler);
-        ThrowHelper.ThrowIfNull(action);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(action);
 
 #if REACTIVELIST_REACTIVE
         return System.Reactive.Concurrency.Scheduler.Schedule(scheduler, dueTime, action);

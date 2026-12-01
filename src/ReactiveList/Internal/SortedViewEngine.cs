@@ -24,7 +24,7 @@ internal sealed class SortedViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <param name="comparer">The comparer that orders the projection.</param>
     internal SortedViewEngine(IReactiveSource<T> source, IComparer<T> comparer)
     {
-        ThrowHelper.ThrowIfNull(comparer);
+        ArgumentExceptionHelper.ThrowIfNull(comparer);
 
         _comparer = comparer;
         _pump = new(source);

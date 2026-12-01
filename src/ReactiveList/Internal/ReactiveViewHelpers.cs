@@ -32,8 +32,8 @@ internal static class ReactiveViewHelpers
         where TSource : class
         where TArgument : class
     {
-        ThrowHelper.ThrowIfNull(source, sourceParamName);
-        ThrowHelper.ThrowIfNull(argument, argumentParamName);
+        ArgumentExceptionHelper.ThrowIfNull(source, sourceParamName);
+        ArgumentExceptionHelper.ThrowIfNull(argument, argumentParamName);
 
         return new(scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs));
     }
@@ -44,7 +44,7 @@ internal static class ReactiveViewHelpers
     /// <returns>An <see cref="InitialEmission{T}"/> describing whether an initial value was captured.</returns>
     internal static InitialEmission<T> ProbeInitialValue<T>(IObservable<T> source)
     {
-        ThrowHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(source);
 
         var hasValue = false;
         T? captured = default;
@@ -77,7 +77,7 @@ internal static class ReactiveViewHelpers
         ReadOnlyObservableCollection<TItem> items,
         Action<ReadOnlyObservableCollection<TItem>> propertySetter)
     {
-        ThrowHelper.ThrowIfNull(propertySetter);
+        ArgumentExceptionHelper.ThrowIfNull(propertySetter);
 
         propertySetter(items);
         return view;

@@ -120,7 +120,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <exception cref="ArgumentNullException"><paramref name="collection"/> is <see langword="null"/>.</exception>
     public void AddRange(IEnumerable<T> collection)
     {
-        ThrowHelper.ThrowIfNull(collection);
+        ArgumentExceptionHelper.ThrowIfNull(collection);
 
         AddFromCollection(collection, replace: false);
     }
@@ -131,7 +131,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <remarks>An item that appears n times in <paramref name="collection"/> removes up to n equal copies from the list.</remarks>
     public void RemoveRange(IEnumerable<T> collection)
     {
-        ThrowHelper.ThrowIfNull(collection);
+        ArgumentExceptionHelper.ThrowIfNull(collection);
 
         if (collection is T[] array)
         {
@@ -159,7 +159,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// after the copy was taken are not considered.</remarks>
     public int RemoveMany(Func<T, bool> predicate)
     {
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         var snapshot = RentSnapshot(out var snapshotCount);
         T[]? matches = null;
@@ -193,7 +193,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// the edits made so far stay applied, the count and indexes are updated, and the notification is still emitted.</remarks>
     public void Edit(Action<ICollection<T>> editAction)
     {
-        ThrowHelper.ThrowIfNull(editAction);
+        ArgumentExceptionHelper.ThrowIfNull(editAction);
 
         var edited = false;
         try
@@ -234,7 +234,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// Only one change notification is emitted for the entire operation. All indices are updated accordingly.</remarks>
     public void ReplaceAll(IEnumerable<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         AddFromCollection(items, replace: true);
     }
@@ -249,8 +249,8 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     public void AddIndex<TKey>(string name, Func<T, TKey> keySelector)
         where TKey : notnull
     {
-        ThrowHelper.ThrowIfNull(name);
-        ThrowHelper.ThrowIfNull(keySelector);
+        ArgumentExceptionHelper.ThrowIfNull(name);
+        ArgumentExceptionHelper.ThrowIfNull(keySelector);
 
         var index = new SecondaryIndex<T, TKey>(keySelector);
         QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
@@ -283,7 +283,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     public IEnumerable<T> GetItemsBySecondaryIndex<TKey>(string indexName, TKey key)
         where TKey : notnull
     {
-        ThrowHelper.ThrowIfNull(indexName);
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
         ThrowIfDisposed();
 
         return Indices.TryGetValue(indexName, out var idx) && idx is SecondaryIndex<T, TKey> typedIdx ? typedIdx.Lookup(key) : [];
@@ -328,7 +328,7 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <exception cref="ArgumentException">The destination does not have room for every element.</exception>
     public void CopyTo(T[] array, int arrayIndex)
     {
-        ThrowHelper.ThrowIfNull(array);
+        ArgumentExceptionHelper.ThrowIfNull(array);
         QuaternaryShardHelpers.ThrowIfNegative(arrayIndex, nameof(arrayIndex));
 
         QuaternaryShardHelpers.EnterAllReadLocks(Locks);

@@ -47,7 +47,7 @@ internal sealed class ViewChangeBuffer<T>
     /// <param name="source">The source to mirror.</param>
     internal ViewChangeBuffer(IReactiveSource<T> source)
     {
-        ThrowHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(source);
         _source = source;
         Reset();
     }

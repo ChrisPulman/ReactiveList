@@ -50,7 +50,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable
     /// <param name="source">The source to mirror.</param>
     internal ViewMirrorPump(IReactiveSource<T> source)
     {
-        ThrowHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(source);
 
         _source = source;
         Buffer = new(source);
@@ -92,8 +92,8 @@ internal sealed class ViewMirrorPump<T> : IDisposable
         Func<bool>? applyQueued = null,
         Func<bool>? hasQueued = null)
     {
-        ThrowHelper.ThrowIfNull(sink);
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(sink);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
         _sink = sink;
         _applyQueued = applyQueued;
         _hasQueued = hasQueued;

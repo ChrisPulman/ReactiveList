@@ -41,8 +41,8 @@ internal sealed class ViewDispatcher
     /// <param name="drain">The callback that applies pending work.</param>
     internal ViewDispatcher(ISequencer scheduler, TimeSpan throttle, Action drain)
     {
-        ThrowHelper.ThrowIfNull(scheduler);
-        ThrowHelper.ThrowIfNull(drain);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(drain);
 
         _scheduler = scheduler;
         _throttle = throttle;

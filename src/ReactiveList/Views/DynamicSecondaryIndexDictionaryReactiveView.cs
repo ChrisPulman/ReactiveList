@@ -54,9 +54,9 @@ where TKey : notnull
         string indexName,
         Func<QuaternaryDictionary<TKey, TValue>, string, TValue, object, bool> valueMatchesIndex)
     {
-        ThrowHelper.ThrowIfNull(source);
-        ThrowHelper.ThrowIfNull(indexName);
-        ThrowHelper.ThrowIfNull(valueMatchesIndex);
+        ArgumentExceptionHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
+        ArgumentExceptionHelper.ThrowIfNull(valueMatchesIndex);
 
         _source = source;
         _indexName = indexName;
@@ -108,8 +108,8 @@ where TKey : notnull
         TimeSpan throttle)
         where TIndexKey : notnull
     {
-        ThrowHelper.ThrowIfNull(keysObservable);
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(keysObservable);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
 
         var typedKeys = keysObservable.Select(static keys =>
         {

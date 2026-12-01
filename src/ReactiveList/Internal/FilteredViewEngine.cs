@@ -30,7 +30,7 @@ internal sealed class FilteredViewEngine<T> : IViewMirrorSink<T>, IDisposable
     /// <param name="filter">The initial filter.</param>
     internal FilteredViewEngine(IReactiveSource<T> source, Func<T, bool> filter)
     {
-        ThrowHelper.ThrowIfNull(filter);
+        ArgumentExceptionHelper.ThrowIfNull(filter);
 
         _filter = filter;
         _pump = new(source);

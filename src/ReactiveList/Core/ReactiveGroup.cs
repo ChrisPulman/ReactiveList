@@ -32,7 +32,7 @@ public sealed class ReactiveGroup<TKey, T> : IGrouping<TKey, T>, INotifyCollecti
     /// <param name="items">The items in the group.</param>
     public ReactiveGroup(TKey key, ObservableCollection<T> items)
     {
-        ThrowHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(items);
 
         Key = key;
         _items = items;

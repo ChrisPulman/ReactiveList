@@ -32,7 +32,7 @@ internal sealed class GroupedViewEngine<T, TKey> : IViewMirrorSink<T>, IDisposab
     /// <param name="keySelector">Extracts the grouping key.</param>
     internal GroupedViewEngine(IReactiveSource<T> source, Func<T, TKey> keySelector)
     {
-        ThrowHelper.ThrowIfNull(keySelector);
+        ArgumentExceptionHelper.ThrowIfNull(keySelector);
 
         _keySelector = keySelector;
         _pump = new(source);

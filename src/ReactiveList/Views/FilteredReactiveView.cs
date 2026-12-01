@@ -31,7 +31,7 @@ where T : notnull
         ISequencer scheduler,
         TimeSpan throttle)
     {
-        ThrowHelper.ThrowIfNull(scheduler);
+        ArgumentExceptionHelper.ThrowIfNull(scheduler);
         _engine = new(source, filter);
         _engine.Start(throttle, scheduler);
     }

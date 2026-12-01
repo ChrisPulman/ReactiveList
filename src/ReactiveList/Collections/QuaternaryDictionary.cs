@@ -256,7 +256,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <remarks>An existing key has its value replaced. When a key repeats, the last occurrence wins.</remarks>
     public void AddRange(IEnumerable<KeyValuePair<TKey, TValue>> pairs)
     {
-        ThrowHelper.ThrowIfNull(pairs);
+        ArgumentExceptionHelper.ThrowIfNull(pairs);
 
         if (pairs is KeyValuePair<TKey, TValue>[] array)
         {
@@ -285,8 +285,8 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     public void AddValueIndex<TIndexKey>(string name, Func<TValue, TIndexKey> keySelector)
         where TIndexKey : notnull
     {
-        ThrowHelper.ThrowIfNull(name);
-        ThrowHelper.ThrowIfNull(keySelector);
+        ArgumentExceptionHelper.ThrowIfNull(name);
+        ArgumentExceptionHelper.ThrowIfNull(keySelector);
 
         var index = new SecondaryIndex<TValue, TIndexKey>(keySelector);
         QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
@@ -318,7 +318,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     public IEnumerable<TValue> GetValuesBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key)
         where TIndexKey : notnull
     {
-        ThrowHelper.ThrowIfNull(indexName);
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
         ThrowIfDisposed();
 
         return Indices.TryGetValue(indexName, out var idx) && idx is SecondaryIndex<TValue, TIndexKey> typedIdx ? typedIdx.Lookup(key) : [];
@@ -389,7 +389,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <exception cref="ArgumentNullException"><paramref name="keys"/> is <see langword="null"/>.</exception>
     public void RemoveKeys(IEnumerable<TKey> keys)
     {
-        ThrowHelper.ThrowIfNull(keys);
+        ArgumentExceptionHelper.ThrowIfNull(keys);
 
         if (keys is TKey[] array)
         {
@@ -416,7 +416,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// An entry whose value changed after the copy was taken is kept.</remarks>
     public int RemoveMany(Func<KeyValuePair<TKey, TValue>, bool> predicate)
     {
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         var totalRemoved = 0;
         for (var shard = 0; shard < FixedShardCount; shard++)
@@ -439,7 +439,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// the edits made so far stay applied, the count and indexes are updated, and the notification is still emitted.</remarks>
     public void Edit(Action<IDictionary<TKey, TValue>> editAction)
     {
-        ThrowHelper.ThrowIfNull(editAction);
+        ArgumentExceptionHelper.ThrowIfNull(editAction);
 
         var edited = false;
         try
@@ -481,7 +481,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
     /// <exception cref="ArgumentException">The destination does not have room for every element.</exception>
     public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
     {
-        ThrowHelper.ThrowIfNull(array);
+        ArgumentExceptionHelper.ThrowIfNull(array);
         QuaternaryShardHelpers.ThrowIfNegative(arrayIndex, nameof(arrayIndex));
 
         QuaternaryShardHelpers.EnterAllReadLocks(Locks);
@@ -981,7 +981,7 @@ public class QuaternaryDictionary<TKey, TValue> : QuaternaryBase<KeyValuePair<TK
         /// <param name="arrayIndex">The zero-based index in the destination array at which copying begins.</param>
         public void CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex)
         {
-            ThrowHelper.ThrowIfNull(array);
+            ArgumentExceptionHelper.ThrowIfNull(array);
 
             _parent.FillLocked(array, arrayIndex);
         }
