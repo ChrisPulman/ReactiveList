@@ -340,15 +340,13 @@ public partial class ReactiveList<T>
 
             case ListChangeKind.Replaced:
             {
-                EmitBatch(pipeline, CacheAction.BatchRemoved, change.Removed!, -1);
-                EmitBatch(pipeline, CacheAction.BatchAdded, change.Added!, -1);
+                EmitRewrite(pipeline, change.Removed!, change.Added!);
                 break;
             }
 
-            case ListChangeKind.Edited:
+            case ListChangeKind.Edited when change.Before is not null && change.Snapshot is not null:
             {
-                EmitBatch(pipeline, CacheAction.BatchAdded, change.Added!, -1);
-                EmitBatch(pipeline, CacheAction.BatchRemoved, change.Removed!, -1);
+                EmitRewrite(pipeline, change.Before, change.Snapshot);
                 break;
             }
 
@@ -357,6 +355,21 @@ public partial class ReactiveList<T>
                 break;
             }
         }
+    }
+
+    /// <summary>Emits a change that rewrites the whole contents as a clear followed by one batch with every new item.</summary>
+    /// <param name="pipeline">The stream signal.</param>
+    /// <param name="before">The contents before the change.</param>
+    /// <param name="after">The contents after the change.</param>
+    /// <remarks>
+    /// Applying these two notifications to any earlier copy of the list, or to a copy that already includes the change, gives the
+    /// new contents in the new order, so replaying the stream from any snapshot ends equal to the list.
+    /// </remarks>
+    private static void EmitRewrite(Signal<CacheNotify<T>> pipeline, T[] before, T[] after)
+    {
+        // The clear is sent even when nothing was removed, so applying the pair to a copy that already holds the new contents still ends equal.
+        pipeline.OnNext(new(CacheAction.Cleared, default, new PooledBatch<T>(before, before.Length, ReturnToPool: false), -1));
+        EmitBatch(pipeline, CacheAction.BatchAdded, after, 0);
     }
 
     /// <summary>Emits one batch notification over an immutable array, skipping empty batches.</summary>

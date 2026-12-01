@@ -78,6 +78,8 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListRemoveTests.cs" Link="Shared\ReactiveListRemoveTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListSerializationTests.cs" Link="Shared\ReactiveListSerializationTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListVersionTests.cs" Link="Shared\ReactiveListVersionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListEditOrderTests.cs" Link="Shared\ReactiveListEditOrderTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListStreamReplayFuzzTests.cs" Link="Shared\ReactiveListStreamReplayFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListAutoRefreshTests.cs" Link="Shared\ReactiveListAutoRefreshTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListFilterDynamicTests.cs" Link="Shared\ReactiveListFilterDynamicTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListOperatorFuzzTests.cs" Link="Shared\ReactiveListOperatorFuzzTests.cs" />

@@ -279,8 +279,10 @@ public partial class ReactiveList<T> : IReactiveList<T>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="editAction"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">Thrown, from the action, when it mutates this list instead of the supplied editor.</exception>
     /// <remarks>
-    /// Observers receive the net change: the items that were added and the items that were removed. If the action throws, the changes
-    /// it already made are kept and announced before the exception propagates.
+    /// An edit that changes the contents or only the order is announced once: <see cref="CollectionChanged"/> raises one reset, and <see cref="Stream"/>
+    /// carries a <c>Cleared</c> notification followed by one <c>BatchAdded</c> notification with the whole new contents, so replaying the stream
+    /// from any earlier copy ends equal to the list. <see cref="ItemsAdded"/> and <see cref="ItemsRemoved"/> show the net change. An edit with no
+    /// net effect announces nothing. If the action throws, the changes it already made are kept and announced before the exception propagates.
     /// </remarks>
     public void Edit(Action<IEditableList<T>> editAction)
     {
@@ -1201,7 +1203,7 @@ public partial class ReactiveList<T> : IReactiveList<T>
             return false;
         }
 
-        change = CreateEdited(added, removed);
+        change = CreateEdited(before, added, removed);
         return Publish(in change);
     }
 }

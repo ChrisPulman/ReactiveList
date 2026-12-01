@@ -216,10 +216,20 @@ public partial class ReactiveList<T>
     private ListChange<T> CreateReplaced(T[] added, T[] removed) => new(ListChangeKind.Replaced, Touch(), default, default, added, removed, -1, -1, MirrorSnapshot());
 
     /// <summary>Describes the net effect of an edit.</summary>
+    /// <param name="before">The contents before the edit.</param>
     /// <param name="added">The added items.</param>
     /// <param name="removed">The removed items.</param>
     /// <returns>The change.</returns>
-    private ListChange<T> CreateEdited(T[] added, T[] removed) => new(ListChangeKind.Edited, Touch(), default, default, added, removed, -1, -1, MirrorSnapshot());
+    private ListChange<T> CreateEdited(T[] before, T[] added, T[] removed)
+    {
+        var sequence = Touch();
+        var wanted = NeedsContentsSnapshot();
+        return new(ListChangeKind.Edited, sequence, default, default, added, removed, -1, -1, wanted ? SnapshotLocked() : null) { Before = wanted ? before : null };
+    }
+
+    /// <summary>Tests whether a mirror or stream observer needs the whole contents of an edit; call with the list lock held.</summary>
+    /// <returns><see langword="true"/> when the contents must be captured.</returns>
+    private bool NeedsContentsSnapshot() => Volatile.Read(ref _itemsMirror) is not null || Volatile.Read(ref _streamPipeline)?.HasObservers == true;
 
     /// <summary>Records a committed change and decides who delivers it; call with the list lock held.</summary>
     /// <param name="change">The change.</param>
@@ -228,12 +238,12 @@ public partial class ReactiveList<T>
     {
         if (change.AffectsAddedAndRemoved)
         {
-            _historyAddedRemoved = change;
+            _historyAddedRemoved = change.WithoutSnapshots();
         }
 
         if (change.AffectsChanged)
         {
-            _historyChanged = change;
+            _historyChanged = change.WithoutSnapshots();
         }
 
         if (HasConsumers())
