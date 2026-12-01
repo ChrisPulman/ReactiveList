@@ -479,6 +479,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         var result = snapshot();
         if (anomaly && _source is IVersionedSnapshotSource<TSource>)
         {
+            // A rebuild after a change that could not be applied is published as one atomic replacement, so no listener sees a half-rebuilt view.
             Target.ReplaceAll(result.Items);
         }
         else
@@ -734,9 +735,10 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
             DictionaryCompat.Increment(counts, new(_select(batch.Items[i])));
         }
 
+        // Walk from the end so the last occurrences leave, the same ones a removal of a single item takes.
         var survivors = new List<T>(Target.Count);
         var remaining = batch.Count;
-        for (var i = 0; i < Target.Count; i++)
+        for (var i = Target.Count - 1; i >= 0; i--)
         {
             var item = Target[i];
             if (remaining > 0 && DictionaryCompat.TryConsume(counts, new(item)))
@@ -750,6 +752,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
 
         if (remaining < batch.Count)
         {
+            survivors.Reverse();
             Target.ReplaceAll(survivors);
         }
 
