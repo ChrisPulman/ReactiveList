@@ -19,7 +19,7 @@ namespace ReactiveList.Collections;
 /// list for every outer operation. Disposing it also disposes every row it holds at that moment.
 /// </remarks>
 [DebuggerDisplay("Rows = {Count}")]
-public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>
+public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>, IReactiveSourceWithOptions
     where T : notnull
 {
     /// <summary>The outer list of rows.</summary>
@@ -150,6 +150,9 @@ public sealed class Reactive2DList<T> : IReactiveList<ReactiveList<T>>
 
     /// <inheritdoc/>
     public bool IsSynchronized => _rows.IsSynchronized;
+
+    /// <inheritdoc/>
+    public ReactiveSourceOptions Options { get; init; } = ReactiveSourceOptions.Default;
 
     /// <inheritdoc cref="ReactiveList{T}.Items"/>
     public ReadOnlyObservableCollection<ReactiveList<T>> Items => _rows.Items;

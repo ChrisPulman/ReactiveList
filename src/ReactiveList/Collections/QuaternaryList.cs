@@ -25,7 +25,7 @@ namespace ReactiveList.Collections;
 /// given to Edit run while every shard is locked and must not call back into the list.</remarks>
 [System.Diagnostics.DebuggerDisplay("QuaternaryList: {Count}")]
 [SkipLocalsInit]
-public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSource<T>, INotifyPropertyChanged
+public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSource<T>, INotifyPropertyChanged, IReactiveSourceWithOptions
     where T : notnull
 {
     /// <summary>Initial capacity used for buffers that collect removed items.</summary>
@@ -94,6 +94,9 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
 
     /// <inheritdoc/>
     public IObservable<VersionedNotification<T>> VersionedStream => QuaternaryEvents.GetVersionedStream(_state);
+
+    /// <inheritdoc/>
+    public ReactiveSourceOptions Options { get; init; } = ReactiveSourceOptions.Default;
 
     /// <summary>Gets a value indicating whether the object has been disposed.</summary>
     public bool IsDisposed

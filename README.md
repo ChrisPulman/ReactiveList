@@ -31,6 +31,7 @@ Supported targets: `net10.0`, `net11.0`, `net47`, `net471`, `net472`, `net48`, a
 - [Core concepts](#core-concepts)
 - [Collections](#collections)
 - [Views](#views)
+- [Live queries](#live-queries)
 - [Extension methods](#extension-methods)
 - [API overview](#api-overview)
 - [Thread safety](#thread-safety)
@@ -352,6 +353,37 @@ using var search = products.CreateView(
 
 public sealed record Product(string Name, string Category, bool IsActive);
 ```
+
+## Live queries
+
+Import `ReactiveList.Queries`, or `ReactiveList.Reactive.Queries` for the System.Reactive package. Start with a reactive collection's `Live` property and finish with a view or a stream:
+
+```csharp
+using ReactiveList.Collections;
+using ReactiveList.Queries;
+using ReactiveUI.Primitives;
+using ReactiveUI.Primitives.Concurrency;
+using ReactiveUI.Primitives.Signals;
+
+using var orders = new ReactiveList<Order>();
+using var latestOpenOrders = orders.Live
+    .Where(static order => order.IsOpen)
+    .OrderByDescending(static order => order.Id)
+    .Take(20)
+    .ToView(Sequencer.Default);
+
+var openCount = orders.Live.Count(static order => order.IsOpen);
+using var countSubscription = openCount.Subscribe(Console.WriteLine);
+
+orders.Add(new(1, IsOpen: true));
+
+public sealed record Order(int Id, bool IsOpen);
+```
+
+The view uses one subscription to the source for filtering, sorting and the window. `Count`, `Any`, `Contains` and dictionary `ObserveValue` report the current result when you subscribe and emit again only when it changes. `SelectMany` merges one observable per matching item and detaches it when that item leaves the query.
+
+On views that expose `BatchResetLimit`, set it to raise one reset for batches larger than the limit instead of reporting each item separately.
+If a source's items never change in place, initialize it with `Options = new() { ItemsAreImmutable = true }`. Views can then ignore refresh notifications. Replacements are still applied.
 
 ## Extension methods
 

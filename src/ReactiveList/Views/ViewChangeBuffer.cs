@@ -25,6 +25,9 @@ internal sealed class ViewChangeBuffer<T>
     /// <summary>Whether the source publishes each change with its version, so the mirror never needs a confirming copy.</summary>
     private readonly bool _versioned;
 
+    /// <summary>Whether the source declares that items cannot change in place.</summary>
+    private readonly bool _ignoreRefreshes;
+
     /// <summary>The source revision already covered by an explicit snapshot.</summary>
     private long _coveredVersion;
 
@@ -54,6 +57,7 @@ internal sealed class ViewChangeBuffer<T>
         ArgumentExceptionHelper.ThrowIfNull(source);
         _source = source;
         _versioned = source is IVersionedSnapshotSource<T>;
+        _ignoreRefreshes = source is IReactiveSourceWithOptions { Options.ItemsAreImmutable: true };
         if (takeSnapshot)
         {
             Reset();
@@ -232,7 +236,7 @@ internal sealed class ViewChangeBuffer<T>
             CacheAction.Removed => ApplyRemoved(notification, sink),
             CacheAction.Updated => ApplyUpdated(notification, sink),
             CacheAction.Moved => ApplyMoved(notification, sink),
-            CacheAction.Refreshed => ApplyRefreshed(notification, sink),
+            CacheAction.Refreshed => _ignoreRefreshes || ApplyRefreshed(notification, sink),
             CacheAction.Cleared => ApplyCleared(sink),
             CacheAction.BatchAdded => ApplyBatchAdded(notification, sink),
             CacheAction.BatchRemoved => ApplyBatchRemoved(notification, sink),

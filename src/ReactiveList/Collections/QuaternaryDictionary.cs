@@ -22,7 +22,7 @@ namespace ReactiveList.Collections;
 /// the dictionary.</remarks>
 [System.Diagnostics.DebuggerDisplay("QuaternaryDictionary: {Count}")]
 [SkipLocalsInit]
-public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<TKey, TValue>, IVersionedSnapshotSource<KeyValuePair<TKey, TValue>>, INotifyPropertyChanged
+public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<TKey, TValue>, IVersionedSnapshotSource<KeyValuePair<TKey, TValue>>, INotifyPropertyChanged, IReactiveSourceWithOptions
     where TKey : notnull
 {
     /// <summary>The default view throttle interval in milliseconds.</summary>
@@ -94,6 +94,9 @@ public sealed class QuaternaryDictionary<TKey, TValue> : IQuaternaryDictionary<T
 
     /// <inheritdoc/>
     public IObservable<VersionedNotification<KeyValuePair<TKey, TValue>>> VersionedStream => QuaternaryEvents.GetVersionedStream(_state);
+
+    /// <inheritdoc/>
+    public ReactiveSourceOptions Options { get; init; } = ReactiveSourceOptions.Default;
 
     /// <summary>Gets a value indicating whether the object has been disposed.</summary>
     public bool IsDisposed

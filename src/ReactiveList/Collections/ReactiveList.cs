@@ -23,7 +23,7 @@ namespace ReactiveList.Collections;
 /// </remarks>
 [Serializable]
 [DebuggerDisplay("Count = {Count}")]
-public sealed partial class ReactiveList<T> : IReactiveList<T>
+public sealed partial class ReactiveList<T> : IReactiveList<T>, IReactiveSourceWithOptions
     where T : notnull
 {
     /// <summary>The largest number of requested items matched by scanning instead of hashing.</summary>
@@ -31,6 +31,10 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>
 
     /// <summary>The serialized list that stores the collection contents.</summary>
     private readonly List<T> _internalList = [];
+
+    /// <summary>The options for this list instance.</summary>
+    [NonSerialized]
+    private readonly ReactiveSourceOptions? _options;
 
     /// <summary>Initializes a new instance of the <see cref="ReactiveList{T}"/> class.</summary>
     public ReactiveList() => InitializeRuntimeState();
@@ -74,6 +78,17 @@ public sealed partial class ReactiveList<T> : IReactiveList<T>
 
     /// <inheritdoc/>
     public bool IsSynchronized => false;
+
+    /// <inheritdoc/>
+    public ReactiveSourceOptions Options
+    {
+        get => _options ?? ReactiveSourceOptions.Default;
+        init
+        {
+            ArgumentExceptionHelper.ThrowIfNull(value);
+            _options = value;
+        }
+    }
 
     /// <summary>Gets the current version number of the collection, which is incremented on each modification.</summary>
     /// <remarks>This property can be read without taking the list lock.</remarks>

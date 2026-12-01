@@ -29,6 +29,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
     /// <summary>The source used for size checks, or <see langword="null"/> when the projection cannot rebuild itself.</summary>
     private readonly IReactiveSource<TSource>? _source;
 
+    /// <summary>Whether the source declares that items cannot change in place.</summary>
+    private readonly bool _ignoreRefreshes;
+
     /// <summary>The cached property-change notification.</summary>
     private readonly PropertyChangedEventArgs _changedArgs;
 
@@ -98,6 +101,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
         ArgumentExceptionHelper.ThrowIfNull(rules);
 
         _source = source;
+        _ignoreRefreshes = source is IReactiveSourceWithOptions { Options.ItemsAreImmutable: true };
         _select = select;
         _rules = rules;
         _changedArgs = new(changedProperty);
@@ -307,8 +311,12 @@ internal sealed class StreamProjection<TSource, T> : IDisposable
                 // Versioned lists emit under their own lock, so their revision is the notification's. Other sources
                 // deliver in write order from a channel, so the nth notification belongs to revision base + n.
                 _received++;
-                var version = knownVersion ?? (_source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received);
-                _pending.Enqueue(new(notification, version));
+                accepted = !_ignoreRefreshes || notification.Action != CacheAction.Refreshed;
+                if (accepted)
+                {
+                    var version = knownVersion ?? (_source is IReactiveList<TSource> ? _source.Version : _sequenceBase + _received);
+                    _pending.Enqueue(new(notification, version));
+                }
             }
         }
 

@@ -226,6 +226,10 @@ namespace ReactiveList.Reactive.Collections
         System.Collections.Generic.IEnumerator<T> GetEnumerator() { }
         T[] ToArray() { }
     }
+    public interface IReactiveSourceWithOptions
+    {
+        ReactiveList.Reactive.Collections.ReactiveSourceOptions Options { get; }
+    }
     public interface IVersionedSnapshotSource<T> where T : notnull
     {
         System.IObservable<ReactiveList.Reactive.Collections.VersionedNotification<T>> VersionedStream { get; }
@@ -332,13 +336,14 @@ namespace ReactiveList.Reactive.Collections
     }
     [System.Diagnostics.DebuggerDisplay("QuaternaryDictionary: {Count}")]
     [System.Runtime.CompilerServices.SkipLocalsInit]
-    public sealed class QuaternaryDictionary<TKey, TValue> : ReactiveList.Reactive.Collections.IQuaternaryDictionary<TKey, TValue>, ReactiveList.Reactive.Collections.IVersionedSnapshotSource<System.Collections.Generic.KeyValuePair<TKey, TValue>>, System.ComponentModel.INotifyPropertyChanged where TKey : notnull
+    public sealed class QuaternaryDictionary<TKey, TValue> : ReactiveList.Reactive.Collections.IQuaternaryDictionary<TKey, TValue>, ReactiveList.Reactive.Collections.IReactiveSourceWithOptions, ReactiveList.Reactive.Collections.IVersionedSnapshotSource<System.Collections.Generic.KeyValuePair<TKey, TValue>>, System.ComponentModel.INotifyPropertyChanged where TKey : notnull
     {
         public QuaternaryDictionary() { }
         public int Count { get; }
         public bool IsDisposed { get; }
         public bool IsReadOnly { get; }
         public System.Collections.Generic.ICollection<TKey> Keys { get; }
+        public ReactiveList.Reactive.Collections.ReactiveSourceOptions Options { get; init; }
         public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<System.Collections.Generic.KeyValuePair<TKey, TValue>>> Stream { get; }
         public System.Collections.Generic.ICollection<TValue> Values { get; }
         public long Version { get; }
@@ -386,12 +391,13 @@ namespace ReactiveList.Reactive.Collections
     }
     [System.Diagnostics.DebuggerDisplay("QuaternaryList: {Count}")]
     [System.Runtime.CompilerServices.SkipLocalsInit]
-    public sealed class QuaternaryList<T> : ReactiveList.Reactive.Collections.IQuaternaryList<T>, ReactiveList.Reactive.Collections.IVersionedSnapshotSource<T>, System.ComponentModel.INotifyPropertyChanged where T : notnull
+    public sealed class QuaternaryList<T> : ReactiveList.Reactive.Collections.IQuaternaryList<T>, ReactiveList.Reactive.Collections.IReactiveSourceWithOptions, ReactiveList.Reactive.Collections.IVersionedSnapshotSource<T>, System.ComponentModel.INotifyPropertyChanged where T : notnull
     {
         public QuaternaryList() { }
         public int Count { get; }
         public bool IsDisposed { get; }
         public bool IsReadOnly { get; }
+        public ReactiveList.Reactive.Collections.ReactiveSourceOptions Options { get; init; }
         public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<T>> Stream { get; }
         public long Version { get; }
         public System.IObservable<ReactiveList.Reactive.Collections.VersionedNotification<T>> VersionedStream { get; }
@@ -424,7 +430,7 @@ namespace ReactiveList.Reactive.Collections
         public T[] ToArray() { }
     }
     [System.Diagnostics.DebuggerDisplay("Rows = {Count}")]
-    public sealed class Reactive2DList<T> : ReactiveList.Reactive.Collections.IReactiveList<ReactiveList.Reactive.Collections.ReactiveList<T>> where T : notnull
+    public sealed class Reactive2DList<T> : ReactiveList.Reactive.Collections.IReactiveList<ReactiveList.Reactive.Collections.ReactiveList<T>>, ReactiveList.Reactive.Collections.IReactiveSourceWithOptions where T : notnull
     {
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public Reactive2DList() { }
@@ -450,6 +456,7 @@ namespace ReactiveList.Reactive.Collections
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Collections.ReactiveList<T>> ItemsAdded { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Collections.ReactiveList<T>> ItemsChanged { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<ReactiveList.Reactive.Collections.ReactiveList<T>> ItemsRemoved { get; }
+        public ReactiveList.Reactive.Collections.ReactiveSourceOptions Options { get; init; }
         public System.IObservable<System.Collections.Generic.IEnumerable<ReactiveList.Reactive.Collections.ReactiveList<T>>> Removed { get; }
         public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<ReactiveList.Reactive.Collections.ReactiveList<T>>> Stream { get; }
         public object SyncRoot { get; }
@@ -543,7 +550,7 @@ namespace ReactiveList.Reactive.Collections
     }
     [System.Diagnostics.DebuggerDisplay("Count = {Count}")]
     [System.Serializable]
-    public sealed class ReactiveList<T> : ReactiveList.Reactive.Collections.IReactiveList<T> where T : notnull
+    public sealed class ReactiveList<T> : ReactiveList.Reactive.Collections.IReactiveList<T>, ReactiveList.Reactive.Collections.IReactiveSourceWithOptions where T : notnull
     {
         public ReactiveList() { }
         public ReactiveList(System.Collections.Generic.IEnumerable<T> items) { }
@@ -560,6 +567,7 @@ namespace ReactiveList.Reactive.Collections
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> ItemsAdded { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> ItemsChanged { get; }
         public System.Collections.ObjectModel.ReadOnlyObservableCollection<T> ItemsRemoved { get; }
+        public ReactiveList.Reactive.Collections.ReactiveSourceOptions Options { get; init; }
         public System.IObservable<System.Collections.Generic.IEnumerable<T>> Removed { get; }
         public System.IObservable<ReactiveList.Reactive.Core.CacheNotify<T>> Stream { get; }
         public object SyncRoot { get; }
@@ -627,6 +635,12 @@ namespace ReactiveList.Reactive.Collections
         public T[] ToArray() { }
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         public void Update(T item, T newValue) { }
+    }
+    [System.Diagnostics.DebuggerDisplay("ItemsAreImmutable = {ItemsAreImmutable}")]
+    public sealed class ReactiveSourceOptions
+    {
+        public ReactiveSourceOptions() { }
+        public bool ItemsAreImmutable { get; init; }
     }
     [System.Diagnostics.DebuggerDisplay("Version = {Version}")]
     public readonly record struct VersionedNotification<T> : System.IEquatable<ReactiveList.Reactive.Collections.VersionedNotification<T>>
