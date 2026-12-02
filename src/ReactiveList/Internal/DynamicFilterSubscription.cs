@@ -65,6 +65,31 @@ internal sealed class DynamicFilterSubscription<T> : IDisposable
         }
     }
 
+    /// <summary>Ends the sequence with an error and releases both subscriptions.</summary>
+    /// <param name="error">The error.</param>
+    internal void Fail(Exception error)
+    {
+        if (Interlocked.Exchange(ref _ended, 1) != 0)
+        {
+            return;
+        }
+
+        _observer.OnError(error);
+        ReleaseSubscriptions();
+    }
+
+    /// <summary>Ends the sequence normally and releases both subscriptions.</summary>
+    internal void Complete()
+    {
+        if (Interlocked.Exchange(ref _ended, 1) != 0)
+        {
+            return;
+        }
+
+        _observer.OnCompleted();
+        ReleaseSubscriptions();
+    }
+
     /// <summary>Stores the newest predicate.</summary>
     /// <param name="filter">The predicate.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -79,31 +104,6 @@ internal sealed class DynamicFilterSubscription<T> : IDisposable
         {
             _observer.OnNext(forwarded);
         }
-    }
-
-    /// <summary>Ends the sequence with an error and releases both subscriptions.</summary>
-    /// <param name="error">The error.</param>
-    private void Fail(Exception error)
-    {
-        if (Interlocked.Exchange(ref _ended, 1) != 0)
-        {
-            return;
-        }
-
-        _observer.OnError(error);
-        ReleaseSubscriptions();
-    }
-
-    /// <summary>Ends the sequence normally and releases both subscriptions.</summary>
-    private void Complete()
-    {
-        if (Interlocked.Exchange(ref _ended, 1) != 0)
-        {
-            return;
-        }
-
-        _observer.OnCompleted();
-        ReleaseSubscriptions();
     }
 
     /// <summary>Disposes the stream and filter subscriptions, each at most once.</summary>

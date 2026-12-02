@@ -98,8 +98,8 @@ public class ItemComparisonTests
         IList<Named> references = [target, equalOnly];
         IList<Named> equalReferences = [equalOnly, Name("b")];
         List<int> equatableList = [Present, Later, Present];
-        IList<int> equatableArray = [Present, Later, Present];
-        IList<int> equatableMiss = [Present, Later];
+        int[] equatableArray = [Present, Later, Present];
+        int[] equatableMiss = [Present, Later];
         IList<KeyValuePair<int, int>> boxed = [Pair(Present), Pair(Later), Pair(Present)];
 
         using (Assert.Multiple())

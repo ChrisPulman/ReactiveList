@@ -76,6 +76,12 @@ public partial class ReactiveList<T>
     /// <summary>Gets the stable synchronization primitive, creating it once when deserialization left it unset.</summary>
     private Lock SynchronizationLock => _lock ?? LazyInitializer.EnsureInitialized(ref _lock)!;
 
+    /// <summary>Handles post-deserialization processing to restore the state that is not serialized.</summary>
+    /// <param name="context">The streaming context for the deserialization operation.</param>
+    [OnDeserialized]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void OnDeserialized(StreamingContext context) => InitializeRuntimeState();
+
     /// <summary>Creates the collection-changed arguments for a change.</summary>
     /// <param name="change">The change.</param>
     /// <returns>The arguments, or <see langword="null"/> when the change is not announced through this event.</returns>
@@ -118,12 +124,6 @@ public partial class ReactiveList<T>
             signal.Dispose();
         }
     }
-
-    /// <summary>Handles post-deserialization processing to restore the state that is not serialized.</summary>
-    /// <param name="context">The streaming context for the deserialization operation.</param>
-    [OnDeserialized]
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnDeserialized(StreamingContext context) => InitializeRuntimeState();
 
     /// <summary>Initializes fields that are not serialized during deserialization or object construction.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -84,7 +84,7 @@ public partial class ReactiveList<T>
     private ReadOnlyObservableCollection<T>? _itemsRemoved;
 
     /// <summary>Identifies one of the change-history collections.</summary>
-    private enum HistoryKind
+    internal enum HistoryKind
     {
         /// <summary>The items added by the last change.</summary>
         Added = 0,
@@ -151,19 +151,7 @@ public partial class ReactiveList<T>
     {
         ArgumentExceptionHelper.ThrowIfNull(observer);
 
-        IDisposable? subscription = null;
-        if (!IsDisposed)
-        {
-            try
-            {
-                subscription = EnsureCurrentSignal().Subscribe(observer);
-            }
-            catch (ObjectDisposedException) when (IsDisposed)
-            {
-                // Disposal completed the signal before the subscriber could attach.
-            }
-        }
-
+        var subscription = IsDisposed ? null : SignalSubscription.TrySubscribe(EnsureCurrentSignal(), observer, ref _disposed);
         if (subscription is null)
         {
             observer.OnCompleted();
@@ -177,7 +165,7 @@ public partial class ReactiveList<T>
     /// <summary>Extracts items from a cache notification.</summary>
     /// <param name="notification">The cache notification.</param>
     /// <returns>The items from the notification.</returns>
-    private static T[] GetItemsFromNotification(CacheNotify<T> notification)
+    internal static T[] GetItemsFromNotification(CacheNotify<T> notification)
     {
         var batch = notification.Batch;
         if (batch is null)
@@ -193,6 +181,147 @@ public partial class ReactiveList<T>
         var result = new T[batch.Count];
         Array.Copy(batch.Items, result, batch.Count);
         return result;
+    }
+
+    /// <summary>Applies a change to the items mirror unless it already reflects the change.</summary>
+    /// <param name="mirror">The mirror.</param>
+    /// <param name="change">The change.</param>
+    internal static void ApplyToItems(RangeObservableCollection<T> mirror, in ListChange<T> change)
+    {
+        if (change.Sequence <= mirror.AppliedSequence)
+        {
+            return;
+        }
+
+        mirror.AppliedSequence = change.Sequence;
+        switch (change.Kind)
+        {
+            case ListChangeKind.Added:
+            {
+                mirror.Insert(change.Index, change.Item!);
+                break;
+            }
+
+            case ListChangeKind.Removed:
+            {
+                mirror.RemoveAt(change.Index);
+                break;
+            }
+
+            case ListChangeKind.Updated:
+            {
+                mirror[change.Index] = change.Item!;
+                break;
+            }
+
+            case ListChangeKind.Moved:
+            {
+                mirror.Move(change.PreviousIndex, change.Index);
+                break;
+            }
+
+            default:
+            {
+                ApplyRangeToItems(mirror, in change);
+                break;
+            }
+        }
+    }
+
+    /// <summary>Creates a stream signal, or returns the one another thread installed first.</summary>
+    /// <typeparam name="TMessage">The notification type.</typeparam>
+    /// <param name="pipeline">The signal field.</param>
+    /// <returns>The signal.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal Signal<TMessage> CreateStreamPipeline<TMessage>(ref Signal<TMessage>? pipeline)
+    {
+        var created = new Signal<TMessage>();
+        var existing = Interlocked.CompareExchange(ref pipeline, created, null);
+        if (existing is not null)
+        {
+            created.Dispose();
+            return existing;
+        }
+
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            // Disposal may have finished completing the other signals before this one existed, or may be about to complete this one too.
+            Exception? ignored = null;
+            CompleteAndDispose(created, ref ignored);
+        }
+
+        return created;
+    }
+
+    /// <summary>Creates a history mirror from the last recorded change.</summary>
+    /// <param name="field">The field that holds the mirror.</param>
+    /// <param name="kind">Which history the mirror shows.</param>
+    /// <returns>The mirror.</returns>
+    internal RangeObservableCollection<T> EnsureHistoryMirror(ref RangeObservableCollection<T>? field, HistoryKind kind)
+    {
+        lock (SynchronizationLock)
+        {
+            var mirror = Volatile.Read(ref field);
+            if (mirror is not null)
+            {
+                return mirror;
+            }
+
+            mirror = new() { AppliedSequence = _version };
+            var recorded = kind == HistoryKind.Changed ? _historyChanged.ToChange() : _historyAddedRemoved.ToChange();
+            mirror.ReplaceAll(HistoryItems(in recorded, kind));
+            Volatile.Write(ref field, mirror);
+            return mirror;
+        }
+    }
+
+    /// <summary>Creates the current-items signal from a snapshot, or returns the one another thread created first.</summary>
+    /// <returns>The signal.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal BehaviorSignal<IEnumerable<T>> CreateCurrentSignal()
+    {
+        lock (SynchronizationLock)
+        {
+            var existing = Volatile.Read(ref _currentItems);
+            if (existing is not null)
+            {
+                return existing;
+            }
+
+            existing = new(SnapshotLocked());
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                existing.OnCompleted();
+            }
+
+            Volatile.Write(ref _currentStale, false);
+            Volatile.Write(ref _currentItems, existing);
+            return existing;
+        }
+    }
+
+    /// <summary>Queues the fresh snapshot unless another thread already did or the list was disposed.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal void QueueStaleRefresh()
+    {
+        ListChange<T> change;
+        bool owner;
+        lock (SynchronizationLock)
+        {
+            if (!_currentStale || IsDisposed)
+            {
+                return;
+            }
+
+            _currentStale = false;
+            change = new(ListChangeKind.Refresh, _version, default, default, null, null, -1, -1, SnapshotLocked());
+            owner = BeginDrainOrQueue(in change);
+        }
+
+        if (owner)
+        {
+            Drain(in change);
+        }
     }
 
     /// <summary>Gets the items a change contributes to the added history.</summary>
@@ -261,51 +390,6 @@ public partial class ReactiveList<T>
         HistoryKind.Removed => RemovedItems(in change),
         _ => ChangedItems(in change)
     };
-
-    /// <summary>Applies a change to the items mirror unless it already reflects the change.</summary>
-    /// <param name="mirror">The mirror.</param>
-    /// <param name="change">The change.</param>
-    private static void ApplyToItems(RangeObservableCollection<T> mirror, in ListChange<T> change)
-    {
-        if (change.Sequence <= mirror.AppliedSequence)
-        {
-            return;
-        }
-
-        mirror.AppliedSequence = change.Sequence;
-        switch (change.Kind)
-        {
-            case ListChangeKind.Added:
-            {
-                mirror.Insert(change.Index, change.Item!);
-                break;
-            }
-
-            case ListChangeKind.Removed:
-            {
-                mirror.RemoveAt(change.Index);
-                break;
-            }
-
-            case ListChangeKind.Updated:
-            {
-                mirror[change.Index] = change.Item!;
-                break;
-            }
-
-            case ListChangeKind.Moved:
-            {
-                mirror.Move(change.PreviousIndex, change.Index);
-                break;
-            }
-
-            default:
-            {
-                ApplyRangeToItems(mirror, in change);
-                break;
-            }
-        }
-    }
 
     /// <summary>Applies a range, clear or whole-list change to the items mirror.</summary>
     /// <param name="mirror">The mirror.</param>
@@ -542,16 +626,10 @@ public partial class ReactiveList<T>
     /// <returns>The subscription.</returns>
     private IDisposable SubscribeOrComplete<TMessage>(ref Signal<TMessage>? pipeline, IObserver<TMessage> observer)
     {
-        if (!IsDisposed)
+        var subscription = IsDisposed ? null : SignalSubscription.TrySubscribe(EnsureStreamPipeline(ref pipeline), observer, ref _disposed);
+        if (subscription is not null)
         {
-            try
-            {
-                return EnsureStreamPipeline(ref pipeline).Subscribe(observer);
-            }
-            catch (ObjectDisposedException) when (IsDisposed)
-            {
-                // Disposal completed the signal before the subscriber could attach.
-            }
+            return subscription;
         }
 
         observer.OnCompleted();
@@ -562,31 +640,9 @@ public partial class ReactiveList<T>
     /// <typeparam name="TMessage">The notification type.</typeparam>
     /// <param name="pipeline">The signal field.</param>
     /// <returns>The signal.</returns>
-    private Signal<TMessage> EnsureStreamPipeline<TMessage>(ref Signal<TMessage>? pipeline)
-    {
-        var existing = Volatile.Read(ref pipeline);
-        if (existing is not null)
-        {
-            return existing;
-        }
-
-        var created = new Signal<TMessage>();
-        existing = Interlocked.CompareExchange(ref pipeline, created, null);
-        if (existing is not null)
-        {
-            created.Dispose();
-            return existing;
-        }
-
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            // Disposal may have finished completing the other signals before this one existed, or may be about to complete this one too.
-            Exception? ignored = null;
-            CompleteAndDispose(created, ref ignored);
-        }
-
-        return created;
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Signal<TMessage> EnsureStreamPipeline<TMessage>(ref Signal<TMessage>? pipeline) =>
+        Volatile.Read(ref pipeline) ?? CreateStreamPipeline(ref pipeline);
 
     /// <summary>Creates the items mirror and its read-only view.</summary>
     /// <returns>The view.</returns>
@@ -631,85 +687,19 @@ public partial class ReactiveList<T>
         return Interlocked.CompareExchange(ref _itemsRemoved, created, null) ?? created;
     }
 
-    /// <summary>Creates a history mirror from the last recorded change.</summary>
-    /// <param name="field">The field that holds the mirror.</param>
-    /// <param name="kind">Which history the mirror shows.</param>
-    /// <returns>The mirror.</returns>
-    private RangeObservableCollection<T> EnsureHistoryMirror(ref RangeObservableCollection<T>? field, HistoryKind kind)
-    {
-        lock (SynchronizationLock)
-        {
-            var mirror = Volatile.Read(ref field);
-            if (mirror is not null)
-            {
-                return mirror;
-            }
-
-            mirror = new() { AppliedSequence = _version };
-            var recorded = kind == HistoryKind.Changed ? _historyChanged.ToChange() : _historyAddedRemoved.ToChange();
-            mirror.ReplaceAll(HistoryItems(in recorded, kind));
-            Volatile.Write(ref field, mirror);
-            return mirror;
-        }
-    }
-
     /// <summary>Gets the current-items signal, creating it from a snapshot on first use.</summary>
     /// <returns>The signal.</returns>
-    private BehaviorSignal<IEnumerable<T>> EnsureCurrentSignal()
-    {
-        var existing = Volatile.Read(ref _currentItems);
-        if (existing is not null)
-        {
-            return existing;
-        }
-
-        lock (SynchronizationLock)
-        {
-            existing = Volatile.Read(ref _currentItems);
-            if (existing is not null)
-            {
-                return existing;
-            }
-
-            existing = new(SnapshotLocked());
-            if (Volatile.Read(ref _disposed) != 0)
-            {
-                existing.OnCompleted();
-            }
-
-            Volatile.Write(ref _currentStale, false);
-            Volatile.Write(ref _currentItems, existing);
-            return existing;
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private BehaviorSignal<IEnumerable<T>> EnsureCurrentSignal() => Volatile.Read(ref _currentItems) ?? CreateCurrentSignal();
 
     /// <summary>Queues a fresh snapshot for the current-items signal when mutations happened while nobody listened.</summary>
     private void RefreshCurrentIfStale()
     {
         // Pairs with the barrier in EmitCurrentItems: the new observer is visible to the publisher before this thread reads the flag.
         Thread.MemoryBarrier();
-        if (!Volatile.Read(ref _currentStale) || IsDisposed)
+        if (Volatile.Read(ref _currentStale) && !IsDisposed)
         {
-            return;
-        }
-
-        ListChange<T> change;
-        bool owner;
-        lock (SynchronizationLock)
-        {
-            if (!_currentStale || IsDisposed)
-            {
-                return;
-            }
-
-            _currentStale = false;
-            change = new(ListChangeKind.Refresh, _version, default, default, null, null, -1, -1, SnapshotLocked());
-            owner = BeginDrainOrQueue(in change);
-        }
-
-        if (owner)
-        {
-            Drain(in change);
+            QueueStaleRefresh();
         }
     }
 

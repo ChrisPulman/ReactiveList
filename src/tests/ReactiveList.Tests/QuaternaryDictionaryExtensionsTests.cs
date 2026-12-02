@@ -226,6 +226,26 @@ public sealed class QuaternaryDictionaryExtensionsTests
         await Assert.That(view.Items.Count).IsEqualTo(SecondEntryKey);
     }
 
+    /// <summary>Verifies that CreateViewBySecondaryIndex with multiple keys drops an entry that is removed from the dictionary.</summary>
+    /// <returns>A task representing the asynchronous test operation.</returns>
+    [Test]
+    public async Task CreateViewBySecondaryIndex_WithMultipleKeys_ShouldUpdateOnRemove()
+    {
+        using var dict = new QuaternaryDictionary<int, TestPerson>();
+        dict.AddValueIndex(CityIndexName, static p => p.City);
+        dict.Add(1, new(AliceName, "NYC"));
+        dict.Add(SecondEntryKey, new("Bob", "LA"));
+
+        using var view = dict.CreateViewBySecondaryIndex(CityIndexName, ["NYC", "LA"], Sequencer.Default, throttleMs: 50);
+
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 1,
+            () => _ = dict.Remove(SecondEntryKey));
+
+        await Assert.That(view.Items).DoesNotContain(static kvp => kvp.Key == SecondEntryKey);
+    }
+
     /// <summary>Verifies that a stream filter with no keys, or for an entry without a value, matches nothing.</summary>
     /// <returns>A task representing the asynchronous test operation.</returns>
     [Test]

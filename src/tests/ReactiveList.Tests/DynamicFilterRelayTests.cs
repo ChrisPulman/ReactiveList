@@ -97,7 +97,7 @@ public class DynamicFilterRelayTests
         completing.Connect(completingStream, new ManualObservable<Func<int, bool>>());
 
         completingStream.Observers[0].OnCompleted();
-        completingStream.Observers[0].OnCompleted();
+        completing.Complete();
 
         RecordingObserver failedObserver = new();
         DynamicFilterSubscription<int> failing = new(failedObserver);
@@ -105,7 +105,7 @@ public class DynamicFilterRelayTests
         failing.Connect(failingStream, new ManualObservable<Func<int, bool>>());
 
         failingStream.Observers[0].OnError(new InvalidOperationException());
-        failingStream.Observers[0].OnError(new ArgumentException());
+        failing.Fail(new ArgumentException());
 
         await Assert.That(completedObserver.Completions).IsEqualTo(1);
         await Assert.That(failedObserver.Error).IsTypeOf<InvalidOperationException>();
