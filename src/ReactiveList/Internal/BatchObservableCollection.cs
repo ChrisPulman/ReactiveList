@@ -140,16 +140,8 @@ internal sealed class BatchObservableCollection<T> : ObservableCollection<T>
     /// <param name="items">The initial contents.</param>
     internal void Populate(ICollection<T> items)
     {
-        if (Items is List<T> storage)
-        {
-            storage.AddRange(items);
-            return;
-        }
-
-        foreach (var item in items)
-        {
-            Items.Add(item);
-        }
+        // Both constructors leave the base class its default list storage.
+        ((List<T>)Items).AddRange(items);
     }
 
     /// <summary>Appends an item without raising any event, for an owner that has not handed the collection to anyone yet.</summary>
