@@ -137,19 +137,16 @@ public partial class ReactiveList<T>
             return;
         }
 
-        ThrowMutationRejected();
+        throw MutationRejection();
     }
 
-    /// <summary>Throws the exception for a mutation that is not allowed right now.</summary>
-    /// <exception cref="ObjectDisposedException">Thrown when the list is disposed.</exception>
-    /// <exception cref="InvalidOperationException">Thrown when called from a callback that runs under the list lock.</exception>
+    /// <summary>Creates the exception for a mutation that is not allowed right now.</summary>
+    /// <returns>An <see cref="ObjectDisposedException"/> when disposed; otherwise an <see cref="InvalidOperationException"/> for a call from a lock-held callback.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void ThrowMutationRejected()
-    {
-        ObjectDisposedExceptionHelper.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-        throw new InvalidOperationException("The list cannot be modified from inside its own Edit action or RemoveMany predicate.");
-    }
+    private Exception MutationRejection() =>
+        Volatile.Read(ref _disposed) != 0
+            ? new ObjectDisposedException(GetType().FullName)
+            : new InvalidOperationException("The list cannot be modified from inside its own Edit action or RemoveMany predicate.");
 
     /// <summary>Gets the shared immutable copy of the contents, creating it when a mutation invalidated it.</summary>
     /// <returns>The snapshot; callers must not modify it.</returns>

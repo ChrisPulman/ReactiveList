@@ -65,7 +65,7 @@ internal static class QuaternaryEvents
     internal static QuaternarySubscription<TItem, TValue, TPayload> Attach<TItem, TValue, TPayload>(
         QuaternaryState<TItem, TValue> state,
         IObserver<TPayload> observer,
-        Signal<TPayload> pipeline)
+        IObservable<TPayload> pipeline)
         where TItem : notnull
     {
         var subscription = new QuaternarySubscription<TItem, TValue, TPayload>(state, observer);
@@ -105,12 +105,8 @@ internal static class QuaternaryEvents
     internal static void AddCollectionChangedHandler<TItem, TValue>(QuaternaryState<TItem, TValue> state, object owner, NotifyCollectionChangedEventHandler? value)
         where TItem : notnull
     {
-        if (value is null || Volatile.Read(ref state.Disposed) != 0)
-        {
-            return;
-        }
-
-        if (!EnsureEventProcessorStarted(state))
+        // The processor can already be running when the collection is disposed, so the disposed flag is checked after starting it.
+        if (value is null || !EnsureEventProcessorStarted(state) || Volatile.Read(ref state.Disposed) != 0)
         {
             return;
         }
@@ -149,6 +145,22 @@ internal static class QuaternaryEvents
             }
 
             current = original;
+        }
+    }
+
+    /// <summary>Delivers one queued notification to the stream observers.</summary>
+    /// <typeparam name="TPayload">The element type of the pipeline.</typeparam>
+    /// <param name="pipeline">The signal feeding the observers.</param>
+    /// <param name="notification">The notification to deliver.</param>
+    internal static void DeliverToObservers<TPayload>(Signal<TPayload> pipeline, TPayload notification)
+    {
+        try
+        {
+            pipeline.OnNext(notification);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Observers are wrapped so they cannot throw here; this guards the pipeline itself.
         }
     }
 
@@ -263,22 +275,6 @@ internal static class QuaternaryEvents
         pipeline.Dispose();
         versionedPipeline.OnCompleted();
         versionedPipeline.Dispose();
-    }
-
-    /// <summary>Delivers one queued notification to the stream observers.</summary>
-    /// <typeparam name="TPayload">The element type of the pipeline.</typeparam>
-    /// <param name="pipeline">The signal feeding the observers.</param>
-    /// <param name="notification">The notification to deliver.</param>
-    private static void DeliverToObservers<TPayload>(Signal<TPayload> pipeline, TPayload notification)
-    {
-        try
-        {
-            pipeline.OnNext(notification);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // Observers are wrapped so they cannot throw here; this guards the pipeline itself.
-        }
     }
 
     /// <summary>Raises the CollectionChanged event using legacy INotifyCollectionChanged semantics.</summary>
