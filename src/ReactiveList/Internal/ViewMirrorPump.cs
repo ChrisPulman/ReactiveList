@@ -415,6 +415,12 @@ internal sealed class ViewMirrorPump<T> : IDisposable, IObserver<VersionedNotifi
             changed = true;
         }
 
+        // Owner work queued before one of the changes above is applied with it, so a listener never sees that change without it.
+        if (!IsStopped && _applyQueued?.Invoke() == true)
+        {
+            changed = true;
+        }
+
         Buffer.VerifyAtHead(sink);
         return changed;
     }

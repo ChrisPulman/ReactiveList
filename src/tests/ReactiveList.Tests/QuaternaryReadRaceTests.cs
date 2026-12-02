@@ -90,14 +90,14 @@ public sealed class QuaternaryReadRaceTests
         for (var r = 0; r < readers.Length; r++)
         {
             var read = ListReads[r];
-            readers[r] = Task.Run(() => ReadLoop(list, read, failures, stop.Token));
+            readers[r] = RunOnOwnThread(() => ReadLoop(list, read, failures, stop.Token));
         }
 
         var writers = new Task[WriterCount];
         for (var w = 0; w < writers.Length; w++)
         {
             var worker = w;
-            writers[w] = Task.Run(() => WriteList(list, worker));
+            writers[w] = RunOnOwnThread(() => WriteList(list, worker));
         }
 
         await Task.WhenAll(writers).WaitAsync(StressSettings.Timeout).ConfigureAwait(false);
@@ -119,14 +119,14 @@ public sealed class QuaternaryReadRaceTests
         for (var r = 0; r < readers.Length; r++)
         {
             var read = DictionaryReads[r];
-            readers[r] = Task.Run(() => ReadLoop(dictionary, read, failures, stop.Token));
+            readers[r] = RunOnOwnThread(() => ReadLoop(dictionary, read, failures, stop.Token));
         }
 
         var writers = new Task[WriterCount];
         for (var w = 0; w < writers.Length; w++)
         {
             var worker = w;
-            writers[w] = Task.Run(() => WriteDictionary(dictionary, worker));
+            writers[w] = RunOnOwnThread(() => WriteDictionary(dictionary, worker));
         }
 
         await Task.WhenAll(writers).WaitAsync(StressSettings.Timeout).ConfigureAwait(false);
@@ -251,6 +251,13 @@ public sealed class QuaternaryReadRaceTests
             }
         }
     }
+
+    /// <summary>Runs a loop on a thread of its own, so spinning readers cannot keep the writers waiting for a pool thread.</summary>
+    /// <param name="loop">The loop.</param>
+    /// <returns>A task that completes when the loop returns.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Task RunOnOwnThread(Action loop) =>
+        Task.Factory.StartNew(loop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
     /// <summary>Runs a read path against a list until cancelled.</summary>
     /// <param name="list">The list to read.</param>
