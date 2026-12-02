@@ -136,9 +136,11 @@ public class ReactiveViewFuzzTests
                 }
 
                 list.Add(ViewFuzzSupport.Sentinel);
-                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
 
+                // The view changes on its scheduler thread, so wait for every item, not only the last one written.
                 var expected = ViewFuzzSupport.Sorted(list.Where(ViewFuzzSupport.Passes));
+                await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Sorted(view.Items).SequenceEqual(expected));
+
                 await Assert.That(ViewFuzzSupport.Sorted(view.Items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
             },
             iter: ThrottledIterations,
