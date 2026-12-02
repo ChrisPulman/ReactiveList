@@ -103,6 +103,8 @@
     <Compile Include="..\ReactiveList.Tests\ListMultisetDifferenceTests.cs" Link="Shared\ListMultisetDifferenceTests.cs" />
     <Compile Include="..\ReactiveList.Tests\MirrorRemovalTests.cs" Link="Shared\MirrorRemovalTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternarySubscriptionTests.cs" Link="Shared\QuaternarySubscriptionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListNonGenericContractTests.cs" Link="Shared\ReactiveListNonGenericContractTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryContractTests.cs" Link="Shared\QuaternaryDictionaryContractTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListObserverFailureTests.cs" Link="Shared\ReactiveListObserverFailureTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListRetentionTests.cs" Link="Shared\ReactiveListRetentionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListStreamReplayFuzzTests.cs" Link="Shared\ReactiveListStreamReplayFuzzTests.cs" />

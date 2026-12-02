@@ -402,7 +402,7 @@ public static class QuaternaryExtensions
     /// <param name="item">The candidate entry.</param>
     /// <param name="request">The secondary-index filter request.</param>
     /// <returns><see langword="true"/> when the entry matches at least one requested key; otherwise, <see langword="false"/>.</returns>
-    private static bool MatchesAnyDictionaryKey<TKey, TValue, TIndexKey>(
+    internal static bool MatchesAnyDictionaryKey<TKey, TValue, TIndexKey>(
         KeyValuePair<TKey, TValue> item,
         SecondaryIndexFilterRequest<QuaternaryDictionary<TKey, TValue>, TIndexKey> request)
         where TKey : notnull
@@ -430,7 +430,7 @@ public static class QuaternaryExtensions
     /// <param name="item">The candidate item.</param>
     /// <param name="request">The secondary-index filter request.</param>
     /// <returns><see langword="true"/> when the item matches at least one requested key; otherwise, <see langword="false"/>.</returns>
-    private static bool MatchesAnyListKey<T, TIndexKey>(
+    internal static bool MatchesAnyListKey<T, TIndexKey>(
         T item,
         SecondaryIndexFilterRequest<QuaternaryList<T>, TIndexKey> request)
         where T : notnull
