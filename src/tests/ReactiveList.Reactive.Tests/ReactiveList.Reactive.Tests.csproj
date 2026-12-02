@@ -98,6 +98,8 @@
     <Compile Include="..\ReactiveList.Tests\Reactive2DListForwardingTests.cs" Link="Shared\Reactive2DListForwardingTests.cs" />
     <Compile Include="..\ReactiveList.Tests\Reactive2DListSurfaceTests.cs" Link="Shared\Reactive2DListSurfaceTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ItemComparisonTests.cs" Link="Shared\ItemComparisonTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\DrainStateTests.cs" Link="Shared\DrainStateTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListObserverFailureTests.cs" Link="Shared\ReactiveListObserverFailureTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListRetentionTests.cs" Link="Shared\ReactiveListRetentionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListStreamReplayFuzzTests.cs" Link="Shared\ReactiveListStreamReplayFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListAutoRefreshTests.cs" Link="Shared\ReactiveListAutoRefreshTests.cs" />
