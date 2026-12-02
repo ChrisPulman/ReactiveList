@@ -105,6 +105,11 @@
     <Compile Include="..\ReactiveList.Tests\QuaternarySubscriptionTests.cs" Link="Shared\QuaternarySubscriptionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListNonGenericContractTests.cs" Link="Shared\ReactiveListNonGenericContractTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryContractTests.cs" Link="Shared\QuaternaryDictionaryContractTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SnapshotEnumeratorTests.cs" Link="Shared\SnapshotEnumeratorTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\InternalValueEqualityTests.cs" Link="Shared\InternalValueEqualityTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\RangeObservableCollectionTests.cs" Link="Shared\RangeObservableCollectionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDeferralsTests.cs" Link="Shared\QuaternaryDeferralsTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ObservableFromEventPatternTests.cs" Link="Shared\ObservableFromEventPatternTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListObserverFailureTests.cs" Link="Shared\ReactiveListObserverFailureTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListRetentionTests.cs" Link="Shared\ReactiveListRetentionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListStreamReplayFuzzTests.cs" Link="Shared\ReactiveListStreamReplayFuzzTests.cs" />
