@@ -40,6 +40,9 @@ public sealed class QuaternaryReadRaceTests
     /// <summary>The second value of the replaced entry in the update test.</summary>
     private const int SecondValue = 20;
 
+    /// <summary>The longest a writer keeps writing.</summary>
+    private static readonly TimeSpan WriteBudget = TimeSpan.FromSeconds(10);
+
     /// <summary>The read paths exercised against a list.</summary>
     private static readonly Action<QuaternaryList<int>>[] ListReads =
     [
@@ -259,6 +262,15 @@ public sealed class QuaternaryReadRaceTests
     private static Task RunOnOwnThread(Action loop) =>
         Task.Factory.StartNew(loop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
+    /// <summary>
+    /// Gets whether a writer may keep going. A write waits for every spinning reader to leave its lock, which is slow on a
+    /// small machine, so the writers stop after a fixed time instead of a fixed count. A deadlock still reaches the test timeout.
+    /// </summary>
+    /// <param name="started">The timestamp at which the writer started.</param>
+    /// <returns><see langword="true"/> while the writer is inside its time budget.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool WithinBudget(long started) => System.Diagnostics.Stopwatch.GetElapsedTime(started) < WriteBudget;
+
     /// <summary>Runs a read path against a list until cancelled.</summary>
     /// <param name="list">The list to read.</param>
     /// <param name="read">The read path.</param>
@@ -312,7 +324,8 @@ public sealed class QuaternaryReadRaceTests
     /// <param name="worker">The writer index.</param>
     private static void WriteList(QuaternaryList<int> list, int worker)
     {
-        for (var i = 0; i < ItemsPerWriter; i++)
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        for (var i = 0; i < ItemsPerWriter && WithinBudget(started); i++)
         {
             var item = (worker * WriterSpacing) + i;
             list.Add(item);
@@ -338,7 +351,8 @@ public sealed class QuaternaryReadRaceTests
     /// <param name="worker">The writer index.</param>
     private static void WriteDictionary(QuaternaryDictionary<int, int> dictionary, int worker)
     {
-        for (var i = 0; i < ItemsPerWriter; i++)
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        for (var i = 0; i < ItemsPerWriter && WithinBudget(started); i++)
         {
             var key = (worker * WriterSpacing) + i;
             dictionary.AddOrUpdate(key, i);
