@@ -84,6 +84,20 @@ public class QuaternarySubscriptionTests
         await Assert.That(Volatile.Read(ref state.SubscriberCount)).IsEqualTo(0);
     }
 
+    /// <summary>A pipeline that reports disposal while the collection is disposed completes the observer instead of failing.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Attach_PipelineDisposedWithTheCollection_CompletesTheObserver()
+    {
+        var state = CreateState();
+        _ = Interlocked.Exchange(ref state.Disposed, 1);
+        ScriptedObserver observer = new();
+
+        _ = QuaternaryEvents.Attach(state, observer, new DisposedPipeline());
+
+        await Assert.That(observer.Completions).IsEqualTo(1);
+    }
+
     /// <summary>A throwing subscriber of the pipeline does not escape delivery.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
@@ -129,6 +143,14 @@ public class QuaternarySubscriptionTests
     /// <returns>The state.</returns>
     private static QuaternaryState<int, int> CreateState() => new([], [], [], null, "test");
 
+    /// <summary>A pipeline that reports it was disposed when it is subscribed.</summary>
+    private sealed class DisposedPipeline : IObservable<int>
+    {
+        /// <inheritdoc/>
+        /// <exception cref="ObjectDisposedException">Always thrown.</exception>
+        public IDisposable Subscribe(IObserver<int> observer) => throw new ObjectDisposedException(nameof(DisposedPipeline));
+    }
+
     /// <summary>A pipeline whose subscription always fails.</summary>
     private sealed class FailingPipeline : IObservable<int>
     {
@@ -148,10 +170,14 @@ public class QuaternarySubscriptionTests
         /// <summary>Gets the received error.</summary>
         public Exception? Error { get; private set; }
 
+        /// <summary>Gets the number of completions received.</summary>
+        public int Completions { get; private set; }
+
         /// <inheritdoc/>
         /// <exception cref="InvalidOperationException">Thrown when configured to fail on completion.</exception>
         public void OnCompleted()
         {
+            Completions++;
             if (throwOnEnd)
             {
                 throw new InvalidOperationException();

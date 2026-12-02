@@ -101,6 +101,21 @@ public class ReactiveListConcurrentCreationTests
         await Assert.That(second).IsSameReferenceAs(first);
     }
 
+    /// <summary>A current-items signal created after the list was disposed is already completed.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task CreateCurrentSignal_ListDisposed_ReturnsACompletedSignal()
+    {
+        ReactiveList<int> list = [Value];
+        list.Dispose();
+        var completed = false;
+
+        var signal = list.CreateCurrentSignal();
+        using var subscription = signal.Subscribe(static _ => { }, static _ => { }, () => completed = true);
+
+        await Assert.That(completed).IsTrue();
+    }
+
     /// <summary>A history mirror another thread created first is returned.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
