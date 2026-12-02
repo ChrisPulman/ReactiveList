@@ -63,7 +63,7 @@ NuGet brings in the matching runtime dependency for you:
 - `ReactiveList` references `ReactiveUI.Primitives`.
 - `ReactiveList.Reactive` references `ReactiveUI.Primitives.Reactive` and `System.Reactive`.
 
-Upgrading from an older version? See the [migration guide](docs/migration-v6-to-v7.md).
+Upgrading from an older version? See the [migration guide](https://github.com/reactiveui/ReactiveList/blob/main/docs/migration-v6-to-v7.md).
 
 ## Package selection
 
