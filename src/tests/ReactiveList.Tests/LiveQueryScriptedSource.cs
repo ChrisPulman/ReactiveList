@@ -36,7 +36,8 @@ internal sealed class LiveQueryScriptedSource<T> : IReactiveSource<T>
     public bool IsDisposed { get; private set; }
 
     /// <inheritdoc/>
-    public long Version { get; private set; }
+    /// <remarks>The version never changes, so every notification a test publishes counts as newer than any copy of the source.</remarks>
+    public long Version => 0;
 
     /// <inheritdoc/>
     public IObservable<CacheNotify<T>> Stream => Signal.Create<CacheNotify<T>>(Subscribe);
@@ -67,17 +68,18 @@ internal sealed class LiveQueryScriptedSource<T> : IReactiveSource<T>
     internal void Add(T item)
     {
         _items.Add(item);
-        Version++;
         _stream.OnNext(new(CacheAction.Added, item));
     }
 
+    /// <summary>Adds an item without announcing it, so a test can make the source differ from what its notifications imply.</summary>
+    /// <param name="item">The item.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void AddWithoutNotification(T item) => _items.Add(item);
+
     /// <summary>Publishes a notification without changing the items.</summary>
     /// <param name="notification">The notification.</param>
-    internal void Emit(CacheNotify<T> notification)
-    {
-        Version++;
-        _stream.OnNext(notification);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Emit(CacheNotify<T> notification) => _stream.OnNext(notification);
 
     /// <summary>Fails the stream.</summary>
     /// <param name="error">The failure.</param>

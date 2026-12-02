@@ -208,6 +208,52 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
         _flat.Dispose();
     }
 
+    /// <summary>Rebuilds the groups from the query output, keeping the groups of keys that persist.</summary>
+    internal void Regroup()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        var items = _flat.Storage.CopySnapshot();
+        var buckets = new Dictionary<TKey, List<T>>();
+        _keys.Clear();
+        for (var i = 0; i < items.Length; i++)
+        {
+            var key = _keySelector(items[i]);
+            _keys.Add(key);
+            DictionaryCompat.GetOrAdd(buckets, key).Add(_elementSelector(items[i]));
+        }
+
+        for (var i = _ordered.Count - 1; i >= 0; i--)
+        {
+            if (!buckets.ContainsKey(_ordered[i].Group.Key))
+            {
+                RemoveGroup(_ordered[i]);
+            }
+        }
+
+        foreach (var pair in buckets)
+        {
+            if (_slots.TryGetValue(pair.Key, out var slot))
+            {
+                slot.Members.ReconcileTo(pair.Value);
+                continue;
+            }
+
+            BatchObservableCollection<T> members = new(synchronizeReads: true);
+            for (var i = 0; i < pair.Value.Count; i++)
+            {
+                members.Add(pair.Value[i]);
+            }
+
+            AddGroup(pair.Key, members);
+        }
+
+        ReorderGroups();
+    }
+
     /// <summary>Passes one change of the query output to the serializer.</summary>
     /// <param name="sender">The output collection.</param>
     /// <param name="e">The change.</param>
@@ -239,80 +285,66 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
     /// <summary>Applies a change of one position or a few positions to the groups it affects.</summary>
     /// <param name="e">The change.</param>
     /// <returns><see langword="false"/> when the change names positions the groups do not hold, so they must be rebuilt.</returns>
-    private bool TryApply(NotifyCollectionChangedEventArgs e) =>
-        e.Action switch
-        {
-            NotifyCollectionChangedAction.Add => TryApplyAdd(e),
-            NotifyCollectionChangedAction.Remove => TryApplyRemove(e),
-            NotifyCollectionChangedAction.Replace => TryApplyReplace(e),
-            NotifyCollectionChangedAction.Move => TryApplyMove(e),
-            _ => false
-        };
-
-    /// <summary>Applies items that were added to the output.</summary>
-    /// <param name="e">The change.</param>
-    /// <returns><see langword="false"/> when the positions do not fit the groups.</returns>
-    private bool TryApplyAdd(NotifyCollectionChangedEventArgs e)
+    private bool TryApply(NotifyCollectionChangedEventArgs e)
     {
-        if (e.NewItems is not { } added || e.NewStartingIndex < 0 || e.NewStartingIndex > _keys.Count)
+        if (!LiveGroupChanges.Fits(e, _keys.Count))
         {
             return false;
         }
 
+        // Fits has checked that the change carries the items and positions each branch reads.
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+            {
+                ApplyAdd(e.NewItems!, e.NewStartingIndex);
+                break;
+            }
+
+            case NotifyCollectionChangedAction.Remove:
+            {
+                ApplyRemove(e.OldItems!.Count, e.OldStartingIndex);
+                break;
+            }
+
+            case NotifyCollectionChangedAction.Replace:
+            {
+                Replace(e.NewStartingIndex, (TIn)e.NewItems![0]!);
+                break;
+            }
+
+            default:
+            {
+                var element = RemoveAt(e.OldStartingIndex, out var key);
+                Insert(e.NewStartingIndex, key, element);
+                break;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Applies items that were added to the output.</summary>
+    /// <param name="added">The new items.</param>
+    /// <param name="start">The output position of the first one.</param>
+    private void ApplyAdd(IList added, int start)
+    {
         for (var i = 0; i < added.Count; i++)
         {
             var item = (TIn)added[i]!;
-            Insert(e.NewStartingIndex + i, _keySelector(item), _elementSelector(item));
+            Insert(start + i, _keySelector(item), _elementSelector(item));
         }
-
-        return true;
     }
 
     /// <summary>Applies items that were removed from the output.</summary>
-    /// <param name="e">The change.</param>
-    /// <returns><see langword="false"/> when the positions do not fit the groups.</returns>
-    private bool TryApplyRemove(NotifyCollectionChangedEventArgs e)
+    /// <param name="count">The number of items removed.</param>
+    /// <param name="start">The output position of the first one.</param>
+    private void ApplyRemove(int count, int start)
     {
-        if (e.OldItems is not { } removed || e.OldStartingIndex < 0 || e.OldStartingIndex + removed.Count > _keys.Count)
+        for (var i = count - 1; i >= 0; i--)
         {
-            return false;
+            _ = RemoveAt(start + i, out _);
         }
-
-        for (var i = removed.Count - 1; i >= 0; i--)
-        {
-            _ = RemoveAt(e.OldStartingIndex + i, out _);
-        }
-
-        return true;
-    }
-
-    /// <summary>Applies an item that replaced another in the output.</summary>
-    /// <param name="e">The change.</param>
-    /// <returns><see langword="false"/> when the position does not fit the groups.</returns>
-    private bool TryApplyReplace(NotifyCollectionChangedEventArgs e)
-    {
-        if (e.NewItems is not { Count: 1 } replaced || (uint)e.NewStartingIndex >= (uint)_keys.Count)
-        {
-            return false;
-        }
-
-        Replace(e.NewStartingIndex, (TIn)replaced[0]!);
-        return true;
-    }
-
-    /// <summary>Applies an item that moved within the output.</summary>
-    /// <param name="e">The change.</param>
-    /// <returns><see langword="false"/> when the positions do not fit the groups.</returns>
-    private bool TryApplyMove(NotifyCollectionChangedEventArgs e)
-    {
-        if ((uint)e.OldStartingIndex >= (uint)_keys.Count || (uint)e.NewStartingIndex >= (uint)_keys.Count)
-        {
-            return false;
-        }
-
-        var element = RemoveAt(e.OldStartingIndex, out var key);
-        Insert(e.NewStartingIndex, key, element);
-        return true;
     }
 
     /// <summary>Counts the items before an index that have a key.</summary>
@@ -461,11 +493,7 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
                 from++;
             }
 
-            if (from == _ordered.Count)
-            {
-                return;
-            }
-
+            // Every key of the output has a group, and the groups before this one already hold the keys that occur earlier, so the search succeeds.
             var slot = _ordered[from];
             lock (_readGate)
             {
@@ -475,51 +503,5 @@ internal sealed class LiveFusedGroupCore<TKey, TIn, T> : ILiveGroupCore<TKey, T>
 
             _groupCollection.Move(from, i);
         }
-    }
-
-    /// <summary>Rebuilds the groups from the query output, keeping the groups of keys that persist.</summary>
-    private void Regroup()
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-
-        var items = _flat.Storage.CopySnapshot();
-        var buckets = new Dictionary<TKey, List<T>>();
-        _keys.Clear();
-        for (var i = 0; i < items.Length; i++)
-        {
-            var key = _keySelector(items[i]);
-            _keys.Add(key);
-            DictionaryCompat.GetOrAdd(buckets, key).Add(_elementSelector(items[i]));
-        }
-
-        for (var i = _ordered.Count - 1; i >= 0; i--)
-        {
-            if (!buckets.ContainsKey(_ordered[i].Group.Key))
-            {
-                RemoveGroup(_ordered[i]);
-            }
-        }
-
-        foreach (var pair in buckets)
-        {
-            if (_slots.TryGetValue(pair.Key, out var slot))
-            {
-                slot.Members.ReconcileTo(pair.Value);
-                continue;
-            }
-
-            BatchObservableCollection<T> members = new(synchronizeReads: true);
-            for (var i = 0; i < pair.Value.Count; i++)
-            {
-                members.Add(pair.Value[i]);
-            }
-
-            AddGroup(pair.Key, members);
-        }
-
-        ReorderGroups();
     }
 }

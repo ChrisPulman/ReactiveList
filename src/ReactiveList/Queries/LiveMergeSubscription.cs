@@ -110,6 +110,27 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         }
     }
 
+    /// <summary>Mirrors one change of the projection's entries into the subscriptions.</summary>
+    /// <param name="sender">The projection's collection.</param>
+    /// <param name="e">The change.</param>
+    internal void OnTargetChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        // Disposal closes the gate and waits for a change running on another thread, so no subscription is made or released after it returns.
+        if (!_gate.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            ApplyOwnedChange(e);
+        }
+        finally
+        {
+            _gate.Exit();
+        }
+    }
+
     /// <summary>Unsubscribes from the observable of an entry, once.</summary>
     /// <param name="entry">The entry.</param>
     private static void Detach(LiveEntry<TRaw, T> entry)
@@ -184,27 +205,6 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
         finally
         {
             _ = Interlocked.Exchange(ref _mirrorOwner, 0);
-        }
-    }
-
-    /// <summary>Mirrors one change of the projection's entries into the subscriptions.</summary>
-    /// <param name="sender">The projection's collection.</param>
-    /// <param name="e">The change.</param>
-    private void OnTargetChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        // Disposal closes the gate and waits for a change running on another thread, so no subscription is made or released after it returns.
-        if (!_gate.TryEnter())
-        {
-            return;
-        }
-
-        try
-        {
-            ApplyOwnedChange(e);
-        }
-        finally
-        {
-            _gate.Exit();
         }
     }
 

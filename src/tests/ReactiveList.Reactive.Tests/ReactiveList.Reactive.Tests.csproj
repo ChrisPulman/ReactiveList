@@ -142,6 +142,13 @@
     <Compile Include="..\ReactiveList.Tests\LiveQueryScriptedSource.cs" Link="Shared\LiveQueryScriptedSource.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveViewFacadeTests.cs" Link="Shared\LiveViewFacadeTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQuerySurfaceTests.cs" Link="Shared\LiveQuerySurfaceTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryActionObserver.cs" Link="Shared\LiveQueryActionObserver.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveTallySubscriptionTests.cs" Link="Shared\LiveTallySubscriptionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveMergeSubscriptionTests.cs" Link="Shared\LiveMergeSubscriptionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveChangeSerializerTests.cs" Link="Shared\LiveChangeSerializerTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveSequenceTests.cs" Link="Shared\LiveSequenceTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveFusedGroupCoreTests.cs" Link="Shared\LiveFusedGroupCoreTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveListEngineTests.cs" Link="Shared\LiveListEngineTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewCoverageTests.cs" Link="Shared\ViewCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ExtensionCoverageTests.cs" Link="Shared\ExtensionCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryExtensionsTests.cs" Link="Shared\QuaternaryExtensionsTests.cs" />
