@@ -58,4 +58,45 @@ public sealed class ViewDispatcherTests
 
         await Assert.That(drains).IsEqualTo(0);
     }
+
+    /// <summary>Verifies an immediate scheduler without a coalescing window drains on the calling thread.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Notify_ImmediateSchedulerWithoutWindow_DrainsOnTheCallingThread()
+    {
+        var drains = 0;
+        var dispatcher = new ViewDispatcher(ReactiveListScheduler.Immediate, TimeSpan.Zero, () => drains++);
+
+        dispatcher.Notify();
+
+        await Assert.That(drains).IsEqualTo(1);
+    }
+
+    /// <summary>Verifies an elapsed coalescing window schedules nothing once the dispatcher is disposed.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OnWindowElapsed_Disposed_SchedulesNothing()
+    {
+        var sequencer = new ControllableSequencer();
+        var dispatcher = new ViewDispatcher(sequencer, TimeSpan.Zero, static () => { });
+        dispatcher.Dispose();
+
+        dispatcher.OnWindowElapsed();
+
+        await Assert.That(sequencer.Requests).IsEqualTo(0);
+    }
+
+    /// <summary>Verifies a scheduled drain that runs after disposal does not drain.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Run_Disposed_DoesNotDrain()
+    {
+        var drains = 0;
+        var dispatcher = new ViewDispatcher(new ControllableSequencer(), TimeSpan.Zero, () => drains++);
+        dispatcher.Dispose();
+
+        dispatcher.Run();
+
+        await Assert.That(drains).IsEqualTo(0);
+    }
 }

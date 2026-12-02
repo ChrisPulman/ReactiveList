@@ -99,6 +99,29 @@ internal sealed class ViewDispatcher
         Interlocked.Exchange(ref _pending, null)?.Handle.Dispose();
     }
 
+    /// <summary>Hands the elapsed coalescing window to the view scheduler.</summary>
+    internal void OnWindowElapsed()
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        Track(Interlocked.Increment(ref _tickets), ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run ??= Run));
+    }
+
+    /// <summary>Clears the pending flag, then drains.</summary>
+    internal void Run()
+    {
+        _ = Interlocked.Exchange(ref _scheduled, 0);
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        _drain();
+    }
+
     /// <summary>Remembers the scheduled work so disposal can cancel it.</summary>
     /// <param name="ticket">The request number of the scheduled work.</param>
     /// <param name="handle">The handle of the scheduled work.</param>
@@ -135,28 +158,5 @@ internal sealed class ViewDispatcher
             current?.Handle.Dispose();
             return;
         }
-    }
-
-    /// <summary>Hands the elapsed coalescing window to the view scheduler.</summary>
-    private void OnWindowElapsed()
-    {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-
-        Track(Interlocked.Increment(ref _tickets), ReactiveListScheduler.Schedule(_scheduler, TimeSpan.Zero, _run ??= Run));
-    }
-
-    /// <summary>Clears the pending flag, then drains.</summary>
-    private void Run()
-    {
-        _ = Interlocked.Exchange(ref _scheduled, 0);
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-
-        _drain();
     }
 }
