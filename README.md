@@ -7,9 +7,13 @@
 **Fast, thread-safe observable collections and live views for .NET.**
 
 [![Build](https://img.shields.io/github/actions/workflow/status/reactiveui/ReactiveList/ci-build.yml?branch=main&label=build&logo=githubactions&logoColor=white)](https://github.com/reactiveui/ReactiveList/actions/workflows/ci-build.yml)
-[![NuGet](https://img.shields.io/nuget/v/ReactiveList?label=nuget&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/ReactiveList)
-[![Downloads](https://img.shields.io/nuget/dt/ReactiveList?label=downloads&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/ReactiveList)
 [![Coverage](https://img.shields.io/codecov/c/github/reactiveui/ReactiveList?label=coverage&logo=codecov&logoColor=white)](https://codecov.io/gh/reactiveui/ReactiveList)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/reactiveui/ReactiveList/codeql.yml?branch=main&label=codeql&logo=github&logoColor=white)](https://github.com/reactiveui/ReactiveList/actions/workflows/codeql.yml)
+[![Quality gate](https://img.shields.io/sonar/quality_gate/reactiveui_ReactiveList?server=https%3A%2F%2Fsonarcloud.io&label=quality%20gate&logo=sonarqubecloud&logoColor=white)](https://sonarcloud.io/summary/new_code?id=reactiveui_ReactiveList)
+[![OpenSSF Scorecard](https://img.shields.io/ossf-scorecard/github.com/reactiveui/ReactiveList?label=openssf%20scorecard&logo=securityscorecard&logoColor=white)](https://scorecard.dev/viewer/?uri=github.com/reactiveui/ReactiveList)
+[![NuGet](https://img.shields.io/nuget/v/ReactiveList?label=nuget&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/ReactiveList)
+[![NuGet Reactive](https://img.shields.io/nuget/v/ReactiveList.Reactive?label=nuget%20(reactive)&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/ReactiveList.Reactive)
+[![Downloads](https://img.shields.io/nuget/dt/ReactiveList?label=downloads&logo=nuget&logoColor=white&color=004880)](https://www.nuget.org/packages/ReactiveList)
 [![License](https://img.shields.io/github/license/reactiveui/ReactiveList?color=blue)](https://github.com/reactiveui/ReactiveList/blob/main/LICENSE)
 [![Discussions](https://img.shields.io/badge/discussions-ask%20a%20question-8A2BE2?logo=github&logoColor=white)](https://github.com/reactiveui/ReactiveList/discussions)
 
@@ -25,7 +29,6 @@ Supported targets: `net10.0`, `net11.0`, `net47`, `net471`, `net472`, `net48`, a
 
 - [Install](#install)
 - [Package selection](#package-selection)
-- [Migrating to v7.0](#migrating-to-v70)
 - [Quick start](#quick-start)
 - [Using R3](#using-r3)
 - [Core concepts](#core-concepts)
@@ -59,6 +62,8 @@ NuGet brings in the matching runtime dependency for you:
 
 - `ReactiveList` references `ReactiveUI.Primitives`.
 - `ReactiveList.Reactive` references `ReactiveUI.Primitives.Reactive` and `System.Reactive`.
+
+Upgrading from an older version? See the [migration guide](docs/migration-v6-to-v7.md).
 
 ## Package selection
 
@@ -106,36 +111,6 @@ The `ReactiveList.Reactive` package uses the same layout under `ReactiveList.Rea
 | `ReactiveList.Core` | Notification types and helpers: `CacheNotify<T>`, `CacheAction`, `Change<T>`, `ChangeSet<T>`, `PooledBatch<T>`, `ReactiveGroup<TKey, T>`, `SecondaryIndex<T, TKey>` and `CacheNotifyExtensions`. |
 | `ReactiveList.Views` | The view types, such as `FilteredReactiveView<T>`, `SortedReactiveView<T>` and `GroupedReactiveView<T, TKey>`. |
 | `ReactiveList.Queries` | Live queries: the `Live` property, `LiveQuery<T>`, `LiveView<T>` and `LiveGroupView<TKey, T>`. |
-
-## Migrating to v7.0
-
-Version 7.0 adopts ReactiveUI namespace standards and targets `.NET 10`, `.NET 11`, and `.NET Framework 4.7` to `4.8.1`. The NuGet package names stay `ReactiveList` and `ReactiveList.Reactive`.
-
-1. Update your `using` directives to the new root namespaces:
-
-| Package | v5 / v6 namespace | v7 namespace |
-| --- | --- | --- |
-| `ReactiveList` | `CP.Primitives` | `ReactiveList` |
-| `ReactiveList` | `CP.Primitives.Collections` | `ReactiveList.Collections` |
-| `ReactiveList` | `CP.Primitives.Core` | `ReactiveList.Core` |
-| `ReactiveList` | `CP.Primitives.Views` | `ReactiveList.Views` |
-| `ReactiveList.Reactive` | `CP.Reactive` | `ReactiveList.Reactive` |
-| `ReactiveList.Reactive` | `CP.Reactive.Collections` | `ReactiveList.Reactive.Collections` |
-| `ReactiveList.Reactive` | `CP.Reactive.Core` | `ReactiveList.Reactive.Core` |
-| `ReactiveList.Reactive` | `CP.Reactive.Views` | `ReactiveList.Reactive.Views` |
-
-2. Rebuild your project before changing any logic. Almost every upgrade error is a namespace import.
-3. Keep `ReactiveList` and `ReactiveList.Reactive` in separate assemblies when possible. Referencing both in one file puts two `Subscribe` extension methods in scope.
-
-Version 7.0 also changes some types and behaviour:
-
-- **Sealed classes:** every library class is sealed, so you can no longer derive from a collection or view. Wrap one in your own type instead.
-- **No shared base class:** the abstract base class of the quaternary collections is gone. Code that used it should use `QuaternaryList<T>`, `QuaternaryDictionary<TKey, TValue>` or their interfaces.
-- **`Reactive2DList<T>`:** it no longer derives from `ReactiveList<ReactiveList<T>>`. It implements `IReactiveList<ReactiveList<T>>`, so pass it through that interface.
-- **Filtered view order:** a filtered view always lists items in source order. An item that starts to match after an update goes to its source position, not to the end.
-- **Parameter names:** some parameter names changed to match their interfaces. This affects only calls that use named arguments.
-
-New in 7.0: [live queries](#live-queries), [deferred notifications](#deferring-notifications), [versioned snapshots](#versioned-snapshots) and the view [`BatchResetLimit`](#batch-reset-limit).
 
 ## Quick start
 
