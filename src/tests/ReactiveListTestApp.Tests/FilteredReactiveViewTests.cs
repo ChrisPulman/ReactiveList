@@ -124,6 +124,7 @@ public sealed class FilteredReactiveViewTests
         scheduler.RunAll();
 
         await Assert.That(view.Count).IsEqualTo(ParityDivisor);
+
         // The source ends as 6, 5, 4, so the view lists 6 before 4.
         await Assert.That(view[0]).IsEqualTo(SixthItem);
         await Assert.That(view[1]).IsEqualTo(FourthItem);
