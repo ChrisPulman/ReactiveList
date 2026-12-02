@@ -2,6 +2,12 @@
 // ReactiveUI and Contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#if REACTIVELIST_REACTIVE
+using InternalObservable = ReactiveList.Reactive.Internal.Observable;
+#else
+using InternalObservable = ReactiveList.Internal.Observable;
+#endif
+
 namespace ReactiveList.Tests;
 
 /// <summary>Checks that the internal <c>FromEventPattern</c> adapts a property-changed event.</summary>
@@ -14,7 +20,7 @@ public class ObservableFromEventPatternTests
     {
         PropertySource source = new();
         List<string> names = [];
-        var subscription = Observable
+        var subscription = InternalObservable
             .FromEventPattern<PropertyChangedEventHandler, PropertyChangedEventArgs>(
                 handler => source.PropertyChanged += handler,
                 handler => source.PropertyChanged -= handler)
