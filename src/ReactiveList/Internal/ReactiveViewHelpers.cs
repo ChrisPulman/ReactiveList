@@ -82,4 +82,55 @@ internal static class ReactiveViewHelpers
         propertySetter(items);
         return view;
     }
+
+    /// <summary>Creates the property-change signal of a view, or returns the one another thread installed first.</summary>
+    /// <param name="slot">The field that holds the signal.</param>
+    /// <param name="disposed">The disposal flag of the view, non-zero once disposed.</param>
+    /// <returns>The signal in the slot.</returns>
+    internal static Signal<PropertyChangedEventArgs> CreateSignal(ref Signal<PropertyChangedEventArgs>? slot, ref int disposed)
+    {
+        Signal<PropertyChangedEventArgs> created = new();
+        if (Interlocked.CompareExchange(ref slot, created, null) is { } existing)
+        {
+            created.Dispose();
+            return existing;
+        }
+
+        // A signal created after disposal is disposed at once, the way a signal that was disposed with the view behaves.
+        if (Volatile.Read(ref disposed) != 0)
+        {
+            created.Dispose();
+        }
+
+        return created;
+    }
+
+    /// <summary>Publishes a property change to the observers of a view, tolerating a disposal that races with the publication.</summary>
+    /// <param name="signal">The signal that has observers.</param>
+    /// <param name="gate">The gate that disposal closes; the publication runs inside it, so disposal waits for it.</param>
+    /// <param name="args">The change to publish.</param>
+    /// <param name="disposed">The disposal flag of the view, non-zero once disposed.</param>
+    internal static void PublishChange(Signal<PropertyChangedEventArgs> signal, DisposalGate gate, PropertyChangedEventArgs args, ref int disposed)
+    {
+        if (!gate.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            if (signal.HasObservers)
+            {
+                signal.OnNext(args);
+            }
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref disposed) != 0)
+        {
+            // The view was disposed while this drain was publishing, so nobody is listening any more.
+        }
+        finally
+        {
+            gate.Exit();
+        }
+    }
 }

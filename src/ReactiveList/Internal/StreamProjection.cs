@@ -417,23 +417,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
 
     /// <summary>Creates the property-change signal, or returns the one another thread created first.</summary>
     /// <returns>The signal.</returns>
-    private Signal<PropertyChangedEventArgs> CreatePropertyChanges()
-    {
-        Signal<PropertyChangedEventArgs> created = new();
-        if (Interlocked.CompareExchange(ref _propertyChanges, created, null) is { } existing)
-        {
-            created.Dispose();
-            return existing;
-        }
-
-        // A signal created after disposal is disposed at once, the way a signal that was disposed with the projection behaves.
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            created.Dispose();
-        }
-
-        return created;
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Signal<PropertyChangedEventArgs> CreatePropertyChanges() => ReactiveViewHelpers.CreateSignal(ref _propertyChanges, ref _disposed);
 
     /// <summary>Retains a notification and asks for a drain.</summary>
     /// <param name="notification">The notification.</param>
@@ -550,27 +535,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <returns><see langword="true"/> when one was available.</returns>
     private bool TryTake(out CacheNotify<TSource> notification)
     {
-        while (true)
+        while (TryDequeueRetained(out var next))
         {
-            PendingNotification<TSource> next;
-            if (Volatile.Read(ref _pendingCount) == 0)
-            {
-                notification = null!;
-                return false;
-            }
-
-            lock (_gate)
-            {
-                if (_pending is not { Count: > 0 } pending)
-                {
-                    notification = null!;
-                    return false;
-                }
-
-                next = pending.Dequeue();
-                Volatile.Write(ref _pendingCount, pending.Count);
-            }
-
             if (next.Version > _covered)
             {
                 notification = next.Notification;
@@ -580,6 +546,26 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
             // The last source copy already includes this change, but listeners still hear that the source changed.
             next.Notification.Batch?.Dispose();
             _droppedCovered = true;
+        }
+
+        notification = null!;
+        return false;
+    }
+
+    /// <summary>Takes the oldest retained notification, skipping the lock when none is retained.</summary>
+    /// <param name="next">The oldest retained notification.</param>
+    /// <returns><see langword="true"/> when one was taken.</returns>
+    private bool TryDequeueRetained(out PendingNotification<TSource> next)
+    {
+        if (Volatile.Read(ref _pendingCount) == 0)
+        {
+            next = default;
+            return false;
+        }
+
+        lock (_gate)
+        {
+            return PendingNotificationQueue.TryDequeue(_pending, ref _pendingCount, out next);
         }
     }
 
@@ -592,26 +578,7 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
         }
 
         // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
-        if (!_closeGate.TryEnter())
-        {
-            return;
-        }
-
-        try
-        {
-            if (signal.HasObservers)
-            {
-                signal.OnNext(_changedArgs);
-            }
-        }
-        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed) != 0)
-        {
-            // The view was disposed while this drain was publishing, so nobody is listening any more.
-        }
-        finally
-        {
-            _closeGate.Exit();
-        }
+        ReactiveViewHelpers.PublishChange(signal, _closeGate, _changedArgs, ref _disposed);
     }
 
     /// <summary>Applies every queued change, and stops quietly when a read of the source fails because the source was disposed.</summary>

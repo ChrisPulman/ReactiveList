@@ -295,26 +295,7 @@ internal sealed class ViewMirrorPump<T> : IDisposable, IObserver<VersionedNotifi
         }
 
         // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
-        if (!Gate.TryEnter())
-        {
-            return;
-        }
-
-        try
-        {
-            if (signal.HasObservers)
-            {
-                signal.OnNext(CountChangedArgs);
-            }
-        }
-        catch (ObjectDisposedException) when (IsDisposed)
-        {
-            // The view was disposed while this drain was publishing, so nobody is listening any more.
-        }
-        finally
-        {
-            Gate.Exit();
-        }
+        ReactiveViewHelpers.PublishChange(signal, Gate, CountChangedArgs, ref _disposed);
     }
 
     /// <summary>Remembers the source subscription, releasing it at once when the pump already stopped.</summary>
@@ -334,23 +315,8 @@ internal sealed class ViewMirrorPump<T> : IDisposable, IObserver<VersionedNotifi
 
     /// <summary>Creates the property-change signal, or returns the one another thread created first.</summary>
     /// <returns>The signal.</returns>
-    private Signal<PropertyChangedEventArgs> CreatePropertyChanges()
-    {
-        Signal<PropertyChangedEventArgs> created = new();
-        if (Interlocked.CompareExchange(ref _propertyChanges, created, null) is { } existing)
-        {
-            created.Dispose();
-            return existing;
-        }
-
-        // A signal created after disposal is disposed at once, the way a signal that was disposed with the pump behaves.
-        if (IsDisposed)
-        {
-            created.Dispose();
-        }
-
-        return created;
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Signal<PropertyChangedEventArgs> CreatePropertyChanges() => ReactiveViewHelpers.CreateSignal(ref _propertyChanges, ref _disposed);
 
     /// <summary>Asks for a drain, on the calling thread when the view applies changes immediately and otherwise on the view scheduler.</summary>
     private void Notify()
