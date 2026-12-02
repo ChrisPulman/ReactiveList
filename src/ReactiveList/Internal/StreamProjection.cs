@@ -333,6 +333,26 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
         }
     }
 
+    /// <summary>Creates the property-change signal, or returns the one another thread created first.</summary>
+    /// <returns>The signal.</returns>
+    internal Signal<PropertyChangedEventArgs> CreatePropertyChanges()
+    {
+        Signal<PropertyChangedEventArgs> created = new();
+        if (Interlocked.CompareExchange(ref _propertyChanges, created, null) is { } existing)
+        {
+            created.Dispose();
+            return existing;
+        }
+
+        // A signal created after disposal is disposed at once, the way a signal that was disposed with the projection behaves.
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            created.Dispose();
+        }
+
+        return created;
+    }
+
     /// <summary>Applies queued work and then gives up ownership of the projection.</summary>
     /// <returns><see langword="true"/> when more work arrived and the caller must drain again.</returns>
     private bool RunOwned()
@@ -414,26 +434,6 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <summary>Releases the stream subscription once.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void ReleaseSubscription() => Interlocked.Exchange(ref _subscription, null)?.Dispose();
-
-    /// <summary>Creates the property-change signal, or returns the one another thread created first.</summary>
-    /// <returns>The signal.</returns>
-    private Signal<PropertyChangedEventArgs> CreatePropertyChanges()
-    {
-        Signal<PropertyChangedEventArgs> created = new();
-        if (Interlocked.CompareExchange(ref _propertyChanges, created, null) is { } existing)
-        {
-            created.Dispose();
-            return existing;
-        }
-
-        // A signal created after disposal is disposed at once, the way a signal that was disposed with the projection behaves.
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            created.Dispose();
-        }
-
-        return created;
-    }
 
     /// <summary>Retains a notification and asks for a drain.</summary>
     /// <param name="notification">The notification.</param>

@@ -114,6 +114,7 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListConcurrentCreationTests.cs" Link="Shared\ReactiveListConcurrentCreationTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryHandlerListTests.cs" Link="Shared\QuaternaryHandlerListTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReplayGate.cs" Link="Shared\ReplayGate.cs" />
+    <Compile Include="..\ReactiveList.Tests\StreamProjectionLifecycleTests.cs" Link="Shared\StreamProjectionLifecycleTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewEngineRefreshTests.cs" Link="Shared\ViewEngineRefreshTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewMirrorPumpTests.cs" Link="Shared\ViewMirrorPumpTests.cs" />
     <Compile Include="..\ReactiveList.Tests\InternalValueEqualityTests.cs" Link="Shared\InternalValueEqualityTests.cs" />
