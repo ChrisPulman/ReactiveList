@@ -10,6 +10,24 @@ public sealed class FirstValueRelayTests
     /// <summary>The first value a relay records.</summary>
     private const int FirstValue = 7;
 
+    /// <summary>Verifies the first value is recorded and later values reach the view, skipping the replay of the first.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OnNext_AfterAttach_ForwardsLaterValuesAndSkipsTheReplay()
+    {
+        var relay = new FirstValueRelay<int>();
+        List<int> applied = [];
+
+        relay.OnNext(FirstValue);
+        relay.OnNext(FirstValue + 1);
+        relay.Attach(applied.Add);
+        relay.OnNext(FirstValue);
+        relay.OnNext(FirstValue + 1);
+
+        await Assert.That(relay.Initial).IsEqualTo(FirstValue);
+        await Assert.That(applied).IsEquivalentTo([FirstValue + 1], CollectionOrdering.Matching);
+    }
+
     /// <summary>Verifies a failure while probing is ignored, and a failure after attaching is rethrown.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

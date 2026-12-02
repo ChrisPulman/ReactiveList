@@ -62,6 +62,29 @@ public sealed class DynamicFilterSubscriptionTests
         await Assert.That(observer.Completions).IsEqualTo(0);
     }
 
+    /// <summary>Verifies a failure or completion called directly after the subscription ended is ignored.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task EndingTwice_ReportsOnlyTheFirstEnd()
+    {
+        var completedObserver = new CountingObserver();
+        using var completing = new DynamicFilterSubscription<int>(completedObserver);
+        var completingStream = new ManualObservable<CacheNotify<int>>();
+        completing.Connect(completingStream, new ManualObservable<Func<int, bool>>());
+        completingStream.Complete();
+        completing.Complete();
+
+        var failedObserver = new CountingObserver();
+        using var failing = new DynamicFilterSubscription<int>(failedObserver);
+        var failingStream = new ManualObservable<CacheNotify<int>>();
+        failing.Connect(failingStream, new ManualObservable<Func<int, bool>>());
+        failingStream.Fail(new InvalidOperationException());
+        failing.Fail(new ArgumentException());
+
+        await Assert.That(completedObserver.Completions).IsEqualTo(1);
+        await Assert.That(failedObserver.Errors).IsEqualTo(1);
+    }
+
     /// <summary>Counts the terminal calls an observer receives.</summary>
     private sealed class CountingObserver : IObserver<CacheNotify<int>>
     {

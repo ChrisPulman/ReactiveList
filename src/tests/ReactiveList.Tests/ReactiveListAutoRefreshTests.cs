@@ -310,6 +310,71 @@ public class ReactiveListAutoRefreshTests
         await Assert.That(items[0].HandlerCount).IsEqualTo(0);
     }
 
+    /// <summary>Notifications that arrive after the subscription ended are ignored.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Notifications_AfterTheSubscriptionEnded_AreIgnored()
+    {
+        List<ChangeSet<CountingItem>> received = [];
+        var completions = 0;
+        AutoRefreshSubscription<CountingItem> subscription = new(new RecordingObserver(received, () => completions++), Watched);
+        var item = new CountingItem();
+
+        subscription.OnCompleted();
+        subscription.OnNext(new(Change<CountingItem>.CreateAdd(item, 0)));
+        subscription.OnError(new InvalidOperationException());
+
+        await Assert.That(item.HandlerCount).IsEqualTo(0);
+        await Assert.That(received).IsEmpty();
+        await Assert.That(completions).IsEqualTo(1);
+    }
+
+    /// <summary>Connecting after the subscription ended releases the source subscription at once.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Connect_AfterDispose_ReleasesTheSourceSubscription()
+    {
+        using var source = new Signal<ChangeSet<CountingItem>>();
+        AutoRefreshSubscription<CountingItem> subscription = new(new RecordingObserver([], static () => { }), Watched);
+        subscription.Dispose();
+
+        subscription.Connect(source);
+
+        await Assert.That(source.HasObservers).IsFalse();
+    }
+
+    /// <summary>Removing an item that was never watched changes nothing.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task Remove_ItemThatWasNeverWatched_IsIgnored()
+    {
+        using var source = new Signal<ChangeSet<CountingItem>>();
+        var item = new CountingItem();
+        using var subscription = source.AutoRefresh(Watched).Subscribe(static _ => { });
+
+        source.OnNext(new(Change<CountingItem>.CreateRemove(item, 0)));
+
+        await Assert.That(item.HandlerCount).IsEqualTo(0);
+    }
+
+    /// <summary>A property change delivered to a handler that was just detached raises no refresh.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task PropertyChanged_HandlerDetachedDuringTheEvent_RaisesNoRefresh()
+    {
+        using var source = new Signal<ChangeSet<CountingItem>>();
+        var item = new CountingItem();
+        var refreshCount = 0;
+        var subscription = source.AutoRefresh(Watched).Subscribe(changes => refreshCount += CountRefreshes(changes));
+
+        // This handler runs before the refresh handler and ends the subscription; the event still reaches the detached refresh handler.
+        item.PropertyChanged += (_, _) => subscription.Dispose();
+        source.OnNext(new(Change<CountingItem>.CreateAdd(item, 0)));
+        item.Raise(Watched);
+
+        await Assert.That(refreshCount).IsEqualTo(0);
+    }
+
     /// <summary>Counts the refresh changes in a change set.</summary>
     /// <param name="changes">The change set.</param>
     /// <returns>The number of refresh changes.</returns>
@@ -325,6 +390,25 @@ public class ReactiveListAutoRefreshTests
         }
 
         return count;
+    }
+
+    /// <summary>An observer that records change sets and counts completions.</summary>
+    /// <param name="received">The list that receives the change sets.</param>
+    /// <param name="onCompleted">Called when the sequence completes.</param>
+    private sealed class RecordingObserver(List<ChangeSet<CountingItem>> received, Action onCompleted) : IObserver<ChangeSet<CountingItem>>
+    {
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void OnCompleted() => onCompleted();
+
+        /// <inheritdoc/>
+        public void OnError(Exception error)
+        {
+        }
+
+        /// <inheritdoc/>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void OnNext(ChangeSet<CountingItem> value) => received.Add(value);
     }
 
     /// <summary>An item that counts how many handlers are attached to its property-changed event.</summary>

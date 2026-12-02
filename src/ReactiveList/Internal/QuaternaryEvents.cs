@@ -65,7 +65,7 @@ internal static class QuaternaryEvents
     internal static QuaternarySubscription<TItem, TValue, TPayload> Attach<TItem, TValue, TPayload>(
         QuaternaryState<TItem, TValue> state,
         IObserver<TPayload> observer,
-        Signal<TPayload> pipeline)
+        IObservable<TPayload> pipeline)
         where TItem : notnull
     {
         var subscription = new QuaternarySubscription<TItem, TValue, TPayload>(state, observer);
@@ -105,29 +105,54 @@ internal static class QuaternaryEvents
     internal static void AddCollectionChangedHandler<TItem, TValue>(QuaternaryState<TItem, TValue> state, object owner, NotifyCollectionChangedEventHandler? value)
         where TItem : notnull
     {
-        if (value is null || Volatile.Read(ref state.Disposed) != 0)
-        {
-            return;
-        }
-
-        if (!EnsureEventProcessorStarted(state))
+        // The processor can already be running when the collection is disposed, so the disposed flag is checked after starting it.
+        if (value is null || !EnsureEventProcessorStarted(state) || Volatile.Read(ref state.Disposed) != 0)
         {
             return;
         }
 
         _ = Interlocked.CompareExchange(ref state.Owner, owner, null);
         var current = Volatile.Read(ref state.CollectionChanged);
-        while (true)
+        while (!TryCombine(ref state.CollectionChanged, ref current, value))
         {
-            var combined = (NotifyCollectionChangedEventHandler?)Delegate.Combine(current, value);
-            var original = Interlocked.CompareExchange(ref state.CollectionChanged, combined, current);
-            if (ReferenceEquals(original, current))
-            {
-                return;
-            }
-
-            current = original;
+            // Another thread changed the handler list first; try again against the list it left.
         }
+    }
+
+    /// <summary>Adds a handler to a handler list once, unless another thread changed the list since it was read.</summary>
+    /// <param name="field">The handler list field.</param>
+    /// <param name="current">The list as last read; replaced with the list now stored when the swap loses.</param>
+    /// <param name="value">The handler to add.</param>
+    /// <returns><see langword="true"/> when the handler was added; <see langword="false"/> when <paramref name="current"/> was stale.</returns>
+    internal static bool TryCombine(ref NotifyCollectionChangedEventHandler? field, ref NotifyCollectionChangedEventHandler? current, NotifyCollectionChangedEventHandler? value)
+    {
+        var combined = (NotifyCollectionChangedEventHandler?)Delegate.Combine(current, value);
+        var original = Interlocked.CompareExchange(ref field, combined, current);
+        if (ReferenceEquals(original, current))
+        {
+            return true;
+        }
+
+        current = original;
+        return false;
+    }
+
+    /// <summary>Removes a handler from a handler list once, unless another thread changed the list since it was read.</summary>
+    /// <param name="field">The handler list field.</param>
+    /// <param name="current">The list as last read; replaced with the list now stored when the swap loses.</param>
+    /// <param name="value">The handler to remove.</param>
+    /// <returns><see langword="true"/> when the handler was removed; <see langword="false"/> when <paramref name="current"/> was stale.</returns>
+    internal static bool TryRemove(ref NotifyCollectionChangedEventHandler? field, ref NotifyCollectionChangedEventHandler? current, NotifyCollectionChangedEventHandler? value)
+    {
+        var remaining = (NotifyCollectionChangedEventHandler?)Delegate.Remove(current, value);
+        var original = Interlocked.CompareExchange(ref field, remaining, current);
+        if (ReferenceEquals(original, current))
+        {
+            return true;
+        }
+
+        current = original;
+        return false;
     }
 
     /// <summary>Removes a collection-changed handler without losing concurrent changes.</summary>
@@ -139,16 +164,25 @@ internal static class QuaternaryEvents
         where TItem : notnull
     {
         var current = Volatile.Read(ref state.CollectionChanged);
-        while (current is not null)
+        while (current is not null && !TryRemove(ref state.CollectionChanged, ref current, value))
         {
-            var remaining = (NotifyCollectionChangedEventHandler?)Delegate.Remove(current, value);
-            var original = Interlocked.CompareExchange(ref state.CollectionChanged, remaining, current);
-            if (ReferenceEquals(original, current))
-            {
-                return;
-            }
+            // Another thread changed the handler list first; try again against the list it left.
+        }
+    }
 
-            current = original;
+    /// <summary>Delivers one queued notification to the stream observers.</summary>
+    /// <typeparam name="TPayload">The element type of the pipeline.</typeparam>
+    /// <param name="pipeline">The signal feeding the observers.</param>
+    /// <param name="notification">The notification to deliver.</param>
+    internal static void DeliverToObservers<TPayload>(Signal<TPayload> pipeline, TPayload notification)
+    {
+        try
+        {
+            pipeline.OnNext(notification);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // Observers are wrapped so they cannot throw here; this guards the pipeline itself.
         }
     }
 
@@ -263,22 +297,6 @@ internal static class QuaternaryEvents
         pipeline.Dispose();
         versionedPipeline.OnCompleted();
         versionedPipeline.Dispose();
-    }
-
-    /// <summary>Delivers one queued notification to the stream observers.</summary>
-    /// <typeparam name="TPayload">The element type of the pipeline.</typeparam>
-    /// <param name="pipeline">The signal feeding the observers.</param>
-    /// <param name="notification">The notification to deliver.</param>
-    private static void DeliverToObservers<TPayload>(Signal<TPayload> pipeline, TPayload notification)
-    {
-        try
-        {
-            pipeline.OnNext(notification);
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // Observers are wrapped so they cannot throw here; this guards the pipeline itself.
-        }
     }
 
     /// <summary>Raises the CollectionChanged event using legacy INotifyCollectionChanged semantics.</summary>

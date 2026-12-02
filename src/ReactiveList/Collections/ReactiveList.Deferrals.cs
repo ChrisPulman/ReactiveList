@@ -52,7 +52,7 @@ public partial class ReactiveList<T>
         {
             if (_inCallback)
             {
-                ThrowMutationRejected();
+                throw MutationRejection();
             }
 
             if (!release.TryRelease() || IsDisposed)

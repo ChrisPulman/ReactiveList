@@ -17,12 +17,6 @@ public partial class ReactiveList<T>
     /// <summary>The number of locked indexer reads without a mutation after which a snapshot is built for lock-free reads.</summary>
     private const int SnapshotAfterReads = 3;
 
-    /// <summary>The delivery-state bit that is set while a thread delivers notifications.</summary>
-    private const int DrainingBit = 1;
-
-    /// <summary>The amount a queued change adds to the delivery state.</summary>
-    private const int QueuedStep = 2;
-
     /// <summary>The cached property-change arguments for count updates.</summary>
     private static readonly PropertyChangedEventArgs CountPropertyChangedEventArgs = new(nameof(Count));
 
@@ -69,8 +63,8 @@ public partial class ReactiveList<T>
     private int _disposed;
 
     /// <summary>
-    /// The delivery state: <see cref="DrainingBit"/> is set while a thread delivers, and every change queued behind it adds
-    /// <see cref="QueuedStep"/>. Publishers change it under the list lock; the delivering thread releases ownership without the lock.
+    /// The delivery state: <see cref="DrainState.DrainingBit"/> is set while a thread delivers, and every change queued behind it adds
+    /// <see cref="DrainState.QueuedStep"/>. Publishers change it under the list lock; the delivering thread releases ownership without the lock.
     /// </summary>
     [NonSerialized]
     private int _drainState;
@@ -81,6 +75,12 @@ public partial class ReactiveList<T>
 
     /// <summary>Gets the stable synchronization primitive, creating it once when deserialization left it unset.</summary>
     private Lock SynchronizationLock => _lock ?? LazyInitializer.EnsureInitialized(ref _lock)!;
+
+    /// <summary>Handles post-deserialization processing to restore the state that is not serialized.</summary>
+    /// <param name="context">The streaming context for the deserialization operation.</param>
+    [OnDeserialized]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void OnDeserialized(StreamingContext context) => InitializeRuntimeState();
 
     /// <summary>Creates the collection-changed arguments for a change.</summary>
     /// <param name="change">The change.</param>
@@ -125,12 +125,6 @@ public partial class ReactiveList<T>
         }
     }
 
-    /// <summary>Handles post-deserialization processing to restore the state that is not serialized.</summary>
-    /// <param name="context">The streaming context for the deserialization operation.</param>
-    [OnDeserialized]
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void OnDeserialized(StreamingContext context) => InitializeRuntimeState();
-
     /// <summary>Initializes fields that are not serialized during deserialization or object construction.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void InitializeRuntimeState() => Volatile.Write(ref _count, _internalList.Count);
@@ -143,19 +137,16 @@ public partial class ReactiveList<T>
             return;
         }
 
-        ThrowMutationRejected();
+        throw MutationRejection();
     }
 
-    /// <summary>Throws the exception for a mutation that is not allowed right now.</summary>
-    /// <exception cref="ObjectDisposedException">Thrown when the list is disposed.</exception>
-    /// <exception cref="InvalidOperationException">Thrown when called from a callback that runs under the list lock.</exception>
+    /// <summary>Creates the exception for a mutation that is not allowed right now.</summary>
+    /// <returns>An <see cref="ObjectDisposedException"/> when disposed; otherwise an <see cref="InvalidOperationException"/> for a call from a lock-held callback.</returns>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private void ThrowMutationRejected()
-    {
-        ObjectDisposedExceptionHelper.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-
-        throw new InvalidOperationException("The list cannot be modified from inside its own Edit action or RemoveMany predicate.");
-    }
+    private Exception MutationRejection() =>
+        Volatile.Read(ref _disposed) != 0
+            ? new ObjectDisposedException(GetType().FullName)
+            : new InvalidOperationException("The list cannot be modified from inside its own Edit action or RemoveMany predicate.");
 
     /// <summary>Gets the shared immutable copy of the contents, creating it when a mutation invalidated it.</summary>
     /// <returns>The snapshot; callers must not modify it.</returns>
@@ -312,39 +303,11 @@ public partial class ReactiveList<T>
         if (state == 0)
         {
             // Only a publisher moves the state away from zero and publishers hold the list lock, so no other thread can change it here.
-            Volatile.Write(ref _drainState, DrainingBit);
+            Volatile.Write(ref _drainState, DrainState.DrainingBit);
             return true;
         }
 
-        return QueueBehindDelivery(in change, state);
-    }
-
-    /// <summary>Queues a change for the thread that is delivering; call with the list lock held.</summary>
-    /// <param name="change">The change.</param>
-    /// <param name="state">The drain state that was read last, which has the draining bit set.</param>
-    /// <returns><see langword="true"/> when the delivering thread released ownership first and the caller became the delivering thread.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool QueueBehindDelivery(in ListChange<T> change, int state)
-    {
-        // The count goes up before the change is enqueued, so a delivering thread that fails to release ownership always finds it by taking the lock.
-        while (true)
-        {
-            var seen = Interlocked.CompareExchange(ref _drainState, state + QueuedStep, state);
-            if (seen == state)
-            {
-                (_pending ??= new()).Enqueue(change);
-                return false;
-            }
-
-            if (seen == 0)
-            {
-                // The delivering thread released ownership between the read and the exchange, and nothing can claim it while this thread holds the lock.
-                Volatile.Write(ref _drainState, DrainingBit);
-                return true;
-            }
-
-            state = seen;
-        }
+        return DrainState.QueueBehind(ref _drainState, ref _pending, in change, state);
     }
 
     /// <summary>Releases delivery ownership when nothing is queued, otherwise takes the next queued change.</summary>
@@ -354,39 +317,13 @@ public partial class ReactiveList<T>
     private bool TryTakeNext(out ListChange<T> next)
     {
         // The state is exactly the draining bit only while nothing is queued, so this releases ownership without taking the lock.
-        if (Interlocked.CompareExchange(ref _drainState, 0, DrainingBit) == DrainingBit)
+        if (Interlocked.CompareExchange(ref _drainState, 0, DrainState.DrainingBit) == DrainState.DrainingBit)
         {
             next = default;
             return false;
         }
 
-        return TakeQueued(out next);
-    }
-
-    /// <summary>Takes the next queued change under the lock, or releases ownership when none is left.</summary>
-    /// <param name="next">Receives the next change to deliver.</param>
-    /// <returns><see langword="true"/> when the caller must deliver <paramref name="next"/>.</returns>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private bool TakeQueued(out ListChange<T> next)
-    {
-        do
-        {
-            lock (SynchronizationLock)
-            {
-                if (_pending is { Count: > 0 } pending)
-                {
-                    next = pending.Dequeue();
-                    _ = Interlocked.Add(ref _drainState, -QueuedStep);
-                    return true;
-                }
-            }
-
-            // Disposal can discard the queued changes after the count was seen, so the release can succeed on a later attempt.
-        }
-        while (Interlocked.CompareExchange(ref _drainState, 0, DrainingBit) != DrainingBit);
-
-        next = default;
-        return false;
+        return DrainState.TakeNext(ref _drainState, ref _pending, SynchronizationLock, out next);
     }
 
     /// <summary>Discards the changes queued behind the delivering thread; call with the list lock held.</summary>
@@ -397,7 +334,7 @@ public partial class ReactiveList<T>
             return;
         }
 
-        _ = Interlocked.Add(ref _drainState, -(pending.Count * QueuedStep));
+        _ = Interlocked.Add(ref _drainState, -(pending.Count * DrainState.QueuedStep));
         pending.Clear();
     }
 

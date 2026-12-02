@@ -49,25 +49,14 @@ public sealed class QuaternaryReplayTests
 
         await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref progress) >= SubscribeAfter).ConfigureAwait(false);
 
-        long snapshotVersion = 0;
+        // Notifications that arrive before the snapshot is applied are held back, because a late delivery of a change older
+        // than the snapshot would otherwise overwrite the snapshot's newer state before the version filter is armed.
+        ReplayGate<int, byte> gate = new(replay);
         using var subscription = list.VersionedStream.Subscribe(
-            notification =>
-            {
-                if (notification.Version <= Interlocked.Read(ref snapshotVersion))
-                {
-                    return;
-                }
-
-                Apply(replay, notification.Notification);
-            });
+            notification => gate.Receive(notification.Notification, notification.Version, Apply));
 
         var snapshot = list.CopyVersioned(out var version);
-        foreach (var item in snapshot)
-        {
-            replay[item] = 0;
-        }
-
-        _ = Interlocked.Exchange(ref snapshotVersion, version);
+        gate.Complete(version, snapshot, static (map, item) => map[item] = 0, Apply);
 
         await Task.WhenAll(writers).WaitAsync(StressSettings.Timeout).ConfigureAwait(false);
         var final = list.ToArray();
@@ -104,33 +93,14 @@ public sealed class QuaternaryReplayTests
 
         await TestWaitHelpers.WaitUntilAsync(() => Volatile.Read(ref progress) >= SubscribeAfter).ConfigureAwait(false);
 
-        long snapshotVersion = 0;
+        // Notifications that arrive before the snapshot is applied are held back, because a late delivery of a change older
+        // than the snapshot would otherwise overwrite the snapshot's newer value before the version filter is armed.
+        ReplayGate<KeyValuePair<int, int>, int> gate = new(replay);
         using var subscription = dictionary.VersionedStream.Subscribe(
-            notification =>
-            {
-                if (notification.Version <= Interlocked.Read(ref snapshotVersion))
-                {
-                    return;
-                }
-
-                var entry = notification.Notification.Item;
-                if (notification.Notification.Action == CacheAction.Removed)
-                {
-                    _ = replay.TryRemove(entry.Key, out _);
-                }
-                else
-                {
-                    replay[entry.Key] = entry.Value;
-                }
-            });
+            notification => gate.Receive(notification.Notification, notification.Version, ApplyEntry));
 
         var snapshot = dictionary.CopyVersioned(out var version);
-        foreach (var entry in snapshot)
-        {
-            replay[entry.Key] = entry.Value;
-        }
-
-        _ = Interlocked.Exchange(ref snapshotVersion, version);
+        gate.Complete(version, snapshot, static (map, entry) => map[entry.Key] = entry.Value, ApplyEntry);
 
         await Task.WhenAll(writers).WaitAsync(StressSettings.Timeout).ConfigureAwait(false);
         var final = dictionary.ToArray();
@@ -167,6 +137,22 @@ public sealed class QuaternaryReplayTests
         else
         {
             replay[notification.Item] = 0;
+        }
+    }
+
+    /// <summary>Applies one dictionary notification to the replayed map.</summary>
+    /// <param name="replay">The replayed map.</param>
+    /// <param name="notification">The notification to apply.</param>
+    private static void ApplyEntry(System.Collections.Concurrent.ConcurrentDictionary<int, int> replay, CacheNotify<KeyValuePair<int, int>> notification)
+    {
+        var entry = notification.Item;
+        if (notification.Action == CacheAction.Removed)
+        {
+            _ = replay.TryRemove(entry.Key, out _);
+        }
+        else
+        {
+            replay[entry.Key] = entry.Value;
         }
     }
 

@@ -47,14 +47,24 @@ internal static class ViewSourceRules
     /// <typeparam name="T">The item type.</typeparam>
     /// <param name="source">The source to copy.</param>
     /// <returns>The copied items.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static T[] ReadSource<T>(IReactiveSource<T> source)
-        where T : notnull
+        where T : notnull =>
+        CopyWithRetry(source, static current => current.ToArray());
+
+    /// <summary>Runs a copy, retrying when a concurrent mutation makes it fail, and lets the failure surface on the last attempt.</summary>
+    /// <typeparam name="TState">The state the copy reads.</typeparam>
+    /// <typeparam name="T">The item type.</typeparam>
+    /// <param name="state">The state passed to <paramref name="copy"/>.</param>
+    /// <param name="copy">Copies the items.</param>
+    /// <returns>The copied items.</returns>
+    internal static T[] CopyWithRetry<TState, T>(TState state, Func<TState, T[]> copy)
     {
         for (var attempt = 1; attempt < CopyAttempts; attempt++)
         {
             try
             {
-                return source.ToArray();
+                return copy(state);
             }
             catch (ArgumentException)
             {
@@ -70,7 +80,7 @@ internal static class ViewSourceRules
             }
         }
 
-        return source.ToArray();
+        return copy(state);
     }
 
     /// <summary>Copies a source and the revision it had, retrying while the revision moves during the copy.</summary>

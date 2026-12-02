@@ -207,6 +207,61 @@ public sealed class QuaternaryDictionaryExtensionsTests
         await Assert.That(view.Items).HasSingleItem();
     }
 
+    /// <summary>Verifies that CreateViewBySecondaryIndex with multiple keys updates when a matching entry is added later.</summary>
+    /// <returns>A task representing the asynchronous test operation.</returns>
+    [Test]
+    public async Task CreateViewBySecondaryIndex_WithMultipleKeys_ShouldUpdateOnAdd()
+    {
+        using var dict = new QuaternaryDictionary<int, TestPerson>();
+        dict.AddValueIndex(CityIndexName, static p => p.City);
+        dict.Add(1, new(AliceName, "NYC"));
+
+        using var view = dict.CreateViewBySecondaryIndex(CityIndexName, ["NYC", "LA"], Sequencer.Default, throttleMs: 50);
+
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == SecondEntryKey,
+            () => dict.Add(SecondEntryKey, new("Bob", "LA")));
+
+        await Assert.That(view.Items.Count).IsEqualTo(SecondEntryKey);
+    }
+
+    /// <summary>Verifies that CreateViewBySecondaryIndex with multiple keys replaces the entry of a key whose value is updated.</summary>
+    /// <returns>A task representing the asynchronous test operation.</returns>
+    [Test]
+    public async Task CreateViewBySecondaryIndex_WithMultipleKeys_ShouldReplaceUpdatedEntry()
+    {
+        using var dict = new QuaternaryDictionary<int, TestPerson>();
+        dict.AddValueIndex(CityIndexName, static p => p.City);
+        dict.Add(1, new(AliceName, "NYC"));
+
+        using var view = dict.CreateViewBySecondaryIndex(CityIndexName, ["NYC", "LA"], Sequencer.Default, throttleMs: 50);
+
+        await TestWaitHelpers.WaitForViewAsync(
+            view,
+            () => view.Items.Count == 1 && view.Items[0].Value.City == "LA",
+            () => dict.AddOrUpdate(1, new(AliceName, "LA")));
+
+        await Assert.That(view.Items).HasSingleItem();
+    }
+
+    /// <summary>Verifies that a stream filter with no keys, or for an entry without a value, matches nothing.</summary>
+    /// <returns>A task representing the asynchronous test operation.</returns>
+    [Test]
+    public async Task MatchesAnyDictionaryKey_NoKeysOrNullValue_MatchesNothing()
+    {
+        using var dict = new QuaternaryDictionary<int, TestPerson>();
+        dict.AddValueIndex(CityIndexName, static p => p.City);
+        SecondaryIndexFilterRequest<QuaternaryDictionary<int, TestPerson>, string> empty = new(dict, CityIndexName, null, []);
+        SecondaryIndexFilterRequest<QuaternaryDictionary<int, TestPerson>, string> withKey = new(dict, CityIndexName, null, ["NYC"]);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(QuaternaryExtensions.MatchesAnyDictionaryKey(new(1, new(AliceName, "NYC")), empty)).IsFalse();
+            await Assert.That(QuaternaryExtensions.MatchesAnyDictionaryKey(new(1, null!), withKey)).IsFalse();
+        }
+    }
+
     /// <summary>Provides TestPerson.</summary>
     /// <param name="Name">The Name value.</param>
     /// <param name="City">The City value.</param>

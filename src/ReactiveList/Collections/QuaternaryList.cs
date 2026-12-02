@@ -612,11 +612,6 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
     private void AddCore(ReadOnlySpan<T> items, bool replace)
     {
         var count = items.Length;
-        if (count == 0 && !replace)
-        {
-            return;
-        }
-
         bool notify;
         Exception? failure = null;
         var rentedShardIndexes = (int[]?)null;

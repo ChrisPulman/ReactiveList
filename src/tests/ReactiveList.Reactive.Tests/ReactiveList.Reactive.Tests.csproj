@@ -96,6 +96,32 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListVersionTests.cs" Link="Shared\ReactiveListVersionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListEditOrderTests.cs" Link="Shared\ReactiveListEditOrderTests.cs" />
     <Compile Include="..\ReactiveList.Tests\Reactive2DListForwardingTests.cs" Link="Shared\Reactive2DListForwardingTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\Reactive2DListSurfaceTests.cs" Link="Shared\Reactive2DListSurfaceTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ItemComparisonTests.cs" Link="Shared\ItemComparisonTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\DrainStateTests.cs" Link="Shared\DrainStateTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SerializedObserverTests.cs" Link="Shared\SerializedObserverTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ListMultisetDifferenceTests.cs" Link="Shared\ListMultisetDifferenceTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\MirrorRemovalTests.cs" Link="Shared\MirrorRemovalTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternarySubscriptionTests.cs" Link="Shared\QuaternarySubscriptionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListNonGenericContractTests.cs" Link="Shared\ReactiveListNonGenericContractTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryContractTests.cs" Link="Shared\QuaternaryDictionaryContractTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\SnapshotEnumeratorTests.cs" Link="Shared\SnapshotEnumeratorTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\DynamicFilterRelayTests.cs" Link="Shared\DynamicFilterRelayTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewDispatcherLifecycleTests.cs" Link="Shared\ViewDispatcherLifecycleTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewSourceRulesTests.cs" Link="Shared\ViewSourceRulesTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\BatchObservableCollectionQuietTests.cs" Link="Shared\BatchObservableCollectionQuietTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\GroupedViewEngineSinkTests.cs" Link="Shared\GroupedViewEngineSinkTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListConcurrentCreationTests.cs" Link="Shared\ReactiveListConcurrentCreationTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryHandlerListTests.cs" Link="Shared\QuaternaryHandlerListTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReplayGate.cs" Link="Shared\ReplayGate.cs" />
+    <Compile Include="..\ReactiveList.Tests\StreamProjectionLifecycleTests.cs" Link="Shared\StreamProjectionLifecycleTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewEngineRefreshTests.cs" Link="Shared\ViewEngineRefreshTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewMirrorPumpTests.cs" Link="Shared\ViewMirrorPumpTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\InternalValueEqualityTests.cs" Link="Shared\InternalValueEqualityTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\RangeObservableCollectionTests.cs" Link="Shared\RangeObservableCollectionTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\QuaternaryDeferralsTests.cs" Link="Shared\QuaternaryDeferralsTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ObservableFromEventPatternTests.cs" Link="Shared\ObservableFromEventPatternTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReactiveListObserverFailureTests.cs" Link="Shared\ReactiveListObserverFailureTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListRetentionTests.cs" Link="Shared\ReactiveListRetentionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListStreamReplayFuzzTests.cs" Link="Shared\ReactiveListStreamReplayFuzzTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveListAutoRefreshTests.cs" Link="Shared\ReactiveListAutoRefreshTests.cs" />
@@ -163,16 +189,13 @@
     <Compile Include="..\ReactiveList.Tests\ManualObservable.cs" Link="Shared\ManualObservable.cs" />
     <Compile Include="..\ReactiveList.Tests\BatchObservableCollectionTests.cs" Link="Shared\BatchObservableCollectionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\DisposalGateTests.cs" Link="Shared\DisposalGateTests.cs" />
-    <Compile Include="..\ReactiveList.Tests\DynamicFilterRelayTests.cs" Link="Shared\DynamicFilterRelayTests.cs" />
     <Compile Include="..\ReactiveList.Tests\DynamicFilterSubscriptionTests.cs" Link="Shared\DynamicFilterSubscriptionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\FirstValueRelayTests.cs" Link="Shared\FirstValueRelayTests.cs" />
-    <Compile Include="..\ReactiveList.Tests\ViewMirrorPumpTests.cs" Link="Shared\ViewMirrorPumpTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ReactiveViewHelpersTests.cs" Link="Shared\ReactiveViewHelpersTests.cs" />
     <Compile Include="..\ReactiveList.Tests\StreamProjectionTests.cs" Link="Shared\StreamProjectionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\SortedViewEngineTests.cs" Link="Shared\SortedViewEngineTests.cs" />
     <Compile Include="..\ReactiveList.Tests\FilteredViewEngineTests.cs" Link="Shared\FilteredViewEngineTests.cs" />
     <Compile Include="..\ReactiveList.Tests\GroupedViewEngineTests.cs" Link="Shared\GroupedViewEngineTests.cs" />
-    <Compile Include="..\ReactiveList.Tests\ViewSourceRulesTests.cs" Link="Shared\ViewSourceRulesTests.cs" />
     <Compile Include="..\ReactiveList.Tests\PendingNotificationQueueTests.cs" Link="Shared\PendingNotificationQueueTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewRetentionTests.cs" Link="Shared\ViewRetentionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewDisposeTests.cs" Link="Shared\ViewDisposeTests.cs" />
