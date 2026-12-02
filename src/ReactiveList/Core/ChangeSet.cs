@@ -7,7 +7,7 @@ namespace ReactiveList.Reactive.Core;
 #else
 namespace ReactiveList.Core;
 #endif
-/// <summary>Represents a set of changes to a collection, compatible with DynamicData patterns.</summary>
+/// <summary>Represents a set of changes to a collection.</summary>
 /// <typeparam name="T">The type of items in the collection.</typeparam>
 /// <remarks>
 /// This struct stores changes in a compact array. The disposable contract is retained for binary compatibility.
@@ -32,17 +32,13 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
     }
 
     /// <summary>Initializes a new instance of the <see cref="ChangeSet{T}"/> struct from an array.</summary>
-    /// <param name="changes">The changes array. This array is not copied on .NET Framework.</param>
+    /// <param name="changes">The changes array, which is copied.</param>
     public ChangeSet(Change<T>[] changes)
     {
-        ThrowHelper.ThrowIfNull(changes);
+        ArgumentExceptionHelper.ThrowIfNull(changes);
 
-#if NET6_0_OR_GREATER
         _changes = new Change<T>[changes.Length];
         changes.CopyTo(_changes, 0);
-#else
-        _changes = changes;
-#endif
 
         Count = changes.Length;
     }
@@ -96,11 +92,7 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
 
     /// <summary>Returns a hash code for this instance.</summary>
     /// <returns>A hash code for this instance.</returns>
-#if NET6_0_OR_GREATER
-    public override int GetHashCode() => HashCode.Combine(_changes, Count);
-#else
-    public override int GetHashCode() => (_changes?.GetHashCode() ?? 0) ^ Count;
-#endif
+    public override int GetHashCode() => HashCodeCompat.CombineArrayAndCount(_changes, Count);
 
     /// <summary>Returns an enumerator that iterates through the changes.</summary>
     /// <returns>An enumerator for the change set.</returns>
@@ -144,10 +136,8 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
     [System.Diagnostics.DebuggerDisplay("Enumerator: {Current}")]
     public struct Enumerator : IEnumerator<Change<T>>, IEquatable<Enumerator>
     {
-#if NETFRAMEWORK
         /// <summary>The multiplier used to combine legacy hash-code components.</summary>
         private const int EqualityHashMultiplier = 397;
-#endif
 
         /// <summary>The array being enumerated.</summary>
         private readonly Change<T>[] _changes;
@@ -212,26 +202,11 @@ public readonly record struct ChangeSet<T> : IReadOnlyList<Change<T>>, IDisposab
         public override readonly bool Equals(object? obj) => obj is Enumerator other && Equals(other);
 
         /// <inheritdoc/>
-        public override readonly int GetHashCode() =>
-#if NET6_0_OR_GREATER
-            HashCode.Combine(_changes, _count);
-#else
-            GetLegacyEqualityHashCode();
-#endif
+        public override readonly int GetHashCode() => HashCodeCompat.CombineArrayAndCount(_changes, _count, EqualityHashMultiplier);
 
         /// <summary>Releases resources used by the enumerator.</summary>
         public readonly void Dispose()
         {
         }
-
-#if !NET6_0_OR_GREATER
-        /// <summary>Computes an equality hash code on target frameworks without the built-in hash combiner.</summary>
-        /// <returns>A hash code for the current source and enumeration state.</returns>
-        private readonly int GetLegacyEqualityHashCode()
-        {
-            var hashCode = _changes?.GetHashCode() ?? 0;
-            return (hashCode * EqualityHashMultiplier) ^ _count;
-        }
-#endif
     }
 }

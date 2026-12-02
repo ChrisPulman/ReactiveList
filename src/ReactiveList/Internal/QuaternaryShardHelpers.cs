@@ -13,14 +13,23 @@ internal static class QuaternaryShardHelpers
 {
     /// <summary>Acquires write locks on every shard in strict ascending index order.</summary>
     /// <param name="locks">The shard locks to enter.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
     internal static void EnterAllWriteLocks(ReaderWriterLockSlim[] locks)
     {
-        ThrowHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
 
-        for (var i = 0; i < locks.Length; i++)
+        var acquired = 0;
+        try
         {
-            locks[i].EnterWriteLock();
+            for (; acquired < locks.Length; acquired++)
+            {
+                locks[acquired].EnterWriteLock();
+            }
+        }
+        catch
+        {
+            ExitWriteLocks(locks, acquired);
+            throw;
         }
     }
 
@@ -29,12 +38,41 @@ internal static class QuaternaryShardHelpers
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void ExitAllWriteLocks(ReaderWriterLockSlim[] locks)
     {
-        ThrowHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
 
-        for (var i = locks.Length - 1; i >= 0; i--)
+        ExitWriteLocks(locks, locks.Length);
+    }
+
+    /// <summary>Acquires read locks on every shard in strict ascending index order.</summary>
+    /// <param name="locks">The shard locks to enter.</param>
+    /// <remarks>If a lock cannot be taken, the locks already held are released before the exception propagates.</remarks>
+    internal static void EnterAllReadLocks(ReaderWriterLockSlim[] locks)
+    {
+        ArgumentExceptionHelper.ThrowIfNull(locks);
+
+        var acquired = 0;
+        try
         {
-            locks[i].ExitWriteLock();
+            for (; acquired < locks.Length; acquired++)
+            {
+                locks[acquired].EnterReadLock();
+            }
         }
+        catch
+        {
+            ExitReadLocks(locks, acquired);
+            throw;
+        }
+    }
+
+    /// <summary>Releases read locks on every shard in reverse index order.</summary>
+    /// <param name="locks">The shard locks to exit.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void ExitAllReadLocks(ReaderWriterLockSlim[] locks)
+    {
+        ArgumentExceptionHelper.ThrowIfNull(locks);
+
+        ExitReadLocks(locks, locks.Length);
     }
 
     /// <summary>Appends an item to a lazily rented pooled buffer, growing the buffer when full.</summary>
@@ -70,7 +108,7 @@ internal static class QuaternaryShardHelpers
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static void GrowPooledBuffer<T>(ref T[] buffer, int activeCount, int growthFactor)
     {
-        ThrowHelper.ThrowIfNull(buffer);
+        ArgumentExceptionHelper.ThrowIfNull(buffer);
 
         var nextCapacity = Math.Max(1, buffer.Length * growthFactor);
         var expanded = ArrayPool<T>.Shared.Rent(nextCapacity);
@@ -93,9 +131,9 @@ internal static class QuaternaryShardHelpers
         int initialCapacity,
         Action<TShard, List<TResult>> copyShard)
     {
-        ThrowHelper.ThrowIfNull(locks);
-        ThrowHelper.ThrowIfNull(shards);
-        ThrowHelper.ThrowIfNull(copyShard);
+        ArgumentExceptionHelper.ThrowIfNull(locks);
+        ArgumentExceptionHelper.ThrowIfNull(shards);
+        ArgumentExceptionHelper.ThrowIfNull(copyShard);
 
         var result = new List<TResult>(Math.Max(0, initialCapacity));
         for (var i = 0; i < shards.Length; i++)
@@ -126,8 +164,8 @@ internal static class QuaternaryShardHelpers
         int initialCapacity,
         Action<TShard, List<TResult>> copyShard)
     {
-        ThrowHelper.ThrowIfNull(shards);
-        ThrowHelper.ThrowIfNull(copyShard);
+        ArgumentExceptionHelper.ThrowIfNull(shards);
+        ArgumentExceptionHelper.ThrowIfNull(copyShard);
 
         var result = new List<TResult>(Math.Max(0, initialCapacity));
         for (var i = 0; i < shards.Length; i++)
@@ -151,7 +189,7 @@ internal static class QuaternaryShardHelpers
         Span<int> shardCounts,
         Func<T, int> getShard)
     {
-        ThrowHelper.ThrowIfNull(getShard);
+        ArgumentExceptionHelper.ThrowIfNull(getShard);
 
         shardCounts.Clear();
         var mask = 0;
@@ -181,8 +219,8 @@ internal static class QuaternaryShardHelpers
         Span<int> shardCounts,
         Func<T, int> getShard)
     {
-        ThrowHelper.ThrowIfNull(items);
-        ThrowHelper.ThrowIfNull(getShard);
+        ArgumentExceptionHelper.ThrowIfNull(items);
+        ArgumentExceptionHelper.ThrowIfNull(getShard);
 
         shardCounts.Clear();
         var mask = 0;
@@ -195,5 +233,27 @@ internal static class QuaternaryShardHelpers
         }
 
         return new(count, mask);
+    }
+
+    /// <summary>Releases the first <paramref name="held"/> read locks in reverse index order.</summary>
+    /// <param name="locks">The shard locks.</param>
+    /// <param name="held">The number of leading locks that are held.</param>
+    internal static void ExitReadLocks(ReaderWriterLockSlim[] locks, int held)
+    {
+        for (var i = held - 1; i >= 0; i--)
+        {
+            locks[i].ExitReadLock();
+        }
+    }
+
+    /// <summary>Releases the first <paramref name="held"/> write locks in reverse index order.</summary>
+    /// <param name="locks">The shard locks.</param>
+    /// <param name="held">The number of leading locks that are held.</param>
+    private static void ExitWriteLocks(ReaderWriterLockSlim[] locks, int held)
+    {
+        for (var i = held - 1; i >= 0; i--)
+        {
+            locks[i].ExitWriteLock();
+        }
     }
 }

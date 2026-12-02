@@ -59,11 +59,11 @@ public class ViewCoverageTests
 
         list.Update(TestConstants.TestValueThree, TestConstants.TestValueSix);
         await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
-        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour, TestConstants.TestValueSix], CollectionOrdering.Matching);
+        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         list.Update(TestConstants.TestValueFour, TestConstants.TestValueEight);
-        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo && view.Items[0] == TestConstants.TestValueEight);
-        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight, TestConstants.TestValueSix], CollectionOrdering.Matching);
+        await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo && view.Items[1] == TestConstants.TestValueEight);
+        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueEight], CollectionOrdering.Matching);
 
         list.Move(TestConstants.TestValueTwo, 0);
         await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
@@ -258,7 +258,7 @@ public class ViewCoverageTests
 
         list.Update(1, TestConstants.TestValueSix);
         await TestWaitHelpers.WaitUntilAsync(() => view.Items.Count == TestConstants.TestValueTwo);
-        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueFour, TestConstants.TestValueSix], CollectionOrdering.Matching);
+        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueFour], CollectionOrdering.Matching);
 
         view.Refresh();
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueSix, TestConstants.TestValueFour], CollectionOrdering.Matching);
@@ -379,6 +379,28 @@ public class ViewCoverageTests
         await applied.Task;
 
         await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueEight], CollectionOrdering.Matching);
+    }
+
+    /// <summary>Immutable sources bypass refreshes but still apply replacements.</summary>
+    /// <param name="immutable">Whether the source declares its items immutable.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ReactiveView_ImmutableSourceSkipsRefreshButAppliesUpdate(bool immutable)
+    {
+        using var source = new ReactiveSourceHarness<int>([1]) { Options = new() { ItemsAreImmutable = immutable } };
+        var include = false;
+        using var view = source.CreateView(_ => include, Sequencer.Immediate, 0);
+
+        include = true;
+        source.Emit(new(CacheAction.Refreshed, 1));
+        await Assert.That(view.Items.Count).IsEqualTo(immutable ? 0 : 1);
+
+        source.RemoveItem(1);
+        source.AddItem(TestConstants.TestValueTwo);
+        source.Emit(new(CacheAction.Updated, TestConstants.TestValueTwo, Previous: 1));
+        await Assert.That(view.Items).IsEquivalentTo([TestConstants.TestValueTwo]);
     }
 
     /// <summary>Dynamic reactive views should use the default include-all filter when null filters are emitted.</summary>
@@ -1077,7 +1099,7 @@ public class ViewCoverageTests
 
     /// <summary>Provides ReactiveSourceHarness.</summary>
     /// <typeparam name="T">The T type.</typeparam>
-    private sealed class ReactiveSourceHarness<T> : IReactiveSource<T>
+    private sealed class ReactiveSourceHarness<T> : IReactiveSource<T>, IReactiveSourceWithOptions
         where T : notnull
     {
         /// <summary>The mutable source items exposed by this harness.</summary>
@@ -1101,6 +1123,9 @@ public class ViewCoverageTests
 
         /// <summary>Gets IsReadOnly.</summary>
         public bool IsReadOnly => false;
+
+        /// <inheritdoc/>
+        public ReactiveSourceOptions Options { get; init; } = new();
 
         /// <summary>Gets Stream.</summary>
         public IObservable<CacheNotify<T>> Stream => _stream.AsObservable();

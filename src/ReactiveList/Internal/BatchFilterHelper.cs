@@ -24,8 +24,8 @@ internal static class BatchFilterHelper
         Func<T, TState, bool> predicate)
         where T : notnull
     {
-        ThrowHelper.ThrowIfNull(notification);
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(notification);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         if (notification.Batch is null)
         {
@@ -42,7 +42,7 @@ internal static class BatchFilterHelper
             }
         }
 
-        if (matchCount == 0)
+        if (matchCount == 0 && notification.Action != CacheAction.Reset)
         {
             return null;
         }
@@ -64,7 +64,8 @@ internal static class BatchFilterHelper
         PooledBatch<T>? filteredBatch = new(filteredItems, filteredItems.Length, ReturnToPool: false);
         try
         {
-            var filteredNotification = new CacheNotify<T>(CacheAction.BatchOperation, default, filteredBatch);
+            var action = BatchAction(notification.Action);
+            var filteredNotification = new CacheNotify<T>(action, default, filteredBatch);
             filteredBatch = null;
             return filteredNotification;
         }
@@ -87,8 +88,8 @@ internal static class BatchFilterHelper
         Func<T, TState, bool> predicate)
         where T : notnull
     {
-        ThrowHelper.ThrowIfNull(stream);
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(stream);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         return stream
             .Map(notification => FilterNotification(notification, state, predicate))
@@ -109,17 +110,23 @@ internal static class BatchFilterHelper
         Func<T, TState, bool> predicate)
         where T : notnull
     {
-        ThrowHelper.ThrowIfNull(notification);
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(notification);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
         return notification.Action switch
         {
             CacheAction.Cleared => notification,
             CacheAction.Added or CacheAction.Removed
                 when notification.Item is { } item && predicate(item, state) => notification,
-            CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation
+            CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.BatchOperation or CacheAction.Reset
                 when notification.Batch is not null => FilterBatch(notification, state, predicate),
             _ => null
         };
     }
+
+    /// <summary>Gets the action to use for a narrowed batch.</summary>
+    /// <param name="action">The original action.</param>
+    /// <returns>The action of the filtered notification.</returns>
+    private static CacheAction BatchAction(CacheAction action) =>
+        action is CacheAction.BatchAdded or CacheAction.BatchRemoved or CacheAction.Reset ? action : CacheAction.BatchOperation;
 }

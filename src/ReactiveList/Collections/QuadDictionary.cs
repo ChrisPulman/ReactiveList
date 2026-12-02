@@ -18,7 +18,7 @@ namespace ReactiveList.Collections;
 /// and memory efficiency is important. It uses array pooling to minimize allocations and supports custom equality
 /// comparers for keys. The dictionary is not thread-safe and should not be accessed concurrently from multiple threads.
 /// Call Dispose to return internal arrays to the pool when the dictionary is no longer needed.
-/// Change notifications are NOT emitted from this class - the parent QuaternaryBase handles all notifications
+/// Change notifications are NOT emitted from this class - the parent QuaternaryDictionary handles all notifications
 /// through its Stream pipeline.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("QuadDictionary: {Count}")]
@@ -40,8 +40,10 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <summary>Marks the end of a bucket chain.</summary>
     private const int EndOfChain = -1;
 
-    /// <summary>Comparer used to hash and compare keys.</summary>
-    private readonly IEqualityComparer<TKey> _comparer;
+    /// <summary>Comparer used to hash and compare keys, or <see langword="null"/> for the default comparer of a value-type key.</summary>
+    /// <remarks>Calling <see cref="EqualityComparer{T}.Default"/> directly lets the JIT inline the comparison for value-type keys,
+    /// which an interface call on a stored comparer prevents.</remarks>
+    private readonly IEqualityComparer<TKey>? _comparer;
 
     /// <summary>Pooled storage for dictionary entries.</summary>
     private Entry[] _entries;
@@ -64,6 +66,9 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <summary>The number of reusable entries in the free list.</summary>
     private int _freeCount;
 
+    /// <summary>The pair count, published as one value for readers that hold no lock.</summary>
+    private int _publishedCount;
+
     /// <summary>Initializes a new instance of the <see cref="QuadDictionary{TKey, TValue}"/> class with default settings.</summary>
     /// <remarks>This constructor creates an empty QuadDictionary using default configuration values. Use this
     /// overload when no custom comparer or options are required.</remarks>
@@ -76,7 +81,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="comparer">The equality comparer for keys, or <see langword="null"/> to use the default comparer.</param>
     public QuadDictionary(IEqualityComparer<TKey>? comparer)
     {
-        _comparer = comparer ?? EqualityComparer<TKey>.Default;
+        _comparer = SelectComparer(comparer);
         _buckets = ArrayPool<int>.Shared.Rent(MinimumSize);
         _entries = ArrayPool<Entry>.Shared.Rent(MinimumSize);
         _bucketsLength = MinimumSize;
@@ -98,6 +103,13 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
 
     /// <summary>Gets all values in the dictionary.</summary>
     public IEnumerable<TValue> Values => ProjectEntries(static (_, value) => value);
+
+    /// <summary>Gets the number of key/value pairs for a reader that holds no lock.</summary>
+    internal int VolatileCount
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _publishedCount);
+    }
 
     /// <summary>Gets or sets the value associated with the specified key.</summary>
     /// <param name="key">The key of the value to get or set.</param>
@@ -131,7 +143,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         while (index >= 0)
         {
             ref var entry = ref _entries[index];
-            if (entry.GetHashCodeValue() == hashCode && _comparer.Equals(entry.GetKey(), key))
+            if (entry.GetHashCodeValue() == hashCode && KeysEqual(entry.GetKey(), key))
             {
                 exists = true;
                 return ref Entry.ValueRef(ref entry);
@@ -160,7 +172,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         while (index >= 0)
         {
             ref var entry = ref _entries[index];
-            if (entry.GetHashCodeValue() == hashCode && _comparer.Equals(entry.GetKey(), key))
+            if (entry.GetHashCodeValue() == hashCode && KeysEqual(entry.GetKey(), key))
             {
                 return false; // Key already exists
             }
@@ -202,7 +214,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         while (index >= 0)
         {
             ref var entry = ref _entries[index];
-            if (entry.GetHashCodeValue() == hashCode && _comparer.Equals(entry.GetKey(), key))
+            if (entry.GetHashCodeValue() == hashCode && KeysEqual(entry.GetKey(), key))
             {
                 value = entry.GetValue();
                 return true;
@@ -242,7 +254,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         while (index >= 0)
         {
             ref var entry = ref _entries[index];
-            if (entry.GetHashCodeValue() == hashCode && _comparer.Equals(entry.GetKey(), key))
+            if (entry.GetHashCodeValue() == hashCode && KeysEqual(entry.GetKey(), key))
             {
                 value = entry.GetValue();
 
@@ -270,6 +282,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
                 entry.SetNext(FreeListSentinel - _freeList);
                 _freeList = index;
                 _freeCount++;
+                PublishCount();
 
                 return true;
             }
@@ -296,9 +309,10 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
             _entries.AsSpan(0, _entryIndex).Clear();
         }
 
-        _entryIndex = 0;
         _freeList = -1;
         _freeCount = 0;
+        _entryIndex = 0;
+        PublishCount();
     }
 
     /// <summary>Ensures that the dictionary can hold up to the specified number of entries without resizing.</summary>
@@ -336,7 +350,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="list">The list to copy to.</param>
     public void CopyKeysTo(List<TKey> list)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
         CopyEntriesTo(list, static (key, _) => key);
     }
 
@@ -344,7 +358,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="list">The list to copy to.</param>
     public void CopyValuesTo(List<TValue> list)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
         CopyEntriesTo(list, static (_, value) => value);
     }
 
@@ -352,7 +366,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="list">The list to copy to.</param>
     public void CopyTo(List<KeyValuePair<TKey, TValue>> list)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
         CopyEntriesTo(list, static (key, value) => new(key, value));
     }
 
@@ -374,22 +388,28 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
         _entries = null!;
     }
 
-    /// <summary>Projects all active entries using the specified selector.</summary>
+    /// <summary>Chooses the comparer to store.</summary>
+    /// <param name="comparer">The comparer given by the caller, or <see langword="null"/>.</param>
+    /// <returns>The comparer, or <see langword="null"/> when the default comparer of a value-type key is used directly.</returns>
+    private static IEqualityComparer<TKey>? SelectComparer(IEqualityComparer<TKey>? comparer)
+    {
+        if (comparer is not null && !ReferenceEquals(comparer, EqualityComparer<TKey>.Default))
+        {
+            return comparer;
+        }
+
+        return typeof(TKey).IsValueType ? null : EqualityComparer<TKey>.Default;
+    }
+
+    /// <summary>Copies all active entries, projected by the selector, into a new list.</summary>
     /// <typeparam name="TResult">The projected element type.</typeparam>
     /// <param name="selector">Projects each active key/value pair.</param>
-    /// <returns>An enumerable sequence of projected elements.</returns>
-    private IEnumerable<TResult> ProjectEntries<TResult>(Func<TKey, TValue, TResult> selector)
+    /// <returns>A list holding the projected elements at the time of the call.</returns>
+    private List<TResult> ProjectEntries<TResult>(Func<TKey, TValue, TResult> selector)
     {
-        for (var i = 0; i < _entryIndex; i++)
-        {
-            ref var entry = ref _entries[i];
-            if (entry.GetNext() < EndOfChain)
-            {
-                continue;
-            }
-
-            yield return selector(entry.GetKey(), entry.GetValue());
-        }
+        List<TResult> result = [with(capacity: Count)];
+        CopyEntriesTo(result, selector);
+        return result;
     }
 
     /// <summary>Copies projected values from all active entries into <paramref name="list"/>.</summary>
@@ -398,7 +418,7 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="selector">Projects each active key/value pair.</param>
     private void CopyEntriesTo<TResult>(List<TResult> list, Func<TKey, TValue, TResult> selector)
     {
-        ThrowHelper.ThrowIfNull(list);
+        ArgumentExceptionHelper.ThrowIfNull(list);
 
         for (var i = 0; i < _entryIndex; i++)
         {
@@ -448,12 +468,22 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
             index = _entryIndex++;
         }
 
+        PublishCount();
+
         ref var newEntry = ref _entries[index];
         newEntry.Initialize(hashCode, key, default, bucket - 1);
         bucket = index + 1;
 
         return ref Entry.ValueRef(ref newEntry);
     }
+
+    /// <summary>Publishes the pair count for readers that hold no lock.</summary>
+    /// <remarks>
+    /// A lock-free reader cannot subtract the free count from the entry position itself: a writer can change
+    /// both between the two reads, which can give a negative count.
+    /// </remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void PublishCount() => Volatile.Write(ref _publishedCount, _entryIndex - _freeCount);
 
     /// <summary>Doubles the capacity of the internal entries array to accommodate additional elements.</summary>
     /// <remarks>The new capacity is rounded up to the next power of two to optimize memory usage and
@@ -502,7 +532,16 @@ public sealed class QuadDictionary<TKey, TValue> : IQuad<KeyValuePair<TKey, TVal
     /// <param name="key">The key for which to compute the hash code. Can be null.</param>
     /// <returns>A non-negative 32-bit unsigned integer representing the hash code of the key. Returns 0 if the key is null.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private uint InternalGetHashCode(TKey key) => (uint)(key is null ? 0 : _comparer.GetHashCode(key) & 0x7FFFFFFF);
+    private uint InternalGetHashCode(TKey key) =>
+        (uint)(key is null ? 0 : (_comparer is null ? EqualityComparer<TKey>.Default.GetHashCode(key) : _comparer.GetHashCode(key)) & 0x7FFFFFFF);
+
+    /// <summary>Determines whether two keys are equal under the dictionary's comparer.</summary>
+    /// <param name="left">The first key.</param>
+    /// <param name="right">The second key.</param>
+    /// <returns><see langword="true"/> when the keys are equal.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool KeysEqual(TKey left, TKey right) =>
+        _comparer is null ? EqualityComparer<TKey>.Default.Equals(left, right) : _comparer.Equals(left, right);
 
     /// <summary>Calculates the index of the bucket corresponding to the specified hash code within the current bucket array.</summary>
     /// <param name="hashCode">The hash code for which to determine the bucket index. Typically generated from a key to be stored or retrieved.</param>

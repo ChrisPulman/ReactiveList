@@ -7,7 +7,7 @@
 namespace ReactiveList.Tests;
 
 /// <summary>Contains unit tests for the QuaternaryExtensions class.</summary>
-public class QuaternaryExtensionsTests
+public sealed class QuaternaryExtensionsTests
 {
     /// <summary>The second integer value used by collection tests.</summary>
     private const int SecondCollectionValue = 2;
@@ -215,6 +215,24 @@ public class QuaternaryExtensionsTests
 
         // Should still be only 1 item (Alice from NYC)
         await Assert.That(view.Items).HasSingleItem();
+    }
+
+    /// <summary>Verifies that a stream filter with no keys matches nothing.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task MatchesAnyListKey_NoKeys_MatchesNothing()
+    {
+        using var list = new QuaternaryList<TestPerson>();
+        list.AddIndex(CityIndexName, static p => p.City);
+        SecondaryIndexFilterRequest<QuaternaryList<TestPerson>, string> empty = new(list, CityIndexName, null, []);
+        SecondaryIndexFilterRequest<QuaternaryList<TestPerson>, string> withKey = new(list, CityIndexName, null, ["NYC"]);
+        list.Add(new(AliceName, "NYC"));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(QuaternaryExtensions.MatchesAnyListKey(new(AliceName, "NYC"), empty)).IsFalse();
+            await Assert.That(QuaternaryExtensions.MatchesAnyListKey(new(AliceName, "LA"), withKey)).IsFalse();
+        }
     }
 
     /// <summary>Provides TestPerson.</summary>

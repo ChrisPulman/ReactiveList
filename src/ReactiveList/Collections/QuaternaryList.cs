@@ -13,14 +13,19 @@ namespace ReactiveList.Collections;
 /// </summary>
 /// <typeparam name="T">The type of elements stored in the list. Must be non-nullable.</typeparam>
 /// <remarks>QuaternaryList{T} is optimized for scenarios involving frequent additions, removals, and batch
-/// operations on large datasets. Internally, items are distributed across four shards to reduce contention and improve
-/// parallelism. The collection is not read-only and supports dynamic growth. Secondary indices can be added to enable
-/// efficient lookups by arbitrary keys, which is useful for advanced querying scenarios. All public methods are
-/// thread-safe. Direct index-based operations (such as Insert, RemoveAt, or setting by index) are not supported and
-/// will throw exceptions; use Add, Remove, or batch methods instead.</remarks>
-[System.Diagnostics.DebuggerDisplay("QuaternaryList: {BaseQuads}")]
+/// operations on large datasets. Internally, items are distributed across four shards, each guarded by its own reader-writer
+/// lock, to reduce contention and improve parallelism. Operations that touch several shards take the locks in ascending shard
+/// order. Change notifications are queued while the shard lock is still held, so observers see changes in the order they
+/// happened, and are delivered by a single background reader. After <see cref="Dispose"/> every operation that reads or writes
+/// items throws <see cref="ObjectDisposedException"/>. The collection is not read-only and supports dynamic growth. Secondary
+/// indices can be added to enable efficient lookups by arbitrary keys. All public methods are thread-safe. The list may hold
+/// equal items more than once; an index returns one entry per copy. Enumeration, ToArray and Snapshot work on a point-in-time
+/// copy, so a consumer can call back into the list while enumerating. Direct index-based operations (such as Insert, RemoveAt,
+/// or setting by index) are not supported and will throw exceptions; use Add, Remove, or batch methods instead. The callbacks
+/// given to Edit run while every shard is locked and must not call back into the list.</remarks>
+[System.Diagnostics.DebuggerDisplay("QuaternaryList: {Count}")]
 [SkipLocalsInit]
-public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
+public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSource<T>, INotifyPropertyChanged, IReactiveSourceWithOptions
     where T : notnull
 {
     /// <summary>Initial capacity used for buffers that collect removed items.</summary>
@@ -32,23 +37,90 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <summary>Largest buffer allocated on the stack.</summary>
     private const int StackAllocationThreshold = 1024;
 
-    /// <summary>The zero-based index of the third shard.</summary>
-    private const int ThirdShardIndex = 2;
+    /// <summary>The first shard, held in its own field so <see cref="Count"/> needs no array access.</summary>
+    private readonly QuadList<T> _first;
 
-    /// <summary>The zero-based index of the fourth shard.</summary>
-    private const int FourthShardIndex = 3;
+    /// <summary>The second shard.</summary>
+    private readonly QuadList<T> _second;
+
+    /// <summary>The third shard.</summary>
+    private readonly QuadList<T> _third;
+
+    /// <summary>The fourth shard.</summary>
+    private readonly QuadList<T> _fourth;
+
+    /// <summary>The typed shard containers.</summary>
+    private readonly QuadList<T>[] _quads;
+
+    /// <summary>The shared collection state.</summary>
+    private readonly QuaternaryState<T, T> _state;
+
+    /// <summary>The shard locks, cached from the state to save an indirection on hot paths.</summary>
+    private readonly ReaderWriterLockSlim[] _locks;
+
+    /// <summary>Initializes a new instance of the <see cref="QuaternaryList{T}"/> class.</summary>
+    /// <remarks>This constructor captures the current synchronization context, which is typically associated
+    /// with the UI thread in WPF or Windows Forms applications. Legacy collection-changed handlers are raised on it.</remarks>
+    public QuaternaryList()
+    {
+        _first = [];
+        _second = [];
+        _third = [];
+        _fourth = [];
+        _quads = [_first, _second, _third, _fourth];
+        _state = QuaternaryCore.CreateState<T, T>([_first, _second, _third, _fourth], nameof(QuaternaryList<>));
+        _locks = _state.Locks;
+    }
+
+    /// <summary>Occurs when the collection changes.</summary>
+    /// <remarks>An exception thrown by a handler is isolated: later notifications are still delivered.</remarks>
+    public event NotifyCollectionChangedEventHandler? CollectionChanged
+    {
+        add => QuaternaryEvents.AddCollectionChangedHandler(_state, this, value);
+
+        remove => QuaternaryEvents.RemoveCollectionChangedHandler(_state, value);
+    }
 
     /// <inheritdoc/>
-    protected override IReadOnlyList<IQuad<T>> BaseQuads => Quads;
+    public event PropertyChangedEventHandler? PropertyChanged;
 
-    /// <summary>Gets the typed shard containers used by the list implementation.</summary>
-    private QuadList<T>[] Quads { get; } =
-    [
-        [],
-        [],
-        [],
-        []
-    ];
+    /// <summary>Gets the total number of items contained in all shards.</summary>
+    /// <remarks>Each shard keeps its own count, so the value is exact only while no writer is running.</remarks>
+    public int Count
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => _first.VolatileCount + _second.VolatileCount + _third.VolatileCount + _fourth.VolatileCount;
+    }
+
+    /// <summary>Gets a value indicating whether the collection is read-only.</summary>
+    public bool IsReadOnly => false;
+
+    /// <summary>Gets an observable sequence that emits cache change notifications as they occur.</summary>
+    /// <remarks>
+    /// This is the primary observable for change notifications. It provides all change information
+    /// including single item changes and batch operations. An observer that throws from <c>OnNext</c> is unsubscribed and
+    /// receives the exception through its own <c>OnError</c>; other observers are unaffected. Subscribing to a disposed
+    /// collection completes immediately, and disposing the collection completes the stream after queued notifications are delivered.
+    /// </remarks>
+    public IObservable<CacheNotify<T>> Stream => QuaternaryEvents.GetStream(_state);
+
+    /// <inheritdoc/>
+    public IObservable<VersionedNotification<T>> VersionedStream => QuaternaryEvents.GetVersionedStream(_state);
+
+    /// <inheritdoc/>
+    public ReactiveSourceOptions Options { get; init; } = ReactiveSourceOptions.Default;
+
+    /// <summary>Gets a value indicating whether the object has been disposed.</summary>
+    public bool IsDisposed
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _state.Disposed) != 0;
+    }
+
+    /// <summary>Gets the current version number of the collection, which is incremented on each modification.</summary>
+    /// <remarks>This property can be used for efficient change detection without acquiring locks. Changes made while
+    /// nobody observes the collection are counted per shard, so the value only ever grows and changes with every modification.</remarks>
+    public long Version => QuaternaryCore.Version(_state);
 
     /// <summary>Gets or sets the element at the specified index.</summary>
     /// <param name="index">The zero-based index of the element.</param>
@@ -66,22 +138,27 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     public void Add(T item)
     {
         var idx = GetShardIndex(item);
-        Locks[idx].EnterWriteLock();
+        var shardLock = _locks[idx];
+        bool notify;
+        Exception? failure;
+        shardLock.EnterWriteLock();
         try
         {
-            Quads[idx].Add(item);
-            AddToCount(1);
-            if (!Indices.IsEmpty)
-            {
-                NotifyIndicesAdded(item);
-            }
+            QuaternaryCore.ThrowIfDisposed(_state);
+            _quads[idx].Add(item);
+
+            // A throwing key selector must not stop the change from being committed and announced.
+            failure = QuaternaryCore.IndexAdded(_state, item);
+            QuaternaryCore.PublishLocked(_state, idx, CacheAction.Added, item);
+            notify = _state.DeferralDepth == 0;
         }
         finally
         {
-            Locks[idx].ExitWriteLock();
+            shardLock.ExitWriteLock();
         }
 
-        Emit(CacheAction.Added, item);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
     }
 
     /// <summary>Removes the specified item from the collection.</summary>
@@ -91,234 +168,229 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     public bool Remove(T item)
     {
         var idx = GetShardIndex(item);
+        var shardLock = _locks[idx];
         bool removed;
-        Locks[idx].EnterWriteLock();
+        var notify = false;
+        Exception? failure = null;
+        shardLock.EnterWriteLock();
         try
         {
-            removed = Quads[idx].Remove(item);
+            QuaternaryCore.ThrowIfDisposed(_state);
+            removed = _quads[idx].Remove(item);
             if (removed)
             {
-                AddToCount(-1);
-                if (!Indices.IsEmpty)
-                {
-                    NotifyIndicesRemoved(item);
-                }
+                failure = QuaternaryCore.IndexRemoved(_state, item);
+                QuaternaryCore.PublishLocked(_state, idx, CacheAction.Removed, item);
+                notify = _state.DeferralDepth == 0;
             }
         }
         finally
         {
-            Locks[idx].ExitWriteLock();
+            shardLock.ExitWriteLock();
         }
 
-        if (removed)
-        {
-            Emit(CacheAction.Removed, item);
-        }
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
 
         return removed;
     }
 
+    /// <summary>Removes all items from the cache.</summary>
+    /// <exception cref="ObjectDisposedException">The collection is disposed.</exception>
+    public void Clear()
+    {
+        var notify = QuaternaryCore.Clear(_state);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+    }
+
+    /// <summary>Defers change notifications until the last active deferral is disposed.</summary>
+    /// <returns>The token that releases this deferral.</returns>
+    /// <exception cref="ObjectDisposedException">The list is disposed.</exception>
+    /// <remarks>Writes are immediately visible to readers. If the list changed, it publishes one reset when notifications resume.
+    /// Open and release deferrals outside callbacks that run under a shard lock.</remarks>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public NotificationDeferral DeferNotifications() => QuaternaryDeferrals.Begin(_state, ResumeNotifications);
+
+    /// <summary>Releases all resources used by the current instance.</summary>
+    /// <remarks>Disposal is idempotent and safe to call from several threads. The shards are released under their write locks,
+    /// so an operation already running finishes first and later operations throw <see cref="ObjectDisposedException"/>.
+    /// The notification stream completes after the notifications already queued are delivered.</remarks>
+    public void Dispose() => _ = QuaternaryCore.Dispose(_state);
+
     /// <summary>Adds the elements of the specified collection to the current set.</summary>
     /// <param name="collection">The collection of elements to add.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="collection"/> is <see langword="null"/>.</exception>
     public void AddRange(IEnumerable<T> collection)
     {
-        // Fast path for arrays
-        if (collection is T[] array)
+        ArgumentExceptionHelper.ThrowIfNull(collection);
+
+        // Adding nothing must not pay for the batch machinery's stack frame.
+        var items = ListCompat.AsSpanOrCopy(collection);
+        if (items.IsEmpty)
         {
-            AddRangeCore(array);
             return;
         }
 
-        // Fast path for IList<T>
-        if (collection is IList<T> list)
-        {
-            AddRangeCore(list);
-            return;
-        }
-
-        // Slow path: materialize
-        AddRangeCore([.. collection]);
+        AddCore(items, replace: false);
     }
 
     /// <summary>Removes all elements in the specified collection from the current set.</summary>
     /// <param name="collection">The collection of elements to remove.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="collection"/> is <see langword="null"/>.</exception>
+    /// <remarks>An item that appears n times in <paramref name="collection"/> removes up to n equal copies from the list.</remarks>
     public void RemoveRange(IEnumerable<T> collection)
     {
-        // Fast path for arrays
-        if (collection is T[] array)
-        {
-            RemoveRangeCore(array);
-            return;
-        }
+        ArgumentExceptionHelper.ThrowIfNull(collection);
 
-        // Fast path for IList<T>
-        if (collection is IList<T> list)
-        {
-            RemoveRangeCore(list);
-            return;
-        }
-
-        // Slow path: materialize
-        RemoveRangeCore([.. collection]);
+        _ = RemoveRangeCore(ListCompat.AsSpanOrCopy(collection));
     }
 
     /// <summary>Removes all elements that match the specified predicate from the collection.</summary>
     /// <param name="predicate">A function that returns true for elements that should be removed.</param>
     /// <returns>The number of elements removed from the collection.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="predicate"/> is <see langword="null"/>.</exception>
+    /// <remarks>The predicate runs on a point-in-time copy outside the locks, so it may read the list. Items added
+    /// after the copy was taken are not considered.</remarks>
     public int RemoveMany(Func<T, bool> predicate)
     {
-        ThrowHelper.ThrowIfNull(predicate);
+        ArgumentExceptionHelper.ThrowIfNull(predicate);
 
-        var totalRemoved = 0;
-
-        // Use pooled buffer for removed items
-        var removedBuffer = ArrayPool<T>.Shared.Rent(InitialRemovalBufferSize);
-        var removedCount = 0;
-
+        var snapshot = RentSnapshot(out var snapshotCount);
+        T[]? matches = null;
+        var matchCount = 0;
         try
         {
-            for (var i = 0; i < ShardCount; i++)
+            for (var i = 0; i < snapshotCount; i++)
             {
-                Locks[i].EnterWriteLock();
-                try
+                if (predicate(snapshot[i]))
                 {
-                    var quad = Quads[i];
-                    for (var j = quad.Count - 1; j >= 0; j--)
-                    {
-                        var item = quad[j];
-                        if (!predicate(item))
-                        {
-                            continue;
-                        }
-
-                        quad.RemoveAt(j);
-                        AddToCount(-1);
-                        NotifyIndicesRemoved(item);
-
-                        // Grow buffer if needed
-                        if (removedCount >= removedBuffer.Length)
-                        {
-                            QuaternaryShardHelpers.GrowPooledBuffer(ref removedBuffer, removedCount, CapacityGrowthFactor);
-                        }
-
-                        removedBuffer[removedCount] = item;
-                        removedCount++;
-                        totalRemoved++;
-                    }
-                }
-                finally
-                {
-                    Locks[i].ExitWriteLock();
+                    QuaternaryShardHelpers.AppendPooled(ref matches, ref matchCount, snapshot[i], InitialRemovalBufferSize, CapacityGrowthFactor);
                 }
             }
 
-            if (totalRemoved > 0)
-            {
-                EmitBatchRemoved(removedBuffer, removedCount);
-            }
+            return matchCount == 0 ? 0 : RemoveRangeCore(matches.AsSpan(0, matchCount));
         }
         finally
         {
-            ArrayPool<T>.Shared.Return(removedBuffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
+            ArrayPool<T>.Shared.Return(snapshot, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
+            if (matches is not null)
+            {
+                ArrayPool<T>.Shared.Return(matches, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
+            }
         }
-
-        return totalRemoved;
     }
 
     /// <summary>Performs a batch edit operation on the collection, ensuring only a single change notification is emitted.</summary>
     /// <param name="editAction">An action that receives an editable list interface to perform modifications.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="editAction"/> is <see langword="null"/>.</exception>
+    /// <remarks>The action runs while every shard is write-locked, so it must not call back into the list. If it throws,
+    /// the edits made so far stay applied, the count and indexes are updated, and the notification is still emitted.</remarks>
     public void Edit(Action<ICollection<T>> editAction)
     {
-        ThrowHelper.ThrowIfNull(editAction);
+        ArgumentExceptionHelper.ThrowIfNull(editAction);
 
-        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
+        var notify = false;
         try
         {
-            var wrapper = new QuaternaryEditWrapper(this);
-            editAction(wrapper);
-            SetCount(GetCountUnsafe());
-        }
-        finally
-        {
-            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
-        }
-
-        // Emit single batch notification after all changes
-        Emit(CacheAction.BatchOperation, default);
-    }
-
-    /// <summary>Replaces all existing items with new items atomically, emitting a single change notification.</summary>
-    /// <param name="items">The new items to replace all existing items with. Cannot be null.</param>
-    /// <remarks>This operation clears all existing items and adds the new items in a single atomic operation.
-    /// Only one change notification is emitted for the entire operation. All indices are updated accordingly.</remarks>
-    public void ReplaceAll(IEnumerable<T> items)
-    {
-        ThrowHelper.ThrowIfNull(items);
-
-        var newItems = (items as T[]) ?? [.. items];
-
-        QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
-        try
-        {
-            ClearItemsAndIndices();
-            AddReplacementItems(newItems);
-        }
-        finally
-        {
-            QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
-        }
-
-        // Emit single batch notification
-        Emit(CacheAction.BatchOperation, default);
-    }
-
-    /// <summary>Adds a secondary index to enable efficient lookups based on a specified key selector.</summary>
-    /// <typeparam name="TKey">The type of the key used for indexing.</typeparam>
-    /// <param name="name">The unique name of the index to add.</param>
-    /// <param name="keySelector">A function that extracts the key from each item for indexing.</param>
-    public void AddIndex<TKey>(string name, Func<T, TKey> keySelector)
-        where TKey : notnull
-    {
-        var index = new SecondaryIndex<T, TKey>(keySelector);
-
-        // Populate existing data
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Locks[i].EnterReadLock();
+            QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
             try
             {
-                foreach (var item in Quads[i])
+                QuaternaryCore.ThrowIfDisposed(_state);
+                notify = _state.DeferralDepth == 0;
+                try
                 {
-                    index.OnAdded(item);
+                    editAction(new QuaternaryEditWrapper(this));
+                }
+                finally
+                {
+                    QuaternaryCore.PublishMarkerLocked(_state, CacheAction.BatchOperation);
                 }
             }
             finally
             {
-                Locks[i].ExitReadLock();
+                QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
             }
         }
+        finally
+        {
+            QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        }
+    }
 
-        Indices[name] = index;
+    /// <summary>Replaces all existing items with new items atomically, emitting a single change notification.</summary>
+    /// <param name="collection">The new items to replace all existing items with. Cannot be null.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="collection"/> is <see langword="null"/>.</exception>
+    /// <remarks>This operation clears all existing items and adds the new items in a single atomic operation.
+    /// Only one change notification is emitted for the entire operation. All indices are updated accordingly.</remarks>
+    public void ReplaceAll(IEnumerable<T> collection)
+    {
+        ArgumentExceptionHelper.ThrowIfNull(collection);
+
+        AddCore(ListCompat.AsSpanOrCopy(collection), replace: true);
+    }
+
+    /// <summary>Adds a secondary index to enable efficient lookups based on a specified key selector.</summary>
+    /// <typeparam name="TIndexKey">The type of the key used for indexing.</typeparam>
+    /// <param name="indexName">The unique name of the index to add.</param>
+    /// <param name="keySelector">A function that extracts the key from each item for indexing.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="indexName"/> or <paramref name="keySelector"/> is <see langword="null"/>.</exception>
+    /// <remarks>The index is built and registered while every shard is write-locked, so no item is missed. An existing
+    /// index with the same name is replaced. If <paramref name="keySelector"/> throws while the index is built, the index is not registered.
+    /// If it throws later, during a mutation, the mutation is still committed and announced, the index does not hold that item,
+    /// and the exception propagates to the caller after the change is complete.</remarks>
+    public void AddIndex<TIndexKey>(string indexName, Func<T, TIndexKey> keySelector)
+        where TIndexKey : notnull
+    {
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
+        ArgumentExceptionHelper.ThrowIfNull(keySelector);
+
+        var index = new SecondaryIndex<T, TIndexKey>(keySelector);
+        QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
+        try
+        {
+            QuaternaryCore.ThrowIfDisposed(_state);
+            for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
+            {
+                var span = _quads[i].AsSpan();
+                for (var j = 0; j < span.Length; j++)
+                {
+                    index.OnAdded(span[j]);
+                }
+            }
+
+            QuaternaryCore.RegisterIndex(_state, indexName, index);
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
+        }
     }
 
     /// <summary>Retrieves all entities of type T that match the specified key in the given secondary index.</summary>
-    /// <typeparam name="TKey">The type of the key used to query the secondary index.</typeparam>
+    /// <typeparam name="TIndexKey">The type of the key used to query the secondary index.</typeparam>
     /// <param name="indexName">The name of the secondary index to query.</param>
     /// <param name="key">The key value to search for within the specified index.</param>
-    /// <returns>An enumerable collection of entities that match the specified key.</returns>
-    public IEnumerable<T> GetItemsBySecondaryIndex<TKey>(string indexName, TKey key)
-        where TKey : notnull =>
-        Indices.TryGetValue(indexName, out var idx) && idx is SecondaryIndex<T, TKey> typedIdx ? typedIdx.Lookup(key) : [];
+    /// <returns>An enumerable collection of entities that match the specified key, one entry per stored copy.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="indexName"/> is <see langword="null"/>.</exception>
+    public IEnumerable<T> GetItemsBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key)
+        where TIndexKey : notnull
+    {
+        ArgumentExceptionHelper.ThrowIfNull(indexName);
+        QuaternaryCore.ThrowIfDisposed(_state);
+
+        return QuaternaryCore.TryGetIndex(_state, indexName, out var idx) && idx is SecondaryIndex<T, TIndexKey> typedIdx ? typedIdx.Lookup(key) : [];
+    }
 
     /// <summary>Determines whether the specified item matches the given key in the specified secondary index.</summary>
-    /// <typeparam name="TKey">The type of the key used in the secondary index.</typeparam>
+    /// <typeparam name="TIndexKey">The type of the key used in the secondary index.</typeparam>
     /// <param name="indexName">The name of the secondary index to use for matching.</param>
     /// <param name="item">The item to check.</param>
     /// <param name="key">The key value to match against.</param>
     /// <returns><see langword="true"/> if the item's indexed value matches the specified key; otherwise, <see langword="false"/>.</returns>
-    public bool ItemMatchesSecondaryIndex<TKey>(string indexName, T item, TKey key)
-        where TKey : notnull =>
-        Indices.TryGetValue(indexName, out var idx) && idx.MatchesKey(item, key);
+    public bool ItemMatchesSecondaryIndex<TIndexKey>(string indexName, T item, TIndexKey key)
+        where TIndexKey : notnull =>
+        QuaternaryCore.TryGetIndex(_state, indexName, out var idx)
+        && (idx is SecondaryIndex<T, TIndexKey> typedIdx ? typedIdx.MatchesTypedKey(item, key) : idx.MatchesKey(item, key));
 
     /// <summary>Determines whether the collection contains a specific value.</summary>
     /// <param name="item">The value to locate.</param>
@@ -327,152 +399,95 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     public bool Contains(T item)
     {
         var idx = GetShardIndex(item);
-        Locks[idx].EnterReadLock();
+        var shardLock = _locks[idx];
+        shardLock.EnterReadLock();
         try
         {
-            // Use Span for faster iteration without enumerator allocation
-            var span = Quads[idx].AsSpan();
-            var comparer = EqualityComparer<T>.Default;
-            for (var i = 0; i < span.Length; i++)
-            {
-                if (comparer.Equals(span[i], item))
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            QuaternaryCore.ThrowIfDisposed(_state);
+            return _quads[idx].Contains(item);
         }
         finally
         {
-            Locks[idx].ExitReadLock();
+            shardLock.ExitReadLock();
         }
     }
 
     /// <summary>Copies the elements of the collection to an array.</summary>
     /// <param name="array">The destination array.</param>
     /// <param name="arrayIndex">The index at which to start copying.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="array"/> is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="arrayIndex"/> is negative.</exception>
+    /// <exception cref="ArgumentException">The destination does not have room for every element.</exception>
     public void CopyTo(T[] array, int arrayIndex)
     {
-        for (var i = 0; i < ShardCount; i++)
+        ArgumentExceptionHelper.ThrowIfNull(array);
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(arrayIndex);
+
+        QuaternaryShardHelpers.EnterAllReadLocks(_locks);
+        try
         {
-            Locks[i].EnterReadLock();
-            try
+            QuaternaryCore.ThrowIfDisposed(_state);
+            if (array.Length - arrayIndex < QuaternaryCore.SumShardCounts(_state))
             {
-                var sourceSpan = Quads[i].AsSpan();
-                var destSpan = array.AsSpan(arrayIndex, sourceSpan.Length);
-                sourceSpan.CopyTo(destSpan);
-                arrayIndex += sourceSpan.Length;
+                throw new ArgumentException("The destination array is too small.", nameof(array));
             }
-            finally
+
+            for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
             {
-                Locks[i].ExitReadLock();
+                _quads[i].CopyTo(array, arrayIndex);
+                arrayIndex += _quads[i].Count;
             }
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(_locks);
         }
     }
 
-    /// <summary>Returns an enumerator that iterates through the collection.</summary>
-    /// <returns>An enumerator for the collection.</returns>
-    public override IEnumerator<T> GetEnumerator()
+    /// <summary>Returns an array containing all elements in the collection.</summary>
+    /// <returns>An array that contains all elements of the collection. The array is empty if the collection contains no elements.</returns>
+    /// <exception cref="ObjectDisposedException">The collection is disposed.</exception>
+    public T[] ToArray()
     {
-        for (var i = 0; i < ShardCount; i++)
+        QuaternaryCore.ThrowIfDisposed(_state);
+        return Count == 0 ? [] : CopyVersioned(out _);
+    }
+
+    /// <inheritdoc/>
+    public T[] CopyVersioned(out long version)
+    {
+        QuaternaryShardHelpers.EnterAllReadLocks(_locks);
+        try
         {
-            Locks[i].EnterReadLock();
-            try
-            {
-                foreach (var item in Quads[i])
-                {
-                    yield return item;
-                }
-            }
-            finally
-            {
-                Locks[i].ExitReadLock();
-            }
+            QuaternaryCore.ThrowIfDisposed(_state);
+            version = Interlocked.Read(ref _state.Version);
+            return CopyLocked();
         }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(_locks);
+        }
+    }
+
+    /// <summary>Returns an enumerator over a point-in-time copy of the collection.</summary>
+    /// <returns>An enumerator for the collection.</returns>
+    /// <remarks>No lock is held while the enumerator is in use. Dispose the enumerator to return its buffer to the pool.</remarks>
+    public IEnumerator<T> GetEnumerator()
+    {
+        var snapshot = RentSnapshot(out var count);
+        return new PooledSnapshotEnumerator<T>(snapshot, count);
     }
 
     /// <summary>Creates a snapshot of the current items as a read-only list.</summary>
     /// <returns>A read-only list containing the items at the time of the call. The returned list is independent of subsequent
     /// changes to the original collection.</returns>
-    public IReadOnlyList<T> Snapshot()
-    {
-        var acquiredCount = 0;
-        try
-        {
-            for (; acquiredCount < ShardCount; acquiredCount++)
-            {
-                Locks[acquiredCount].EnterReadLock();
-            }
-
-            var total = 0;
-            for (var i = 0; i < ShardCount; i++)
-            {
-                total += Quads[i].Count;
-            }
-
-            var result = new T[total];
-            var offset = 0;
-            for (var i = 0; i < ShardCount; i++)
-            {
-                var quad = Quads[i];
-                quad.CopyTo(result, offset);
-                offset += quad.Count;
-            }
-
-            return result;
-        }
-        finally
-        {
-            for (var i = acquiredCount - 1; i >= 0; i--)
-            {
-                Locks[i].ExitReadLock();
-            }
-        }
-    }
-
-    /// <summary>Adds data for the AddRemoveCount operation.</summary>
-    /// <param name="shardIndex">The shardIndex value.</param>
-    /// <param name="item">The item value.</param>
-    /// <param name="remove0">The remove0 value.</param>
-    /// <param name="remove1">The remove1 value.</param>
-    /// <param name="remove2">The remove2 value.</param>
-    /// <param name="remove3">The remove3 value.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void AddRemoveCount(
-        int shardIndex,
-        T item,
-        ref Dictionary<T, int>? remove0,
-        ref Dictionary<T, int>? remove1,
-        ref Dictionary<T, int>? remove2,
-        ref Dictionary<T, int>? remove3)
-    {
-        var counts = shardIndex switch
-        {
-            0 => remove0 ??= [],
-            1 => remove1 ??= [],
-            ThirdShardIndex => remove2 ??= [],
-            _ => remove3 ??= [],
-        };
+    public IReadOnlyList<T> Snapshot() => ToArray();
 
-        counts[item] = counts.TryGetValue(item, out var existing) ? existing + 1 : 1;
-    }
-
-    /// <summary>Copies data for the CopyRemoved operation.</summary>
-    /// <param name="source">The source value.</param>
-    /// <param name="destination">The destination value.</param>
-    /// <param name="offset">The offset value.</param>
+    /// <summary>Returns an enumerator that iterates through the collection.</summary>
+    /// <returns>An <see cref="IEnumerator"/> object that can be used to iterate through the collection.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void CopyRemoved(List<T>? source, T[] destination, ref int offset)
-    {
-        if (source is null)
-        {
-            return;
-        }
-
-        source.CopyTo(destination, offset);
-        offset += source.Count;
-    }
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     /// <summary>Calculates the shard index for the specified item based on its hash code.</summary>
     /// <param name="item">The item for which to compute the shard index. Can be null.</param>
@@ -480,121 +495,49 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int GetShardIndex(T? item) => ShardHash.GetShardIndex4(item);
 
-    /// <summary>Rents one replacement buffer for each non-empty shard.</summary>
-    /// <param name="bucketCounts">The number of items assigned to each shard.</param>
-    /// <returns>The shard buffers.</returns>
-    private static T[][] RentReplacementBuckets(ReadOnlySpan<int> bucketCounts)
+    /// <summary>Routes each item to its shard and counts the items per shard, without a delegate call per item.</summary>
+    /// <param name="items">The items to route.</param>
+    /// <param name="shardIndexes">Receives the shard of each item.</param>
+    /// <param name="shardCounts">Receives the number of items routed to each shard.</param>
+    private static void PartitionItems(ReadOnlySpan<T> items, Span<int> shardIndexes, Span<int> shardCounts)
     {
-        var bucketArrays = new T[ShardCount][];
-        for (var i = 0; i < ShardCount; i++)
-        {
-            bucketArrays[i] = bucketCounts[i] == 0 ? [] : ArrayPool<T>.Shared.Rent(bucketCounts[i]);
-        }
-
-        return bucketArrays;
-    }
-
-    /// <summary>Populates rented shard buffers using precomputed write offsets.</summary>
-    /// <param name="items">The replacement items.</param>
-    /// <param name="bucketArrays">The destination shard buffers.</param>
-    /// <param name="bucketIndexes">The next write index for each shard.</param>
-    private static void PopulateReplacementBuckets(T[] items, T[][] bucketArrays, Span<int> bucketIndexes)
-    {
+        shardCounts.Clear();
         for (var i = 0; i < items.Length; i++)
         {
-            var item = items[i];
-            var shardIndex = GetShardIndex(item);
-            bucketArrays[shardIndex][bucketIndexes[shardIndex]] = item;
-            bucketIndexes[shardIndex]++;
+            var shardIndex = GetShardIndex(items[i]);
+            shardIndexes[i] = shardIndex;
+            shardCounts[shardIndex]++;
         }
     }
 
-    /// <summary>Returns every rented replacement buffer to the shared pool.</summary>
-    /// <param name="bucketArrays">The shard buffers.</param>
-    /// <param name="bucketCounts">The active item count in each buffer.</param>
-    private static void ReturnReplacementBuckets(T[][] bucketArrays, ReadOnlySpan<int> bucketCounts)
+    /// <summary>Copies the list while all shard locks are held.</summary>
+    /// <returns>The contents in shard order.</returns>
+    private T[] CopyLocked()
     {
-        for (var i = 0; i < ShardCount; i++)
+        var total = QuaternaryCore.SumShardCounts(_state);
+        if (total == 0)
         {
-            if (bucketCounts[i] != 0)
-            {
-                ArrayPool<T>.Shared.Return(bucketArrays[i], clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
-            }
+            return [];
         }
+
+        // Every shard lock is held, so the counts cannot change before the copies fill the array.
+        var result = ArrayCompat.AllocateForFullOverwrite<T>(total);
+        var offset = 0;
+        for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
+        {
+            _quads[i].CopyTo(result, offset);
+            offset += _quads[i].Count;
+        }
+
+        return result;
     }
 
-    /// <summary>Clears every shard and secondary index while all shard locks are held.</summary>
-    private void ClearItemsAndIndices()
+    /// <summary>Releases the token and reports any deferred property changes outside the shard locks.</summary>
+    /// <param name="release">The shared token state.</param>
+    private void ResumeNotifications(NotificationDeferralState release)
     {
-        for (var i = 0; i < ShardCount; i++)
-        {
-            Quads[i].Clear();
-        }
-
-        SetCount(0);
-        foreach (var pair in Indices)
-        {
-            pair.Value.Clear();
-        }
-    }
-
-    /// <summary>Adds replacement items from pre-grouped pooled shard buffers.</summary>
-    /// <param name="items">The replacement items.</param>
-    private void AddReplacementItems(T[] items)
-    {
-        if (items.Length == 0)
-        {
-            return;
-        }
-
-        Span<int> bucketCounts = stackalloc int[ShardCount];
-        Span<int> bucketIndexes = stackalloc int[ShardCount];
-        bucketCounts.Clear();
-        bucketIndexes.Clear();
-        for (var i = 0; i < items.Length; i++)
-        {
-            bucketCounts[GetShardIndex(items[i])]++;
-        }
-
-        var bucketArrays = RentReplacementBuckets(bucketCounts);
-        try
-        {
-            PopulateReplacementBuckets(items, bucketArrays, bucketIndexes);
-            AppendReplacementBuckets(bucketArrays, bucketCounts);
-        }
-        finally
-        {
-            ReturnReplacementBuckets(bucketArrays, bucketCounts);
-        }
-    }
-
-    /// <summary>Appends grouped replacement buffers to their destination shards.</summary>
-    /// <param name="bucketArrays">The populated shard buffers.</param>
-    /// <param name="bucketCounts">The active item count in each buffer.</param>
-    private void AppendReplacementBuckets(T[][] bucketArrays, ReadOnlySpan<int> bucketCounts)
-    {
-        var hasIndices = !Indices.IsEmpty;
-        for (var shardIndex = 0; shardIndex < ShardCount; shardIndex++)
-        {
-            var bucketCount = bucketCounts[shardIndex];
-            if (bucketCount == 0)
-            {
-                continue;
-            }
-
-            var bucket = bucketArrays[shardIndex].AsSpan(0, bucketCount);
-            Quads[shardIndex].AddRange(bucket);
-            AddToCount(bucketCount);
-            if (!hasIndices)
-            {
-                continue;
-            }
-
-            for (var i = 0; i < bucket.Length; i++)
-            {
-                NotifyIndicesAdded(bucket[i]);
-            }
-        }
+        var notify = QuaternaryDeferrals.End(_state, release, CopyLocked);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
     }
 
     /// <summary>Retrieves the element at the specified global index across all shards.</summary>
@@ -604,43 +547,73 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
     /// <exception cref="ArgumentOutOfRangeException">Thrown when the specified index is less than 0 or greater than or equal to the total number of elements.</exception>
     private T GetAtGlobalIndex(int index)
     {
-        for (var i = 0; i < ShardCount; i++)
+        // Only the shards up to the one holding the item decide its position, so the read locks are taken in ascending
+        // order and kept until the item is read, and a lookup in an early shard never touches the later locks.
+        var held = 0;
+        try
         {
-            Locks[i].EnterReadLock();
-            try
+            while (held < QuaternaryCore.FixedShardCount)
             {
-                var quadCount = Quads[i].Count;
+                _locks[held].EnterReadLock();
+                held++;
+                QuaternaryCore.ThrowIfDisposed(_state);
+                if (index < 0)
+                {
+                    break;
+                }
+
+                var quad = _quads[held - 1];
+                var quadCount = quad.Count;
                 if (index < quadCount)
                 {
-                    return Quads[i][index];
+                    return quad[index];
                 }
 
                 index -= quadCount;
             }
-            finally
-            {
-                Locks[i].ExitReadLock();
-            }
-        }
 
-        throw new ArgumentOutOfRangeException(nameof(index));
+            throw new ArgumentOutOfRangeException(nameof(index));
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitReadLocks(_locks, held);
+        }
     }
 
-    /// <summary>Adds the specified array of items to the collection, distributing them across internal shards as appropriate.</summary>
-    /// <param name="items">The array of items to add to the collection. Cannot be null. Items are assigned to shards based on their shard
-    /// index.</param>
-    /// <remarks>This method optimizes insertion by batching items and distributing them to shards in parallel
-    /// when the number of items exceeds a predefined threshold. For smaller batches, insertion is performed
-    /// sequentially. The method is intended for internal use and does not perform input validation; callers must ensure
-    /// that the input array is not null.</remarks>
-    private void AddRangeCore(T[] items)
+    /// <summary>Copies every item into a rented array while holding all shard read locks.</summary>
+    /// <param name="count">Receives the number of items copied.</param>
+    /// <returns>A rented array the caller must return to the shared pool.</returns>
+    private T[] RentSnapshot(out int count)
+    {
+        QuaternaryShardHelpers.EnterAllReadLocks(_locks);
+        try
+        {
+            QuaternaryCore.ThrowIfDisposed(_state);
+            count = QuaternaryCore.SumShardCounts(_state);
+            var buffer = ArrayPool<T>.Shared.Rent(count);
+            var offset = 0;
+            for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
+            {
+                _quads[i].CopyTo(buffer, offset);
+                offset += _quads[i].Count;
+            }
+
+            return buffer;
+        }
+        finally
+        {
+            QuaternaryShardHelpers.ExitAllReadLocks(_locks);
+        }
+    }
+
+    /// <summary>Adds the items to the shards, optionally replacing the current contents, and publishes one notification.</summary>
+    /// <param name="items">The items to add.</param>
+    /// <param name="replace">Whether the existing items are removed first.</param>
+    private void AddCore(ReadOnlySpan<T> items, bool replace)
     {
         var count = items.Length;
-        if (count == 0)
-        {
-            return;
-        }
-
+        bool notify;
+        Exception? failure = null;
         var rentedShardIndexes = (int[]?)null;
         var shardIndexes = count <= StackAllocationThreshold
             ? stackalloc int[count]
@@ -648,20 +621,42 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
 
         try
         {
-            Span<int> shardCounts = stackalloc int[ShardCount];
-            var itemsSpan = items.AsSpan();
-            _ = QuaternaryShardHelpers.PartitionSpan(itemsSpan, shardIndexes, shardCounts, GetShardIndex);
+            Span<int> shardCounts = stackalloc int[QuaternaryCore.FixedShardCount];
+            PartitionItems(items, shardIndexes, shardCounts);
 
-            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
+            QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
             try
             {
+                QuaternaryCore.ThrowIfDisposed(_state);
+                if (replace)
+                {
+                    ClearShards();
+                }
+
                 EnsureShardCapacities(shardCounts);
-                AddPreparedItems(itemsSpan, shardIndexes, !Indices.IsEmpty);
-                AddToCount(count);
+                for (var i = 0; i < count; i++)
+                {
+                    _quads[shardIndexes[i]].AddAssumeCapacity(items[i]);
+
+                    // A throwing key selector must not leave the rest of the batch unstored or the change unannounced.
+                    var indexFailure = QuaternaryCore.IndexAdded(_state, items[i]);
+                    failure ??= indexFailure;
+                }
+
+                if (replace)
+                {
+                    QuaternaryCore.PublishMarkerLocked(_state, CacheAction.BatchOperation);
+                }
+                else
+                {
+                    QuaternaryCore.PublishBatchLocked(_state, 0, CacheAction.BatchAdded, items);
+                }
+
+                notify = _state.DeferralDepth == 0;
             }
             finally
             {
-                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
+                QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
             }
         }
         finally
@@ -672,270 +667,186 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
             }
         }
 
-        EmitBatchAddedDirect(items, count);
+        QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+        QuaternaryCore.RethrowIfFailed(failure);
     }
 
-    /// <summary>Adds the elements of the specified list to the collection, distributing them across internal shards as appropriate.</summary>
-    /// <param name="items">The list of items to add to the collection. Cannot be null. Items are assigned to shards based on their shard
-    /// index.</param>
-    private void AddRangeCore(IList<T> items)
+    /// <summary>Clears every shard, the count, and the indexes while all shard locks are held.</summary>
+    private void ClearShards()
     {
-        var count = items.Count;
-        if (count == 0)
+        for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
         {
-            return;
+            _quads[i].Clear();
         }
 
-        var rentedShardIndexes = (int[]?)null;
-        var shardIndexes = count <= StackAllocationThreshold
-            ? stackalloc int[count]
-            : (rentedShardIndexes = ArrayPool<int>.Shared.Rent(count)).AsSpan(0, count);
-
-        try
-        {
-            Span<int> shardCounts = stackalloc int[ShardCount];
-            _ = QuaternaryShardHelpers.PartitionList(items, count, shardIndexes, shardCounts, GetShardIndex);
-
-            QuaternaryShardHelpers.EnterAllWriteLocks(Locks);
-            try
-            {
-                EnsureShardCapacities(shardCounts);
-                AddPreparedItems(items, shardIndexes, !Indices.IsEmpty);
-                AddToCount(count);
-            }
-            finally
-            {
-                QuaternaryShardHelpers.ExitAllWriteLocks(Locks);
-            }
-        }
-        finally
-        {
-            if (rentedShardIndexes is not null)
-            {
-                ArrayPool<int>.Shared.Return(rentedShardIndexes);
-            }
-        }
-
-        EmitBatchAddedFromList(items, count);
+        QuaternaryCore.ClearIndices(_state);
     }
 
     /// <summary>Ensures each shard can accept its prepared additions without resizing.</summary>
     /// <param name="shardCounts">The number of additions prepared for each shard.</param>
     private void EnsureShardCapacities(ReadOnlySpan<int> shardCounts)
     {
-        for (var i = 0; i < ShardCount; i++)
+        for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
         {
             if (shardCounts[i] == 0)
             {
                 continue;
             }
 
-            var quad = Quads[i];
+            var quad = _quads[i];
             quad.EnsureCapacity(quad.Count + shardCounts[i]);
         }
     }
 
-    /// <summary>Adds prepared array items directly to their shards.</summary>
-    /// <param name="items">The items to add.</param>
-    /// <param name="shardIndexes">The precomputed shard for each item.</param>
-    /// <param name="hasIndices">Whether secondary indices need updates.</param>
-    private void AddPreparedItems(ReadOnlySpan<T> items, ReadOnlySpan<int> shardIndexes, bool hasIndices)
+    /// <summary>Removes the specified items from the collection, one shard at a time.</summary>
+    /// <param name="items">The items to remove; an item listed n times removes up to n copies.</param>
+    /// <returns>The number of items removed.</returns>
+    private int RemoveRangeCore(ReadOnlySpan<T> items)
     {
-        for (var i = 0; i < items.Length; i++)
+        if (items.IsEmpty)
         {
-            AddPreparedItem(items[i], shardIndexes[i], hasIndices);
+            return 0;
         }
+
+        // The counts live in pooled arrays, and only the shards that can hold a requested item are scanned.
+        var counts = PooledItemCounts<T>.Create(items.Length);
+        var removed = 0;
+        var notify = false;
+        Exception? failure = null;
+        try
+        {
+            var shardMask = 0;
+            for (var i = 0; i < items.Length; i++)
+            {
+                counts.Add(items[i]);
+                shardMask |= 1 << GetShardIndex(items[i]);
+            }
+
+            try
+            {
+                QuaternaryShardHelpers.EnterAllWriteLocks(_locks);
+                try
+                {
+                    QuaternaryCore.ThrowIfDisposed(_state);
+                    var before = QuaternaryCore.SumShardCounts(_state);
+                    try
+                    {
+                        removed = RemoveCountedItemsLocked(ref counts, shardMask, items.Length, out failure);
+                    }
+                    finally
+                    {
+                        // Hashing a stored item runs user code, so a removal can stop part-way and still have changed the list.
+                        notify = QuaternaryCore.SumShardCounts(_state) != before && _state.DeferralDepth == 0;
+                    }
+                }
+                finally
+                {
+                    QuaternaryShardHelpers.ExitAllWriteLocks(_locks);
+                }
+            }
+            finally
+            {
+                QuaternaryCore.RaisePropertyChanged(PropertyChanged, this, notify);
+            }
+        }
+        finally
+        {
+            counts.Dispose();
+        }
+
+        QuaternaryCore.RethrowIfFailed(failure);
+        return removed;
     }
 
-    /// <summary>Adds prepared list items directly to their shards.</summary>
-    /// <param name="items">The items to add.</param>
-    /// <param name="shardIndexes">The precomputed shard for each item.</param>
-    /// <param name="hasIndices">Whether secondary indices need updates.</param>
-    private void AddPreparedItems(IList<T> items, ReadOnlySpan<int> shardIndexes, bool hasIndices)
+    /// <summary>Removes the counted items from the shards that can hold them and publishes one notification; the caller holds all write locks.</summary>
+    /// <param name="counts">How many copies of each item to remove.</param>
+    /// <param name="shardMask">A bit for every shard that can hold a requested item.</param>
+    /// <param name="requested">The total number of copies requested.</param>
+    /// <param name="failure">Receives the first exception a key selector threw while the indexes were updated, or <see langword="null"/>.</param>
+    /// <returns>The number of items removed.</returns>
+    /// <remarks>If user code throws part-way, the items removed so far are still counted, indexed and announced before the exception propagates.</remarks>
+    private int RemoveCountedItemsLocked(ref PooledItemCounts<T> counts, int shardMask, int requested, out Exception? failure)
     {
-        for (var i = 0; i < shardIndexes.Length; i++)
+        failure = null;
+        var observed = QuaternaryCore.HasChangeObservers(_state);
+        var before = QuaternaryCore.SumShardCounts(_state);
+        var buffer = RentRemovalBuffer(observed, Math.Min(requested, before));
+        var removed = 0;
+        try
         {
-            AddPreparedItem(items[i], shardIndexes[i], hasIndices);
+            for (var shard = 0; shard < QuaternaryCore.FixedShardCount; shard++)
+            {
+                if ((shardMask & (1 << shard)) != 0)
+                {
+                    removed += _quads[shard].RemoveMatching(ref counts, buffer is null ? default : buffer.AsSpan(removed));
+                }
+            }
         }
+        finally
+        {
+            removed = before - QuaternaryCore.SumShardCounts(_state);
+            if (removed > 0)
+            {
+                failure = IndexRemovedItems(buffer, removed);
+                PublishRemoved(observed ? buffer : null, removed);
+            }
+
+            if (buffer is not null && !observed)
+            {
+                ArrayPool<T>.Shared.Return(buffer, clearArray: ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>());
+            }
+        }
+
+        return removed;
     }
 
-    /// <summary>Adds one item after its shard has been selected and locked.</summary>
-    /// <param name="item">The item to add.</param>
-    /// <param name="shardIndex">The precomputed shard index.</param>
-    /// <param name="hasIndices">Whether secondary indices need updates.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void AddPreparedItem(T item, int shardIndex, bool hasIndices)
+    /// <summary>Gets the buffer that collects removed items, or <see langword="null"/> when nobody needs them.</summary>
+    /// <param name="observed">Whether a subscriber needs the removed items.</param>
+    /// <param name="limit">The largest number of items that can be removed.</param>
+    /// <returns>A plain array for subscribers (published batches are never pooled), a rented array for indexes only, or <see langword="null"/>.</returns>
+    private T[]? RentRemovalBuffer(bool observed, int limit)
     {
-        Quads[shardIndex].AddAssumeCapacity(item);
-        if (!hasIndices)
+        if (observed)
         {
-            return;
+            return new T[limit];
         }
 
-        NotifyIndicesAdded(item);
+        return QuaternaryCore.HasIndexes(_state) ? ArrayPool<T>.Shared.Rent(limit) : null;
     }
 
-    /// <summary>Removes the specified items from the collection, processing them in batches for efficiency.</summary>
-    /// <param name="items">An array of items to remove from the collection. The array must not be null, but may be empty.</param>
-    /// <remarks>This method distributes removal operations across internal shards and may perform removals in
-    /// parallel for large input arrays to improve performance. Removal is performed in batch, and any associated
-    /// indices are updated accordingly. The method is not thread-safe and should be called only when appropriate
-    /// synchronization is ensured by the caller.</remarks>
-    private void RemoveRangeCore(T[] items)
+    /// <summary>Notifies the indexes of every removed item.</summary>
+    /// <param name="buffer">The buffer holding the removed items, or <see langword="null"/>.</param>
+    /// <param name="removed">The number of removed items.</param>
+    /// <returns>The first exception a key selector threw, or <see langword="null"/>; every item is still removed from the indexes that can key it.</returns>
+    private Exception? IndexRemovedItems(T[]? buffer, int removed)
     {
-        var count = items.Length;
-        if (count == 0)
-        {
-            return;
-        }
-
-        Dictionary<T, int>? remove0 = null;
-        Dictionary<T, int>? remove1 = null;
-        Dictionary<T, int>? remove2 = null;
-        Dictionary<T, int>? remove3 = null;
-        var itemsSpan = items.AsSpan();
-
-        for (var i = 0; i < count; i++)
-        {
-            var item = itemsSpan[i];
-            AddRemoveCount(GetShardIndex(item), item, ref remove0, ref remove1, ref remove2, ref remove3);
-        }
-
-        RemoveFromShards(remove0, remove1, remove2, remove3);
-    }
-
-    /// <summary>Removes the specified collection of items from the data structure in a batch operation.</summary>
-    /// <param name="items">The list of items to remove. Cannot be null. Items that are not present in the data structure are ignored.</param>
-    /// <remarks>This method performs removals in a sharded and potentially parallelized manner for improved
-    /// performance with large collections. Removal notifications are triggered for each item that is successfully
-    /// removed. The operation is thread-safe.</remarks>
-    private void RemoveRangeCore(IList<T> items)
-    {
-        var count = items.Count;
-        if (count == 0)
-        {
-            return;
-        }
-
-        Dictionary<T, int>? remove0 = null;
-        Dictionary<T, int>? remove1 = null;
-        Dictionary<T, int>? remove2 = null;
-        Dictionary<T, int>? remove3 = null;
-
-        for (var i = 0; i < count; i++)
-        {
-            var item = items[i];
-            AddRemoveCount(GetShardIndex(item), item, ref remove0, ref remove1, ref remove2, ref remove3);
-        }
-
-        RemoveFromShards(remove0, remove1, remove2, remove3);
-    }
-
-    /// <summary>Removes data for the RemoveFromShards operation.</summary>
-    /// <param name="remove0">The remove0 value.</param>
-    /// <param name="remove1">The remove1 value.</param>
-    /// <param name="remove2">The remove2 value.</param>
-    /// <param name="remove3">The remove3 value.</param>
-    private void RemoveFromShards(
-        Dictionary<T, int>? remove0,
-        Dictionary<T, int>? remove1,
-        Dictionary<T, int>? remove2,
-        Dictionary<T, int>? remove3)
-    {
-        var hasIndices = !Indices.IsEmpty;
-        var captureRemovedItems = hasIndices || HasChangeObservers();
-        var totalRemoved = 0;
-
-        var removed0 = RemoveFromShard(0, remove0, captureRemovedItems, hasIndices, ref totalRemoved);
-        var removed1 = RemoveFromShard(1, remove1, captureRemovedItems, hasIndices, ref totalRemoved);
-        var removed2 = RemoveFromShard(ThirdShardIndex, remove2, captureRemovedItems, hasIndices, ref totalRemoved);
-        var removed3 = RemoveFromShard(FourthShardIndex, remove3, captureRemovedItems, hasIndices, ref totalRemoved);
-
-        if (totalRemoved == 0)
-        {
-            return;
-        }
-
-        AddToCount(-totalRemoved);
-        EmitRemovedItems(totalRemoved, removed0, removed1, removed2, removed3);
-    }
-
-    /// <summary>Removes data for the RemoveFromShard operation.</summary>
-    /// <param name="shardIndex">The shardIndex value.</param>
-    /// <param name="removeCounts">The removeCounts value.</param>
-    /// <param name="captureRemovedItems">The captureRemovedItems value.</param>
-    /// <param name="hasIndices">The hasIndices value.</param>
-    /// <param name="totalRemoved">The totalRemoved value.</param>
-    /// <returns>The removed items when they are captured; otherwise, <see langword="null"/>.</returns>
-    private List<T>? RemoveFromShard(
-        int shardIndex,
-        Dictionary<T, int>? removeCounts,
-        bool captureRemovedItems,
-        bool hasIndices,
-        ref int totalRemoved)
-    {
-        if (removeCounts is null)
+        if (buffer is null || !QuaternaryCore.HasIndexes(_state))
         {
             return null;
         }
 
-        var removedItems = captureRemovedItems ? new List<T>(Math.Min(removeCounts.Count, Quads[shardIndex].Count)) : null;
-        Locks[shardIndex].EnterWriteLock();
-        try
+        Exception? failure = null;
+        for (var i = 0; i < removed; i++)
         {
-            totalRemoved += Quads[shardIndex].RemoveMatching(removeCounts, removedItems);
-        }
-        finally
-        {
-            Locks[shardIndex].ExitWriteLock();
+            var indexFailure = QuaternaryCore.IndexRemoved(_state, buffer[i]);
+            failure ??= indexFailure;
         }
 
-        if (hasIndices && removedItems is not null)
-        {
-            for (var i = 0; i < removedItems.Count; i++)
-            {
-                NotifyIndicesRemoved(removedItems[i]);
-            }
-        }
-
-        return removedItems;
+        return failure;
     }
 
-    /// <summary>Performs the EmitRemovedItems operation.</summary>
-    /// <param name="totalRemoved">The totalRemoved value.</param>
-    /// <param name="removed0">The removed0 value.</param>
-    /// <param name="removed1">The removed1 value.</param>
-    /// <param name="removed2">The removed2 value.</param>
-    /// <param name="removed3">The removed3 value.</param>
-    private void EmitRemovedItems(int totalRemoved, List<T>? removed0, List<T>? removed1, List<T>? removed2, List<T>? removed3)
+    /// <summary>Publishes a removal batch when the buffer is publishable; otherwise only advances the version.</summary>
+    /// <param name="publishable">A plain array holding the removed items, or <see langword="null"/> when nobody is listening.</param>
+    /// <param name="removed">The number of removed items.</param>
+    private void PublishRemoved(T[]? publishable, int removed)
     {
-        if (!HasChangeObservers())
+        if (publishable is null)
         {
-            Emit(CacheAction.BatchRemoved, default);
+            QuaternaryCore.AdvanceVersion(_state, 0);
             return;
         }
 
-        var removed = new T[totalRemoved];
-        var offset = 0;
-        CopyRemoved(removed0, removed, ref offset);
-        CopyRemoved(removed1, removed, ref offset);
-        CopyRemoved(removed2, removed, ref offset);
-        CopyRemoved(removed3, removed, ref offset);
-
-        EmitOwnedBatchRemoved(removed, removed.Length);
-    }
-
-    /// <summary>Gets data for the GetCountUnsafe operation.</summary>
-    /// <returns>The current item count without acquiring locks.</returns>
-    private int GetCountUnsafe()
-    {
-        var count = 0;
-        for (var i = 0; i < ShardCount; i++)
-        {
-            count += Quads[i].Count;
-        }
-
-        return count;
+        QuaternaryCore.PublishOwnedBatchLocked(_state, 0, CacheAction.BatchRemoved, publishable, removed);
     }
 
     /// <summary>Internal wrapper for Edit operations that bypasses locking and notifications.</summary>
@@ -944,31 +855,12 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         /// <summary>The list whose shards are edited.</summary>
         private readonly QuaternaryList<T> _parent;
 
-        /// <summary>Indicates whether secondary indexes must be maintained.</summary>
-        private readonly bool _hasIndices;
-
         /// <summary>Initializes a new instance of the <see cref="QuaternaryEditWrapper"/> class.</summary>
-        /// <param name="parent">The parent value.</param>
-        internal QuaternaryEditWrapper(QuaternaryList<T> parent)
-        {
-            _parent = parent;
-            _hasIndices = !parent.Indices.IsEmpty;
-        }
+        /// <param name="parent">The list being edited.</param>
+        internal QuaternaryEditWrapper(QuaternaryList<T> parent) => _parent = parent;
 
         /// <summary>Gets the total number of items contained in all shards.</summary>
-        public int Count
-        {
-            get
-            {
-                var count = 0;
-                for (var i = 0; i < ShardCount; i++)
-                {
-                    count += _parent.Quads[i].Count;
-                }
-
-                return count;
-            }
-        }
+        public int Count => QuaternaryCore.SumShardCounts(_parent._state);
 
         /// <summary>Gets a value indicating whether the collection is read-only.</summary>
         public bool IsReadOnly => false;
@@ -978,14 +870,10 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Add(T item)
         {
-            var idx = GetShardIndex(item);
-            _parent.Quads[idx].Add(item);
-            if (!_hasIndices)
-            {
-                return;
-            }
+            _parent._quads[GetShardIndex(item)].Add(item);
 
-            _parent.NotifyIndicesAdded(item);
+            // The edit still commits and announces what it changed when the exception leaves the action.
+            QuaternaryCore.RethrowIfFailed(QuaternaryCore.IndexAdded(_parent._state, item));
         }
 
         /// <summary>Removes the specified item from the collection.</summary>
@@ -993,81 +881,52 @@ public class QuaternaryList<T> : QuaternaryBase<T, T>, IQuaternaryList<T>
         /// <returns>true if the item was successfully removed; otherwise, false.</returns>
         public bool Remove(T item)
         {
-            var idx = GetShardIndex(item);
-            if (!_parent.Quads[idx].Remove(item))
+            if (!_parent._quads[GetShardIndex(item)].Remove(item))
             {
                 return false;
             }
 
-            if (!_hasIndices)
-            {
-                return true;
-            }
-
-            _parent.NotifyIndicesRemoved(item);
+            QuaternaryCore.RethrowIfFailed(QuaternaryCore.IndexRemoved(_parent._state, item));
             return true;
         }
 
         /// <summary>Removes all items from the collection, including all shards and associated indices.</summary>
-        /// <remarks>After calling this method, the collection will be empty and any indices will also be
-        /// cleared. This operation affects all shards managed by the parent object.</remarks>
         public void Clear()
         {
-            for (var i = 0; i < ShardCount; i++)
+            for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
             {
-                _parent.Quads[i].Clear();
+                _parent._quads[i].Clear();
             }
 
-            if (!_hasIndices)
-            {
-                return;
-            }
-
-            foreach (var pair in _parent.Indices)
-            {
-                pair.Value.Clear();
-            }
+            QuaternaryCore.ClearIndices(_parent._state);
         }
 
         /// <summary>Determines whether the collection contains a specific value.</summary>
         /// <param name="item">The value to locate in the collection.</param>
         /// <returns>true if the item is found in the collection; otherwise, false.</returns>
-        public bool Contains(T item)
-        {
-            var idx = GetShardIndex(item);
-            return _parent.Quads[idx].Contains(item);
-        }
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public bool Contains(T item) => _parent._quads[GetShardIndex(item)].Contains(item);
 
         /// <summary>Copies the elements of the collection to the specified array, starting at the specified array index.</summary>
-        /// <param name="array">The one-dimensional array that is the destination of the elements copied from the collection. The array must
-        /// have zero-based indexing.</param>
+        /// <param name="array">The one-dimensional array that is the destination of the elements copied from the collection.</param>
         /// <param name="arrayIndex">The zero-based index in the destination array at which copying begins.</param>
-        /// <remarks>The destination array must be large enough to contain all the elements of the
-        /// collection starting at the specified index. If the array is not large enough, an exception will be
-        /// thrown.</remarks>
         public void CopyTo(T[] array, int arrayIndex)
         {
-            for (var i = 0; i < ShardCount; i++)
+            for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
             {
-                var quad = _parent.Quads[i];
+                var quad = _parent._quads[i];
                 quad.CopyTo(array, arrayIndex);
                 arrayIndex += quad.Count;
             }
         }
 
-        /// <summary>Returns an enumerator that iterates through the collection of items contained in all shards.</summary>
+        /// <summary>Returns an enumerator over a copy of the items contained in all shards.</summary>
         /// <returns>An enumerator that can be used to iterate through the items in the collection.</returns>
-        /// <remarks>The enumeration traverses the items in each shard in order, starting from the first
-        /// shard to the last. The order of items within each shard is preserved.</remarks>
         public IEnumerator<T> GetEnumerator()
         {
-            for (var i = 0; i < ShardCount; i++)
-            {
-                foreach (var item in _parent.Quads[i])
-                {
-                    yield return item;
-                }
-            }
+            var copy = new T[Count];
+            CopyTo(copy, 0);
+            return ((IEnumerable<T>)copy).GetEnumerator();
         }
 
         /// <summary>Returns an enumerator that iterates through the collection.</summary>

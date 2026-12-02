@@ -11,13 +11,19 @@ namespace ReactiveList.Internal;
 /// <summary>Bridges observable inner-state streams onto public <see cref="INotifyCollectionChanged"/> and <see cref="INotifyPropertyChanged"/> facades.</summary>
 internal static class FacadeNotificationHelper
 {
+    /// <summary>The shared event args for a change of <c>Count</c>.</summary>
+    private static readonly PropertyChangedEventArgs CountChangedArgs = new("Count");
+
+    /// <summary>The shared event args for a change of the indexer.</summary>
+    private static readonly PropertyChangedEventArgs IndexerChangedArgs = new("Item[]");
+
     /// <summary>Creates a cold observable that forwards <see cref="ObservableCollection{T}.CollectionChanged"/> while subscribed.</summary>
     /// <typeparam name="T">The item type in <paramref name="collection"/>.</typeparam>
     /// <param name="collection">The observable collection to observe.</param>
     /// <returns>An observable sequence of collection-change event arguments.</returns>
     internal static IObservable<NotifyCollectionChangedEventArgs> ObserveCollectionChanges<T>(ObservableCollection<T> collection)
     {
-        ThrowHelper.ThrowIfNull(collection);
+        ArgumentExceptionHelper.ThrowIfNull(collection);
 
         return Signal.Create<NotifyCollectionChangedEventArgs>(observer =>
         {
@@ -35,14 +41,14 @@ internal static class FacadeNotificationHelper
     /// <returns>An observable sequence of property-change event arguments.</returns>
     internal static IObservable<PropertyChangedEventArgs> ObserveCollectionPropertyChanges<T>(ObservableCollection<T> collection)
     {
-        ThrowHelper.ThrowIfNull(collection);
+        ArgumentExceptionHelper.ThrowIfNull(collection);
 
         return Signal.Create<PropertyChangedEventArgs>(observer =>
         {
             NotifyCollectionChangedEventHandler typedHandler = (_, _) =>
             {
-                observer.OnNext(new("Count"));
-                observer.OnNext(new("Item[]"));
+                observer.OnNext(CountChangedArgs);
+                observer.OnNext(IndexerChangedArgs);
             };
             collection.CollectionChanged += typedHandler;
             return Scope.Create(
@@ -63,21 +69,31 @@ internal static class FacadeNotificationHelper
         IObservable<NotifyCollectionChangedEventArgs> source,
         NotifyCollectionChangedEventHandler? handler)
     {
-        ThrowHelper.ThrowIfNull(state);
+        ArgumentExceptionHelper.ThrowIfNull(state);
         state.AddCollectionHandler(facade, source, handler);
     }
+
+    /// <summary>Adds a collection-changed handler to a relay state that is created on the first handler, so a facade nobody listens to never allocates one.</summary>
+    /// <param name="state">The facade's relay state slot.</param>
+    /// <param name="facade">The public facade instance reported as the sender on relayed events.</param>
+    /// <param name="source">The observable stream of collection-change notifications.</param>
+    /// <param name="handler">The handler to add, or <see langword="null"/>.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void AddCollectionChanged(
+        ref FacadeRelayState? state,
+        object facade,
+        IObservable<NotifyCollectionChangedEventArgs> source,
+        NotifyCollectionChangedEventHandler? handler) =>
+        (Volatile.Read(ref state) ?? CreateState(ref state)).AddCollectionHandler(facade, source, handler);
 
     /// <summary>Removes a collection-changed handler from <paramref name="state"/>.</summary>
     /// <param name="state">The facade relay state.</param>
     /// <param name="handler">The handler to remove, or <see langword="null"/>.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void RemoveCollectionChanged(
-        FacadeRelayState state,
-        NotifyCollectionChangedEventHandler? handler)
-    {
-        ThrowHelper.ThrowIfNull(state);
-        state.RemoveCollectionHandler(handler);
-    }
+        FacadeRelayState? state,
+        NotifyCollectionChangedEventHandler? handler) =>
+        state?.RemoveCollectionHandler(handler);
 
     /// <summary>Adds a property-changed handler to <paramref name="state"/> backed by <paramref name="source"/>.</summary>
     /// <param name="state">The facade relay state.</param>
@@ -91,20 +107,39 @@ internal static class FacadeNotificationHelper
         IObservable<PropertyChangedEventArgs> source,
         PropertyChangedEventHandler? handler)
     {
-        ThrowHelper.ThrowIfNull(state);
+        ArgumentExceptionHelper.ThrowIfNull(state);
         state.AddPropertyHandler(facade, source, handler);
     }
+
+    /// <summary>Adds a property-changed handler to a relay state that is created on the first handler, so a facade nobody listens to never allocates one.</summary>
+    /// <param name="state">The facade's relay state slot.</param>
+    /// <param name="facade">The public facade instance reported as the sender on relayed events.</param>
+    /// <param name="source">The observable stream of property-change notifications.</param>
+    /// <param name="handler">The handler to add, or <see langword="null"/>.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void AddPropertyChanged(
+        ref FacadeRelayState? state,
+        object facade,
+        IObservable<PropertyChangedEventArgs> source,
+        PropertyChangedEventHandler? handler) =>
+        (Volatile.Read(ref state) ?? CreateState(ref state)).AddPropertyHandler(facade, source, handler);
 
     /// <summary>Removes a property-changed handler from <paramref name="state"/>.</summary>
     /// <param name="state">The facade relay state.</param>
     /// <param name="handler">The handler to remove, or <see langword="null"/>.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void RemovePropertyChanged(
-        FacadeRelayState state,
-        PropertyChangedEventHandler? handler)
+        FacadeRelayState? state,
+        PropertyChangedEventHandler? handler) =>
+        state?.RemovePropertyHandler(handler);
+
+    /// <summary>Creates the relay state for a slot, or returns the one another thread stored first.</summary>
+    /// <param name="slot">The relay state slot.</param>
+    /// <returns>The relay state.</returns>
+    private static FacadeRelayState CreateState(ref FacadeRelayState? slot)
     {
-        ThrowHelper.ThrowIfNull(state);
-        state.RemovePropertyHandler(handler);
+        FacadeRelayState created = new();
+        return Interlocked.CompareExchange(ref slot, created, null) ?? created;
     }
 
     /// <summary>Carries an observable collection and registered handler for deterministic unsubscription.</summary>

@@ -21,6 +21,7 @@ public class CacheActionHelperTests
     [Arguments(CacheAction.BatchOperation, true)]
     [Arguments(CacheAction.BatchAdded, true)]
     [Arguments(CacheAction.BatchRemoved, true)]
+    [Arguments(CacheAction.Reset, true)]
     [Arguments((CacheAction)(-1), false)]
     [Arguments((CacheAction)99, false)]
     public async Task RequiresIndexRebuild_Action_ReturnsExpectedDecision(CacheAction action, bool expected) =>

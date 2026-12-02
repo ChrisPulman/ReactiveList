@@ -10,7 +10,7 @@ namespace ReactiveList.Collections;
 /// <summary>Base interface for all reactive collections providing change observation.</summary>
 /// <typeparam name="T">The type of elements in the collection. Must be non-nullable.</typeparam>
 /// <remarks>
-/// This interface provides a unified API for reactive collections, compatible with DynamicData patterns.
+/// This interface provides a unified API for reactive collections: a count, a version, and a stream of change notifications.
 /// All implementations should support change tracking via IObservable streams.
 /// </remarks>
 public interface IReactiveSource<T> : IEnumerable<T>, INotifyCollectionChanged, IDisposable
@@ -36,6 +36,7 @@ public interface IReactiveSource<T> : IEnumerable<T>, INotifyCollectionChanged, 
     /// <list type="bullet">
     /// <item><description>Single item changes (Added, Removed, Updated, Moved, Refreshed)</description></item>
     /// <item><description>Batch operations (BatchAdded, BatchRemoved, BatchOperation)</description></item>
+    /// <item><description>Full replacement snapshots (Reset)</description></item>
     /// <item><description>Clear operations (Cleared)</description></item>
     /// </list>
     /// The Stream uses a channel-based pipeline for efficient, low-allocation event delivery.
@@ -46,10 +47,7 @@ public interface IReactiveSource<T> : IEnumerable<T>, INotifyCollectionChanged, 
     /// <returns>An enumerator for the source.</returns>
     new IEnumerator<T> GetEnumerator();
 
-#if NET6_0_OR_GREATER || NETFRAMEWORK
-
     /// <summary>Creates a snapshot of current items as an array.</summary>
     /// <returns>An array containing all current items.</returns>
     T[] ToArray();
-#endif
 }

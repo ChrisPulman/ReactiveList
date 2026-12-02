@@ -21,8 +21,8 @@ internal static class ObservableMixins
         /// <returns>An observable sequence of flattened results.</returns>
         internal IObservable<TResult> FlatMap<TResult>(Func<TSource, IEnumerable<TResult>> selector)
         {
-            ThrowHelper.ThrowIfNull(source);
-            ThrowHelper.ThrowIfNull(selector);
+            ArgumentExceptionHelper.ThrowIfNull(source);
+            ArgumentExceptionHelper.ThrowIfNull(selector);
 
             return Signal.Create<TResult>(observer =>
                 source.Subscribe(
@@ -35,34 +35,6 @@ internal static class ObservableMixins
                     },
                     observer.OnError,
                     observer.OnCompleted));
-        }
-
-        /// <summary>Converts an observable sequence to a materialized list.</summary>
-        /// <returns>A list containing all values from the source sequence.</returns>
-        internal IEnumerable<TSource> ToEnumerable()
-        {
-            ThrowHelper.ThrowIfNull(source);
-
-            var values = new List<TSource>();
-            Exception? error = null;
-            using var completed = new ManualResetEventSlim();
-            using var subscription = source.Subscribe(
-                values.Add,
-                ex =>
-                {
-                    error = ex;
-                    completed.Set();
-                },
-                completed.Set);
-
-            completed.Wait();
-
-            if (error is not null)
-            {
-                ExceptionDispatchInfo.Capture(error).Throw();
-            }
-
-            return values;
         }
     }
 }

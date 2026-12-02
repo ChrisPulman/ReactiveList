@@ -29,6 +29,8 @@
     <InternalsVisibleTo Include="ReactiveList.Tests" />
   </ItemGroup>
 
+  <Import Project="..\Polyfills\Polyfills.props" />
+
   <ItemGroup>
     <Using Include="System.Buffers" />
     <Using Include="System.Collections" />
@@ -47,6 +49,7 @@
     <Using Include="ReactiveList.Collections" />
     <Using Include="ReactiveList.Core" />
     <Using Include="ReactiveList.Internal" />
+    <Using Include="ReactiveList.Queries" />
     <Using Include="ReactiveList.Views" />
   </ItemGroup>
 

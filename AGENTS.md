@@ -62,7 +62,7 @@ Thread safety is a core contract of `ReactiveList`. Every collection, secondary 
 | Area | Mandatory Rule |
 | :--- | :--- |
 | **Lock primitive** | Use the repo `Lock` alias (`System.Threading.Lock` on `net10.0+`, `object` on `.NET Framework`) for short, non-recursive mutual exclusion. Never `lock (this)` or lock on public instances or `Type` objects. |
-| **Sharded lock order** | In four-shard quaternary collections (`QuaternaryBase`, `QuaternaryList<T>`, `QuaternaryDictionary<TKey, TValue>`), multi-shard operations (`Count`, snapshots, `Clear`, `RemoveRange`, index rebuilds) must acquire shard locks in strict ascending index order (`0` to `ShardCount - 1`) and release them in reverse order inside `finally`. Never acquire a lower-numbered shard lock while holding a higher-numbered one. |
+| **Sharded lock order** | In `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>`, operations that acquire multiple shard locks must take them in ascending order and release them in reverse order inside `finally`. Never acquire a lower-numbered shard lock while holding a higher-numbered one. |
 | **Idempotent disposal** | Guard `Dispose` and `Dispose(bool)` with an atomic latch: `if (Interlocked.Exchange(ref _disposed, 1) != 0) { return; }` (`PSH1306`). Check `Volatile.Read(ref _disposed) != 0` on entry to operations that throw `ObjectDisposedException`. |
 | **Memory-model visibility** | Every non-`Interlocked` read of a field mutated via `Interlocked.*` (`_disposed`, `_version`, counters, state references) must use `Volatile.Read` (`PSH1307`). Never publish multi-field state via plain writes; swap a single immutable state object or snapshot reference with `Interlocked.CompareExchange` or `Volatile.Write`. |
 | **Callback reentrancy** | Never invoke external user delegates (filter predicates when avoidable, `IObserver<T>.OnNext`, `CollectionChanged`, `PropertyChanged`) while holding internal shard or mutation locks if reentrant callbacks can deadlock or observe half-updated invariants. Capture notification state inside the lock, release the lock, and dispatch outside or via the single-reader notification channel. |
@@ -84,7 +84,7 @@ Structure public and internal mutation/query methods so cheap checks reject no-o
 
 ### 2. Cold-Gate Splitting for JIT Inlining
 
-The .NET JIT refuses to inline methods that contain `try`/`finally` blocks (including `lock` statements), large switch/loop bodies, or inline `throw new ...` expressions:
+The .NET 10 and later JIT can inline some methods that contain `try`/`finally`. The presence of a lock is not enough to decide whether to split a method. Use measurements to justify a split on modern targets. Keep large branches and uncommon work out of the steady-state path:
 
 - Keep hot steady-state paths (`Count`, indexer reads, `AsSpan`, observerless fast checks, lazy-initialized pipeline/channel reads) small and mark tiny wrappers `[MethodImpl(MethodImplOptions.AggressiveInlining)]`.
 - Read lazy-initialized references (`_streamPipeline`, `_eventChannel`) via `Volatile.Read` on the warm path, and split lock-protected initialization (`EnsureEventProcessorStarted`, `EnsurePipelineCreated`), buffer resizing, contention fallback, and exception throwing into `[MethodImpl(MethodImplOptions.NoInlining)]` slow-path methods.
@@ -99,12 +99,14 @@ The .NET JIT refuses to inline methods that contain `try`/`finally` blocks (incl
 
 ## 4. Allocation, Data-Layout, and Idiomatic C# Rules
 
+Use sealed classes and composition instead of custom base classes. Interfaces are allowed. Inherit from a class or leave it unsealed only when an external dependency requires it.
+
 Library hot paths must minimize GC pressure, pointer chasing, and interface dispatch across all supported target frameworks.
 
 - **Zero LINQ, zero `Regex`, and zero `yield return` on production hot paths:** `System.Linq`, `System.Text.RegularExpressions`, and iterator state machines (`yield return`) are banned on hot paths in `src/ReactiveList` and `src/ReactiveList.Reactive` (LINQ is permitted in test projects for assertion clarity). Use indexed `for` loops over `T[]`, `Span<T>`, `ReadOnlySpan<T>`, and `List<T>`.
 - **Frozen collections are banned:** Do not use `System.Collections.Frozen`, `FrozenDictionary`, `FrozenSet`, `ToFrozenDictionary`, or `ToFrozenSet`. `ReactiveList` is a reusable library and cannot assume a long-running host process to amortize construction cost. Use `Dictionary<TKey, TValue>` and `HashSet<T>` with explicit capacity hints where size is known, and always pass `StringComparer.Ordinal` for string keys (index names, property names).
 - **Concrete collection types (`CA1859`):** Type fields, locals, parameters, and internal return values as concrete `List<T>`, `Dictionary<TKey, TValue>`, `HashSet<T>`, or `T[]` rather than `IList<T>`, `ICollection<T>`, `IDictionary<TKey, TValue>`, or `IEnumerable<T>` so `foreach` uses non-allocating struct enumerators and method calls devirtualize.
-- **Single-lookup dictionary operations:** Never pair `ContainsKey` with an indexer read/write. Use `TryGetValue`, `Remove(key, out value)`, and on `NET8_0_OR_GREATER` `CollectionsMarshal.GetValueRefOrAddDefault` / `CollectionsMarshal.GetValueRefOrNullRef` (`#if`-guarded cleanly for `.NET Framework`).
+- **Single-lookup dictionary operations:** Never pair `ContainsKey` with an indexer read/write. Use `TryGetValue`, `Remove(key, out value)`, and `DictionaryCompat` for ref-based updates. Keep runtime choices such as `CollectionsMarshal` and their .NET Framework fallbacks in shared internal static helpers, not at the call sites.
 - **Zero closure allocations (`IDE0320`):** Mark all production lambdas and local functions `static`. Pass context explicitly through state parameters (`Scope.Create(state, static s => ...)`) using named positional `record` or `readonly record struct` types rather than value tuples across method boundaries.
 - **Cached event args and singletons:** Reuse `static readonly` `PropertyChangedEventArgs` (`Count`, `Item[]`), `NotifyCollectionChangedEventArgs` (`Reset`), empty `ChangeSet<T>.Empty`, `Array.Empty<T>()` / `[]`, and stateless `IComparer<T>` instances instead of allocating per notification.
 - **Safe `ArrayPool<T>` discipline:** Always return rented `ArrayPool<T>.Shared` buffers inside `finally` (or via deterministic `PooledBatch<T>.Dispose()`). Pass `clearArray: RuntimeHelpers.IsReferenceOrContainsReferences<T>()` (or `Array.Clear(buffer, 0, count)`) when returning buffers so pooled arrays never retain references to user objects. Never use `stackalloc` inside a loop.

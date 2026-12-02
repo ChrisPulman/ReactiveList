@@ -16,7 +16,7 @@ internal static class Observable
     /// <returns>An observable sequence that defers invocation to subscription.</returns>
     internal static IObservable<T> Defer<T>(Func<IObservable<T>> factory)
     {
-        ThrowHelper.ThrowIfNull(factory);
+        ArgumentExceptionHelper.ThrowIfNull(factory);
 
         return Signal.Create<T>(observer =>
         {
@@ -47,8 +47,8 @@ internal static class Observable
         where TEventHandler : Delegate
         where TEventArgs : EventArgs
     {
-        ThrowHelper.ThrowIfNull(addHandler);
-        ThrowHelper.ThrowIfNull(removeHandler);
+        ArgumentExceptionHelper.ThrowIfNull(addHandler);
+        ArgumentExceptionHelper.ThrowIfNull(removeHandler);
 
         return Signal.Create<EventPattern<TEventArgs>>(observer =>
         {

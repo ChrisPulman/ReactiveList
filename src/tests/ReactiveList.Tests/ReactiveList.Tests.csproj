@@ -12,6 +12,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="CsCheck" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="CsCheck" />
     <Using Include="System.Buffers" />
     <Using Include="System.Collections" />
     <Using Include="System.Collections.ObjectModel" />
@@ -23,6 +28,7 @@
     <Using Include="ReactiveList.Collections" />
     <Using Include="ReactiveList.Core" />
     <Using Include="ReactiveList.Internal" />
+    <Using Include="ReactiveList.Queries" />
     <Using Include="ReactiveList.Views" />
     <Using Include="ReactiveUI.Primitives" />
     <Using Include="ReactiveUI.Primitives.Concurrency" />

@@ -86,8 +86,8 @@ public class ReactiveListCoverageTests
             ((ICollection)invalidFixture).CopyTo(new string[1], 0);
         };
 
-        await Assert.That(addWrongType).Throws<InvalidCastException>();
-        await Assert.That(insertWrongType).Throws<InvalidCastException>();
+        await Assert.That(addWrongType).Throws<ArgumentException>();
+        await Assert.That(insertWrongType).Throws<ArgumentException>();
         await Assert.That(copyNull).Throws<ArgumentNullException>().WithParameterName(TestData.ArrayParameterName);
         await Assert.That(copyMultiDimensional).Throws<ArgumentException>().WithParameterName(TestData.ArrayParameterName);
         await Assert.That(copyNonZeroLowerBound).Throws<ArgumentException>().WithParameterName(TestData.ArrayParameterName);
@@ -268,7 +268,7 @@ public class ReactiveListCoverageTests
         await Assert.That(events[TestData.TestValueTwo].NewStartingIndex).IsEqualTo(1);
     }
 
-    /// <summary>ReplaceAll should emit old and new batches when either side is populated.</summary>
+    /// <summary>ReplaceAll should emit a clear followed by the new contents, and skip the contents when they are empty.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
     public async Task ReplaceAll_ShouldEmitOldAndNewBatchesWhenPresent()
@@ -285,7 +285,7 @@ public class ReactiveListCoverageTests
         fixture.ReplaceAll([]);
 
         await Assert.That(fixture.Count).IsEqualTo(0);
-        await Assert.That(actions).IsEquivalentTo([CacheAction.BatchAdded, CacheAction.BatchRemoved], CollectionOrdering.Matching);
+        await Assert.That(actions).IsEquivalentTo([CacheAction.Cleared, CacheAction.BatchAdded, CacheAction.Cleared], CollectionOrdering.Matching);
     }
 
     /// <summary>Subscribe should delegate to CurrentItems and Dispose should release resources.</summary>
@@ -304,10 +304,6 @@ public class ReactiveListCoverageTests
         fixture.Dispose();
 
         await Assert.That(fixture.IsDisposed).IsTrue();
-
-        using var disposeHarness = new DisposeHarness<int>();
-        disposeHarness.DisposeWithoutManagedResources();
-        await Assert.That(disposeHarness.IsDisposed).IsFalse();
     }
 
     /// <summary>Public notification paths should preserve stream behavior and handle empty batch no-ops.</summary>
@@ -362,16 +358,6 @@ public class ReactiveListCoverageTests
     {
         var snapshot = new List<T>(items);
         snapshots.Add([.. snapshot]);
-    }
-
-    /// <summary>Provides DisposeHarness.</summary>
-    /// <typeparam name="T">The T type.</typeparam>
-    private sealed class DisposeHarness<T> : ReactiveList<T>
-        where T : notnull
-    {
-        /// <summary>Provides DisposeWithoutManagedResources.</summary>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void DisposeWithoutManagedResources() => Dispose(false);
     }
 
     /// <summary>Provides RecordingObserver.</summary>

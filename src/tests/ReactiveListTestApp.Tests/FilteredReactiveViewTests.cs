@@ -109,10 +109,10 @@ public sealed class FilteredReactiveViewTests
         await Assert.That(view[0]).IsSameReferenceAs(replacement);
     }
 
-    /// <summary>Preserves incremental append-on-membership behavior after a queued move.</summary>
+    /// <summary>Places an item that gains membership after a queued move at its source position.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task MoveThenMembershipUpdate_PreservesIncrementalInsertionOrder()
+    public async Task MoveThenMembershipUpdate_KeepsSourceOrder()
     {
         using var source = new ReactiveList<int>(MembershipSource);
         var scheduler = new QueuedViewSequencer();
@@ -124,8 +124,10 @@ public sealed class FilteredReactiveViewTests
         scheduler.RunAll();
 
         await Assert.That(view.Count).IsEqualTo(ParityDivisor);
-        await Assert.That(view[0]).IsEqualTo(FourthItem);
-        await Assert.That(view[1]).IsEqualTo(SixthItem);
+
+        // The source ends as 6, 5, 4, so the view lists 6 before 4.
+        await Assert.That(view[0]).IsEqualTo(SixthItem);
+        await Assert.That(view[1]).IsEqualTo(FourthItem);
     }
 
     /// <summary>Does not replay pending additions over an explicit live-source refresh.</summary>

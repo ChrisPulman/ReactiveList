@@ -13,7 +13,7 @@ namespace ReactiveList.Collections;
 /// QuadList is an internal shard optimized for scenarios where frequent additions and removals are required.
 /// It uses array pooling to minimize allocations. The list is not thread-safe and should not
 /// be accessed concurrently from multiple threads. Call Dispose to return internal arrays to the pool.
-/// Change notifications are NOT emitted from this class - the parent QuaternaryBase handles all notifications
+/// Change notifications are NOT emitted from this class - the parent QuaternaryList handles all notifications
 /// through its Stream pipeline.
 /// </remarks>
 [System.Diagnostics.DebuggerDisplay("QuadList: {Count}")]
@@ -45,6 +45,13 @@ public sealed class QuadList<T> : IQuad<T>
     {
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => _count;
+    }
+
+    /// <summary>Gets the number of elements for a reader that holds no lock.</summary>
+    internal int VolatileCount
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Volatile.Read(ref _count);
     }
 
     /// <summary>Gets or sets the element at the specified index.</summary>
@@ -227,8 +234,8 @@ public sealed class QuadList<T> : IQuad<T>
         _items = null!;
     }
 
-    /// <summary>Adds data for the AddAssumeCapacity operation.</summary>
-    /// <param name="item">The item value.</param>
+    /// <summary>Appends an item without checking capacity; the caller has already reserved room.</summary>
+    /// <param name="item">The item to append.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal void AddAssumeCapacity(T item)
     {
@@ -236,65 +243,90 @@ public sealed class QuadList<T> : IQuad<T>
         _count++;
     }
 
-    /// <summary>Removes data for the RemoveMatching operation.</summary>
-    /// <param name="removeCounts">The removeCounts value.</param>
-    /// <param name="removedItems">The removedItems value.</param>
+    /// <summary>Removes up to the requested number of copies of each item, keeping the order of the rest.</summary>
+    /// <param name="removeCounts">The copies still to remove per item; counts are consumed as items are removed.</param>
+    /// <param name="removedItems">Optional buffer receiving each removed item, empty to skip; it must hold every item that can be removed.</param>
     /// <returns>The number of items removed from the list.</returns>
-    internal int RemoveMatching(Dictionary<T, int> removeCounts, List<T>? removedItems)
+    internal int RemoveMatching(ref PooledItemCounts<T> removeCounts, Span<T> removedItems)
     {
         var items = _items;
         var count = _count;
         var writeIndex = 0;
         var removed = 0;
+        var readIndex = 0;
 
-        for (var readIndex = 0; readIndex < count; readIndex++)
+        try
         {
-            var item = items[readIndex];
-            if (removeCounts.TryGetValue(item, out var remaining))
+            for (; readIndex < count; readIndex++)
             {
-                if (remaining == 1)
+                var item = items[readIndex];
+                if (removeCounts.TryConsume(item))
                 {
-                    _ = removeCounts.Remove(item);
-                }
-                else
-                {
-                    removeCounts[item] = remaining - 1;
+                    if (!removedItems.IsEmpty)
+                    {
+                        removedItems[removed] = item;
+                    }
+
+                    removed++;
+                    continue;
                 }
 
-                removedItems?.Add(item);
-                removed++;
-                continue;
+                if (writeIndex != readIndex)
+                {
+                    items[writeIndex] = item;
+                }
+
+                writeIndex++;
             }
-
-            if (writeIndex != readIndex)
+        }
+        finally
+        {
+            // Hashing a stored item runs user code. If it throws, the items already examined stay compacted and the rest are
+            // kept as they are, so the shard never holds a duplicated or lost item.
+            writeIndex = KeepUnexamined(items, readIndex, count, writeIndex);
+            if (removed != 0)
             {
-                items[writeIndex] = item;
+                if (ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>())
+                {
+                    Array.Clear(items, writeIndex, count - writeIndex);
+                }
+
+                _count = writeIndex;
             }
-
-            writeIndex++;
         }
 
-        if (removed == 0)
-        {
-            return 0;
-        }
-
-        if (ArrayPoolClearHelper.IsReferenceOrContainsReferences<T>())
-        {
-            Array.Clear(items, writeIndex, removed);
-        }
-
-        _count = writeIndex;
         return removed;
     }
 
-    /// <summary>Performs the ThrowIndexOutOfRange operation.</summary>
+    /// <summary>Moves the items that a removal did not examine down to the write position.</summary>
+    /// <param name="items">The backing array.</param>
+    /// <param name="readIndex">The first item that was not examined; equal to <paramref name="count"/> when the pass finished.</param>
+    /// <param name="count">The number of items before the removal.</param>
+    /// <param name="writeIndex">The number of items kept so far.</param>
+    /// <returns>The number of items that remain.</returns>
+    private static int KeepUnexamined(T[] items, int readIndex, int count, int writeIndex)
+    {
+        var tail = count - readIndex;
+        if (tail <= 0)
+        {
+            return writeIndex;
+        }
+
+        if (writeIndex != readIndex)
+        {
+            Array.Copy(items, readIndex, items, writeIndex, tail);
+        }
+
+        return writeIndex + tail;
+    }
+
+    /// <summary>Throws the exception for an index outside the list.</summary>
     /// <exception cref="ArgumentOutOfRangeException">Always thrown for an invalid index.</exception>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void ThrowIndexOutOfRange() => throw new ArgumentOutOfRangeException("index");
 
-    /// <summary>Adds data for the AddWithResize operation.</summary>
-    /// <param name="item">The item value.</param>
+    /// <summary>Grows the backing array, then appends an item.</summary>
+    /// <param name="item">The item to append.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private void AddWithResize(T item)
     {
@@ -304,8 +336,8 @@ public sealed class QuadList<T> : IQuad<T>
         _count = count + 1;
     }
 
-    /// <summary>Performs the Grow operation.</summary>
-    /// <param name="minCapacity">The minCapacity value.</param>
+    /// <summary>Replaces the backing array with a larger pooled array.</summary>
+    /// <param name="minCapacity">The smallest capacity the new array must have.</param>
     private void Grow(int minCapacity)
     {
         var newCapacity = _items.Length == 0 ? MinimumSize : _items.Length * CapacityGrowthFactor;

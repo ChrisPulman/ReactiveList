@@ -30,14 +30,14 @@ public interface IQuaternaryList<T> : ICollection<T>, IReactiveSource<T>
     new IEnumerator<T> GetEnumerator();
 
     /// <summary>Adds an index to the collection using the specified name and key selector.</summary>
-    /// <typeparam name="TKey">The type of the key used for the index. Must be non-nullable.</typeparam>
-    /// <param name="name">The unique name of the index to add. Cannot be null or empty.</param>
+    /// <typeparam name="TIndexKey">The type of the key used for the index. Must be non-nullable.</typeparam>
+    /// <param name="indexName">The unique name of the index to add. Cannot be null or empty.</param>
     /// <param name="keySelector">A function that extracts the key from each element in the collection. Cannot be null.</param>
     /// <remarks>If an index with the specified name already exists, this method may throw an exception or
     /// overwrite the existing index, depending on the implementation. Indexes can improve lookup performance for
     /// queries using the specified key.</remarks>
-    void AddIndex<TKey>(string name, Func<T?, TKey> keySelector)
-        where TKey : notnull;
+    void AddIndex<TIndexKey>(string indexName, Func<T?, TIndexKey> keySelector)
+        where TIndexKey : notnull;
 
     /// <summary>Adds the elements of the specified collection to the end of the list.</summary>
     /// <param name="collection">The collection whose elements should be added to the end of the list. The collection itself cannot be null, but
@@ -47,19 +47,19 @@ public interface IQuaternaryList<T> : ICollection<T>, IReactiveSource<T>
     void AddRange(IEnumerable<T> collection);
 
     /// <summary>Retrieves all entities of type T that match the specified key in the given index.</summary>
-    /// <typeparam name="TKey">The type of the key used to query the index. Must be non-nullable.</typeparam>
+    /// <typeparam name="TIndexKey">The type of the key used to query the index. Must be non-nullable.</typeparam>
     /// <param name="indexName">The name of the index to query. Specifies which index to use for the lookup.</param>
     /// <param name="key">The key value to search for within the specified index. Must not be null.</param>
     /// <returns>An enumerable collection of entities of type T that match the specified key. The collection is empty if no
     /// matching entities are found.</returns>
-    IEnumerable<T> GetItemsBySecondaryIndex<TKey>(string indexName, TKey key)
-        where TKey : notnull;
+    IEnumerable<T> GetItemsBySecondaryIndex<TIndexKey>(string indexName, TIndexKey key)
+        where TIndexKey : notnull;
 
     /// <summary>Removes all elements in the specified collection from the current collection.</summary>
     /// <param name="collection">The collection of elements to remove from the current collection. All matching elements will be removed. Cannot
     /// be null.</param>
     /// <remarks>If an element in the specified collection does not exist in the current collection, it is
-    /// ignored. The method removes all occurrences of each element found in the collection.</remarks>
+    /// ignored. An element that appears n times in the specified collection removes up to n equal copies.</remarks>
     void RemoveRange(IEnumerable<T> collection);
 
     /// <summary>Removes all elements that match the specified predicate from the collection.</summary>
@@ -76,8 +76,8 @@ public interface IQuaternaryList<T> : ICollection<T>, IReactiveSource<T>
     void Edit(Action<ICollection<T>> editAction);
 
     /// <summary>Replaces all existing items with new items atomically, emitting a single change notification.</summary>
-    /// <param name="items">The new items to replace all existing items with. Cannot be null.</param>
+    /// <param name="collection">The new items to replace all existing items with. Cannot be null.</param>
     /// <remarks>This operation clears all existing items and adds the new items in a single atomic operation.
     /// Only one change notification is emitted for the entire operation.</remarks>
-    void ReplaceAll(IEnumerable<T> items);
+    void ReplaceAll(IEnumerable<T> collection);
 }

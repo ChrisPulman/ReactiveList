@@ -42,4 +42,11 @@ public enum CacheAction
 
     /// <summary>Represents a batch removal operation where multiple items are removed at once.</summary>
     BatchRemoved = 8,
+
+    /// <summary>
+    /// Replaces all contents with the snapshot in the batch, which may be empty. A list raises it when a deferral ends and the
+    /// contents changed, and on the versioned stream (without a snapshot) after a replace, an edit, a silent clear or a removal
+    /// by predicate. A consumer that sees it without a snapshot must copy the source again.
+    /// </summary>
+    Reset = 9,
 }

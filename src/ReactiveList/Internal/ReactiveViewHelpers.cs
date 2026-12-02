@@ -11,6 +11,17 @@ namespace ReactiveList.Internal;
 /// <summary>Provides stateless helpers shared across reactive view facades and view factory extensions.</summary>
 internal static class ReactiveViewHelpers
 {
+    /// <summary>Checks a batch reset limit a caller assigns to a view.</summary>
+    /// <param name="value">The assigned limit.</param>
+    /// <returns>The limit.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int CheckedResetLimit(int value)
+    {
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
+        return value;
+    }
+
     /// <summary>Validates view factory arguments and resolves the effective sequencer and throttle window.</summary>
     /// <typeparam name="TSource">The source collection type.</typeparam>
     /// <typeparam name="TArgument">The required selector, comparer, or filter argument type.</typeparam>
@@ -32,8 +43,8 @@ internal static class ReactiveViewHelpers
         where TSource : class
         where TArgument : class
     {
-        ThrowHelper.ThrowIfNull(source, sourceParamName);
-        ThrowHelper.ThrowIfNull(argument, argumentParamName);
+        ArgumentExceptionHelper.ThrowIfNull(source, sourceParamName);
+        ArgumentExceptionHelper.ThrowIfNull(argument, argumentParamName);
 
         return new(scheduler ?? ReactiveListScheduler.CurrentThread, TimeSpan.FromMilliseconds(throttleMs));
     }
@@ -44,7 +55,7 @@ internal static class ReactiveViewHelpers
     /// <returns>An <see cref="InitialEmission{T}"/> describing whether an initial value was captured.</returns>
     internal static InitialEmission<T> ProbeInitialValue<T>(IObservable<T> source)
     {
-        ThrowHelper.ThrowIfNull(source);
+        ArgumentExceptionHelper.ThrowIfNull(source);
 
         var hasValue = false;
         T? captured = default;
@@ -77,100 +88,60 @@ internal static class ReactiveViewHelpers
         ReadOnlyObservableCollection<TItem> items,
         Action<ReadOnlyObservableCollection<TItem>> propertySetter)
     {
-        ThrowHelper.ThrowIfNull(propertySetter);
+        ArgumentExceptionHelper.ThrowIfNull(propertySetter);
 
         propertySetter(items);
         return view;
     }
 
-    /// <summary>Subscribes to source change sets with optional throttling and sequencer observation.</summary>
-    /// <typeparam name="T">The non-nullable element type carried by the list.</typeparam>
-    /// <param name="source">The reactive source list.</param>
-    /// <param name="throttle">The throttle duration, or <see cref="TimeSpan.Zero"/> to disable throttling.</param>
-    /// <param name="scheduler">The sequencer on which change sets are observed.</param>
-    /// <param name="onNext">The callback invoked for each observed change set.</param>
-    /// <returns>The active subscription.</returns>
-    internal static IDisposable SubscribeChangeSets<T>(
-        IReactiveList<T> source,
-        TimeSpan throttle,
-        ISequencer scheduler,
-        Action<ChangeSet<T>> onNext)
-        where T : notnull
+    /// <summary>Creates the property-change signal of a view, or returns the one another thread installed first.</summary>
+    /// <param name="slot">The field that holds the signal.</param>
+    /// <param name="disposed">The disposal flag of the view, non-zero once disposed.</param>
+    /// <returns>The signal in the slot.</returns>
+    internal static Signal<PropertyChangedEventArgs> CreateSignal(ref Signal<PropertyChangedEventArgs>? slot, ref int disposed)
     {
-        ThrowHelper.ThrowIfNull(source);
-        ThrowHelper.ThrowIfNull(scheduler);
-        ThrowHelper.ThrowIfNull(onNext);
-
-        var updates = source.Stream.ToChangeSets();
-        if (throttle != TimeSpan.Zero)
+        Signal<PropertyChangedEventArgs> created = new();
+        if (Interlocked.CompareExchange(ref slot, created, null) is { } existing)
         {
-            updates = updates.Throttle(throttle);
+            created.Dispose();
+            return existing;
         }
 
-        return updates
-            .ObserveOn(scheduler)
-            .Subscribe(onNext);
+        // A signal created after disposal is disposed at once, the way a signal that was disposed with the view behaves.
+        if (Volatile.Read(ref disposed) != 0)
+        {
+            created.Dispose();
+        }
+
+        return created;
     }
 
-    /// <summary>Appends an item to <paramref name="target"/> when it is non-null and satisfies <paramref name="filter"/>.</summary>
-    /// <typeparam name="T">The non-nullable element type stored in the collection.</typeparam>
-    /// <param name="target">The mutable target collection.</param>
-    /// <param name="item">The candidate item.</param>
-    /// <param name="filter">The membership predicate.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static void AddMatchingItem<T>(
-        ObservableCollection<T> target,
-        T? item,
-        Func<T, bool> filter)
-        where T : notnull
+    /// <summary>Publishes a property change to the observers of a view, tolerating a disposal that races with the publication.</summary>
+    /// <param name="signal">The signal that has observers.</param>
+    /// <param name="gate">The gate that disposal closes; the publication runs inside it, so disposal waits for it.</param>
+    /// <param name="args">The change to publish.</param>
+    /// <param name="disposed">The disposal flag of the view, non-zero once disposed.</param>
+    internal static void PublishChange(Signal<PropertyChangedEventArgs> signal, DisposalGate gate, PropertyChangedEventArgs args, ref int disposed)
     {
-        if (item is null || !filter(item))
+        if (!gate.TryEnter())
         {
             return;
         }
 
-        target.Add(item);
-    }
-
-    /// <summary>Appends every item from <paramref name="batch"/> that satisfies <paramref name="filter"/>.</summary>
-    /// <typeparam name="T">The non-nullable element type stored in the collection.</typeparam>
-    /// <param name="target">The mutable target collection.</param>
-    /// <param name="batch">The optional pooled batch of candidate items.</param>
-    /// <param name="filter">The membership predicate.</param>
-    internal static void AddMatchingBatch<T>(
-        ObservableCollection<T> target,
-        PooledBatch<T>? batch,
-        Func<T, bool> filter)
-        where T : notnull
-    {
-        if (batch is null)
+        try
         {
-            return;
+            if (signal.HasObservers)
+            {
+                signal.OnNext(args);
+            }
         }
-
-        for (var i = 0; i < batch.Count; i++)
+        catch (ObjectDisposedException) when (Volatile.Read(ref disposed) != 0)
         {
-            AddMatchingItem(target, batch.Items[i], filter);
+            // The view was disposed while this drain was publishing, so nobody is listening any more.
         }
-    }
-
-    /// <summary>Removes every item present in <paramref name="batch"/> from <paramref name="target"/>.</summary>
-    /// <typeparam name="T">The non-nullable element type stored in the collection.</typeparam>
-    /// <param name="target">The mutable target collection.</param>
-    /// <param name="batch">The optional pooled batch of removed items.</param>
-    internal static void RemoveBatch<T>(
-        ObservableCollection<T> target,
-        PooledBatch<T>? batch)
-        where T : notnull
-    {
-        if (batch is null)
+        finally
         {
-            return;
-        }
-
-        for (var i = 0; i < batch.Count; i++)
-        {
-            _ = target.Remove(batch.Items[i]);
+            gate.Exit();
         }
     }
 }
