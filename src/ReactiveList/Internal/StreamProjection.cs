@@ -209,15 +209,8 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     public void OnNext(CacheNotify<TSource> value) => Enqueue(value, null);
 
     /// <inheritdoc/>
-    public void OnError(Exception error)
-    {
-        if (_onError is null)
-        {
-            ExceptionDispatchInfo.Capture(error).Throw();
-        }
-
-        _onError?.Invoke(error);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void OnError(Exception error) => (_onError ?? Rethrow)(error);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -353,6 +346,11 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
 
         return false;
     }
+
+    /// <summary>Throws a source failure again with its original stack, for a projection that has no error handler.</summary>
+    /// <param name="error">The failure.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Rethrow(Exception error) => ExceptionDispatchInfo.Capture(error).Throw();
 
     /// <summary>Applies queued work and then gives up ownership of the projection.</summary>
     /// <returns><see langword="true"/> when more work arrived and the caller must drain again.</returns>
