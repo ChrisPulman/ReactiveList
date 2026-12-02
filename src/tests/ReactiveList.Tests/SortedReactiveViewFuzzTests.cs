@@ -67,10 +67,13 @@ public class SortedReactiveViewFuzzTests
         }
 
         list.Add(ViewFuzzSupport.Sentinel);
-        await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Holds(view.Items, ViewFuzzSupport.Sentinel));
+
+        // The view changes on its scheduler thread and the sentinel sorts ahead of other items, so it can show before the rest. Wait for every item.
+        var expected = ViewFuzzSupport.Sorted(list);
+        await ViewFuzzSupport.SettleAsync(() => ViewFuzzSupport.Sorted(view.Items).SequenceEqual(expected));
 
         var items = ViewFuzzSupport.Copy(view.Items);
-        await Assert.That(ViewFuzzSupport.Sorted(items)).IsEquivalentTo(ViewFuzzSupport.Sorted(list), CollectionOrdering.Matching);
+        await Assert.That(ViewFuzzSupport.Sorted(items)).IsEquivalentTo(expected, CollectionOrdering.Matching);
         for (var i = 1; i < items.Length; i++)
         {
             await Assert.That(CoarseComparer.Compare(items[i - 1], items[i])).IsLessThanOrEqualTo(0);

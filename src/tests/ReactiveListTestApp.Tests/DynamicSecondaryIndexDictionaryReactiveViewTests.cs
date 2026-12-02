@@ -49,9 +49,10 @@ public sealed class DynamicSecondaryIndexDictionaryReactiveViewTests
             source.AddOrUpdate(index % KeyCount, index * ParityDivisor);
         }
 
-        await scheduler.WorkAvailable.WaitAsync(DispatchTimeout, cancellationToken);
-        scheduler.RunAll();
+        // The dictionary delivers the burst from a background reader, so the first queued callback may cover only part of it.
+        var settled = await scheduler.RunUntilAsync(() => Matches(view, source), DispatchTimeout, cancellationToken);
 
+        await Assert.That(settled).IsTrue();
         await Assert.That(view.Count).IsEqualTo(KeyCount);
         var seen = new HashSet<int>();
         foreach (var item in view.Items)
@@ -64,5 +65,27 @@ public sealed class DynamicSecondaryIndexDictionaryReactiveViewTests
         view.Refresh();
         scheduler.RunAll();
         await Assert.That(view.Items).IsEmpty();
+    }
+
+    /// <summary>Checks that the view holds every key with the value the source holds for it.</summary>
+    /// <param name="view">The view.</param>
+    /// <param name="source">The source dictionary.</param>
+    /// <returns><see langword="true"/> when the view matches the source.</returns>
+    private static bool Matches(DynamicSecondaryIndexDictionaryReactiveView<int, int> view, QuaternaryDictionary<int, int> source)
+    {
+        if (view.Count != KeyCount)
+        {
+            return false;
+        }
+
+        foreach (var item in view.Items)
+        {
+            if (!source.TryGetValue(item.Key, out var value) || value != item.Value)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }

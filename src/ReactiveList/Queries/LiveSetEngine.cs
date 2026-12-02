@@ -49,7 +49,7 @@ internal sealed class LiveSetEngine<TRaw, T> : ILiveViewCore<T>
             LiveBinding<TRaw, T>.Matches,
             binding.SameRaw is null ? null : binding.SameEntry,
             previousIsReliable: binding.SameRaw is null);
-        _projection = new(source, binding.CreateEntry, rules, "Count");
+        _projection = new(source, binding.CreateEntry, rules, "Count", occurrenceComparer: binding.Occurrence);
         var skip = shape.Window.Skip;
         var take = shape.Window.Take;
         if (shape.Window.HasSources)

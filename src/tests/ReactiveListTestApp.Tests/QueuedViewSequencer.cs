@@ -7,6 +7,9 @@ namespace ReactiveListTestApp.Tests;
 /// <summary>Holds projection callbacks until a test explicitly processes the dispatch queue.</summary>
 internal sealed class QueuedViewSequencer : ISequencer
 {
+    /// <summary>The pause between passes over the queue while waiting for a condition.</summary>
+    private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(1);
+
     /// <summary>Serializes work received from timer callbacks.</summary>
     private readonly Lock _gate = new();
 
@@ -39,6 +42,31 @@ internal sealed class QueuedViewSequencer : ISequencer
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Schedule(IWorkItem item, long dueTimestamp) => Schedule(item);
+
+    /// <summary>Executes queued callbacks until a condition holds, waiting for callbacks a background source has yet to deliver.</summary>
+    /// <param name="settled">The condition checked after each pass over the queue.</param>
+    /// <param name="timeout">The maximum wait.</param>
+    /// <param name="cancellationToken">Cancels the wait.</param>
+    /// <returns><see langword="true"/> when the condition held within the timeout.</returns>
+    internal async Task<bool> RunUntilAsync(Func<bool> settled, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var started = TimeProvider.System.GetTimestamp();
+        while (true)
+        {
+            RunAll();
+            if (settled())
+            {
+                return true;
+            }
+
+            if (TimeProvider.System.GetElapsedTime(started) >= timeout)
+            {
+                return false;
+            }
+
+            await Task.Delay(PollInterval, cancellationToken).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>Executes callbacks in their dispatch order, including callbacks they enqueue.</summary>
     internal void RunAll()

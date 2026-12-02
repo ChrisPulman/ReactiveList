@@ -71,7 +71,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
             LiveBinding<TRaw, T>.Matches,
             binding.SameRaw is null ? null : binding.SameEntry,
             previousIsReliable: binding.SameRaw is null);
-        _projection = new(source, binding.CreateEntry, rules, "Count");
+        _projection = new(source, binding.CreateEntry, rules, "Count", occurrenceComparer: binding.Occurrence);
     }
 
     /// <inheritdoc/>

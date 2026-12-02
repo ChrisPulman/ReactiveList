@@ -64,9 +64,11 @@ public class GroupedReactiveViewFuzzTests
         }
 
         list.Add(ViewFuzzSupport.Sentinel);
-        await ViewFuzzSupport.SettleAsync(() => view.TryGetValue(ViewFuzzSupport.Sentinel % GroupCount, out var members) && members.Contains(ViewFuzzSupport.Sentinel));
 
+        // The view changes on its scheduler thread, so wait for every group, not only the one that holds the last item written.
         var expected = list.ToArray().GroupBy(static item => item % GroupCount).ToDictionary(static group => group.Key, ViewFuzzSupport.Sorted);
+        await ViewFuzzSupport.SettleAsync(() => Matches(view, expected));
+
         await Assert.That(view.Count).IsEqualTo(expected.Count);
         foreach (var pair in expected)
         {
@@ -75,5 +77,27 @@ public class GroupedReactiveViewFuzzTests
         }
 
         await Assert.That(view.Groups.Count).IsEqualTo(expected.Count);
+    }
+
+    /// <summary>Checks that the view holds exactly the expected groups and members.</summary>
+    /// <param name="view">The view.</param>
+    /// <param name="expected">The sorted members of each expected group.</param>
+    /// <returns><see langword="true"/> when the view matches.</returns>
+    private static bool Matches(GroupedReactiveView<int, int> view, Dictionary<int, int[]> expected)
+    {
+        if (view.Count != expected.Count)
+        {
+            return false;
+        }
+
+        foreach (var pair in expected)
+        {
+            if (!view.TryGetValue(pair.Key, out var members) || !ViewFuzzSupport.Sorted(members).SequenceEqual(pair.Value))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 }
