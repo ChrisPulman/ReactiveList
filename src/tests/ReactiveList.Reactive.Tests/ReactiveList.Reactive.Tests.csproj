@@ -150,6 +150,7 @@
     <Compile Include="..\ReactiveList.Tests\ViewChangeBufferTests.cs" Link="Shared\ViewChangeBufferTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewRetentionTests.cs" Link="Shared\ViewRetentionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewDisposeTests.cs" Link="Shared\ViewDisposeTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewFacadeAccessorTests.cs" Link="Shared\ViewFacadeAccessorTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewBatchResetLimitTests.cs" Link="Shared\ViewBatchResetLimitTests.cs" />
     <Compile Include="..\ReactiveList.Tests\RecordingMirrorSink.cs" Link="Shared\RecordingMirrorSink.cs" />
     <Compile Include="..\ReactiveList.Tests\ControllableSequencer.cs" Link="Shared\ControllableSequencer.cs" />
