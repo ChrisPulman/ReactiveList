@@ -49,11 +49,8 @@ public sealed class LiveView<T> : IReadOnlyList<T>, INotifyCollectionChanged, IN
     public int BatchResetLimit
     {
         get => _core.ResetLimit;
-        set
-        {
-            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
-            _core.ResetLimit = value;
-        }
+
+        set => _core.ResetLimit = ReactiveViewHelpers.CheckedResetLimit(value);
     }
 
     /// <summary>Gets the number of items in the view.</summary>

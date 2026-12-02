@@ -11,6 +11,17 @@ namespace ReactiveList.Internal;
 /// <summary>Provides stateless helpers shared across reactive view facades and view factory extensions.</summary>
 internal static class ReactiveViewHelpers
 {
+    /// <summary>Checks a batch reset limit a caller assigns to a view.</summary>
+    /// <param name="value">The assigned limit.</param>
+    /// <returns>The limit.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="value"/> is negative.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static int CheckedResetLimit(int value)
+    {
+        ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
+        return value;
+    }
+
     /// <summary>Validates view factory arguments and resolves the effective sequencer and throttle window.</summary>
     /// <typeparam name="TSource">The source collection type.</typeparam>
     /// <typeparam name="TArgument">The required selector, comparer, or filter argument type.</typeparam>

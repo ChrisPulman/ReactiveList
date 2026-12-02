@@ -52,11 +52,8 @@ public sealed class LiveGroupView<TKey, T> :
     public int BatchResetLimit
     {
         get => _core.ResetLimit;
-        set
-        {
-            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
-            _core.ResetLimit = value;
-        }
+
+        set => _core.ResetLimit = ReactiveViewHelpers.CheckedResetLimit(value);
     }
 
     /// <summary>Gets the number of groups.</summary>

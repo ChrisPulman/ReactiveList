@@ -90,11 +90,8 @@ where TKey : notnull
     public int BatchResetLimit
     {
         get => _projection.Target.ResetLimit;
-        set
-        {
-            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
-            _projection.Target.ResetLimit = value;
-        }
+
+        set => _projection.Target.ResetLimit = ReactiveViewHelpers.CheckedResetLimit(value);
     }
 
     /// <summary>Gets the number of items in the filtered view.</summary>

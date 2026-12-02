@@ -66,11 +66,8 @@ where T : notnull
     public int BatchResetLimit
     {
         get => _engine.Filtered.ResetLimit;
-        set
-        {
-            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
-            _engine.Filtered.ResetLimit = value;
-        }
+
+        set => _engine.Filtered.ResetLimit = ReactiveViewHelpers.CheckedResetLimit(value);
     }
 
     /// <summary>Gets the number of items in the filtered view.</summary>

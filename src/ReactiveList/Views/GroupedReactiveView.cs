@@ -65,11 +65,8 @@ where TKey : notnull
     public int BatchResetLimit
     {
         get => _engine.ResetLimit;
-        set
-        {
-            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
-            _engine.ResetLimit = value;
-        }
+
+        set => _engine.ResetLimit = ReactiveViewHelpers.CheckedResetLimit(value);
     }
 
     /// <summary>Gets the number of groups.</summary>

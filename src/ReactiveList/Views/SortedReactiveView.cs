@@ -58,11 +58,8 @@ where T : notnull
     public int BatchResetLimit
     {
         get => _engine.Sorted.ResetLimit;
-        set
-        {
-            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
-            _engine.Sorted.ResetLimit = value;
-        }
+
+        set => _engine.Sorted.ResetLimit = ReactiveViewHelpers.CheckedResetLimit(value);
     }
 
     /// <summary>Gets the number of items in the sorted view.</summary>

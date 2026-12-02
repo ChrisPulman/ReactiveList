@@ -91,11 +91,8 @@ where T : notnull
     public int BatchResetLimit
     {
         get => _projection.Target.ResetLimit;
-        set
-        {
-            ArgumentOutOfRangeExceptionHelper.ThrowIfNegative(value);
-            _projection.Target.ResetLimit = value;
-        }
+
+        set => _projection.Target.ResetLimit = ReactiveViewHelpers.CheckedResetLimit(value);
     }
 
     /// <summary>Gets a read-only, observable collection of items of type T.</summary>
