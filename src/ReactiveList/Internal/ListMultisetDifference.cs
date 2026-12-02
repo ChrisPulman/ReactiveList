@@ -94,7 +94,7 @@ internal static class ListMultisetDifference
             return [];
         }
 
-        var result = new T[length];
+        var result = ArrayCompat.AllocateForFullOverwrite<T>(length);
         Array.Copy(source, start, result, 0, length);
         return result;
     }
@@ -112,7 +112,7 @@ internal static class ListMultisetDifference
             return [];
         }
 
-        var result = new T[length];
+        var result = ArrayCompat.AllocateForFullOverwrite<T>(length);
         source.CopyTo(start, result, 0, length);
         return result;
     }

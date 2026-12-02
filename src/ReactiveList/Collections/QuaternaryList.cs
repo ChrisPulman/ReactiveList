@@ -520,7 +520,8 @@ public sealed class QuaternaryList<T> : IQuaternaryList<T>, IVersionedSnapshotSo
             return [];
         }
 
-        var result = new T[total];
+        // Every shard lock is held, so the counts cannot change before the copies fill the array.
+        var result = ArrayCompat.AllocateForFullOverwrite<T>(total);
         var offset = 0;
         for (var i = 0; i < QuaternaryCore.FixedShardCount; i++)
         {

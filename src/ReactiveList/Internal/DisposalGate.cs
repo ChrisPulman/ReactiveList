@@ -45,6 +45,10 @@ internal sealed class DisposalGate
         {
             Volatile.Write(ref _owner, Environment.CurrentManagedThreadId);
         }
+        else
+        {
+            Debug.Assert(Volatile.Read(ref _owner) == Environment.CurrentManagedThreadId, "A second thread entered the gate while a unit of work was running.");
+        }
 
         Volatile.Write(ref _depth, depth + 1);
 
