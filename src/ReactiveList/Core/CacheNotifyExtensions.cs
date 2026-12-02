@@ -295,7 +295,7 @@ public static class CacheNotifyExtensions
     /// <typeparam name="T">The item type.</typeparam>
     /// <param name="snapshot">The replacement contents.</param>
     /// <returns>The reset changes in application order.</returns>
-    private static ChangeSet<T> ToResetChanges<T>(PooledBatch<T> snapshot)
+    internal static ChangeSet<T> ToResetChanges<T>(PooledBatch<T> snapshot)
     {
         var changes = new Change<T>[snapshot.Count + 1];
         changes[0] = new(ChangeReason.Clear, default!);

@@ -106,6 +106,9 @@
     <Compile Include="..\ReactiveList.Tests\ReactiveListNonGenericContractTests.cs" Link="Shared\ReactiveListNonGenericContractTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryDictionaryContractTests.cs" Link="Shared\QuaternaryDictionaryContractTests.cs" />
     <Compile Include="..\ReactiveList.Tests\SnapshotEnumeratorTests.cs" Link="Shared\SnapshotEnumeratorTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\DynamicFilterRelayTests.cs" Link="Shared\DynamicFilterRelayTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewDispatcherLifecycleTests.cs" Link="Shared\ViewDispatcherLifecycleTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewSourceRulesTests.cs" Link="Shared\ViewSourceRulesTests.cs" />
     <Compile Include="..\ReactiveList.Tests\InternalValueEqualityTests.cs" Link="Shared\InternalValueEqualityTests.cs" />
     <Compile Include="..\ReactiveList.Tests\RangeObservableCollectionTests.cs" Link="Shared\RangeObservableCollectionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryDeferralsTests.cs" Link="Shared\QuaternaryDeferralsTests.cs" />
