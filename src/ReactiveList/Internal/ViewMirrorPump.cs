@@ -231,6 +231,48 @@ internal sealed class ViewMirrorPump<T> : IDisposable, IObserver<VersionedNotifi
         }
     }
 
+    /// <summary>Publishes a count change, tolerating a disposal that races with the publication.</summary>
+    internal void NotifyCountChanged()
+    {
+        if (Volatile.Read(ref _propertyChanges) is not { HasObservers: true } signal)
+        {
+            return;
+        }
+
+        // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
+        if (!Gate.TryEnter())
+        {
+            return;
+        }
+
+        try
+        {
+            if (signal.HasObservers)
+            {
+                signal.OnNext(CountChangedArgs);
+            }
+        }
+        catch (ObjectDisposedException) when (IsDisposed)
+        {
+            // The view was disposed while this drain was publishing, so nobody is listening any more.
+        }
+        finally
+        {
+            Gate.Exit();
+        }
+    }
+
+    /// <summary>Remembers the source subscription, releasing it at once when the pump already stopped.</summary>
+    /// <param name="subscription">The source subscription.</param>
+    internal void KeepSubscription(IDisposable subscription)
+    {
+        Volatile.Write(ref _subscription, subscription);
+        if (IsStopped)
+        {
+            ReleaseSubscription();
+        }
+    }
+
     /// <summary>Applies queued work and then gives up ownership of the projection.</summary>
     /// <returns><see langword="true"/> when more work arrived and the caller must drain again.</returns>
     private bool RunOwned()
@@ -284,48 +326,6 @@ internal sealed class ViewMirrorPump<T> : IDisposable, IObserver<VersionedNotifi
         }
 
         return true;
-    }
-
-    /// <summary>Publishes a count change, tolerating a disposal that races with the publication.</summary>
-    private void NotifyCountChanged()
-    {
-        if (Volatile.Read(ref _propertyChanges) is not { HasObservers: true } signal)
-        {
-            return;
-        }
-
-        // Publishing inside the gate means Dispose waits for it, so nothing is raised after Dispose returns.
-        if (!Gate.TryEnter())
-        {
-            return;
-        }
-
-        try
-        {
-            if (signal.HasObservers)
-            {
-                signal.OnNext(CountChangedArgs);
-            }
-        }
-        catch (ObjectDisposedException) when (IsDisposed)
-        {
-            // The view was disposed while this drain was publishing, so nobody is listening any more.
-        }
-        finally
-        {
-            Gate.Exit();
-        }
-    }
-
-    /// <summary>Remembers the source subscription, releasing it at once when the pump already stopped.</summary>
-    /// <param name="subscription">The source subscription.</param>
-    private void KeepSubscription(IDisposable subscription)
-    {
-        Volatile.Write(ref _subscription, subscription);
-        if (IsStopped)
-        {
-            ReleaseSubscription();
-        }
     }
 
     /// <summary>Releases the source subscription once.</summary>
