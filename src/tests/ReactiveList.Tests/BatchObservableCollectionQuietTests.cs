@@ -42,4 +42,22 @@ public class BatchObservableCollectionQuietTests
         await Assert.That(raised).IsEqualTo(1);
         await Assert.That(collection.Count).IsEqualTo(0);
     }
+
+    /// <summary>A quiet batch that ends after the owning gate closed raises nothing.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task EndBatch_GateClosedDuringQuietBatch_RaisesNothing()
+    {
+        DisposalGate gate = new();
+        BatchObservableCollection<int> collection = new() { Gate = gate };
+        var raised = 0;
+        collection.CollectionChanged += (_, _) => raised++;
+        collection.BeginQuiet();
+        collection.Insert(0, Front);
+
+        gate.Close();
+        collection.EndBatch();
+
+        await Assert.That(raised).IsEqualTo(0);
+    }
 }

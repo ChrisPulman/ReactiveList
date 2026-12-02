@@ -113,17 +113,46 @@ internal static class QuaternaryEvents
 
         _ = Interlocked.CompareExchange(ref state.Owner, owner, null);
         var current = Volatile.Read(ref state.CollectionChanged);
-        while (true)
+        while (!TryCombine(ref state.CollectionChanged, ref current, value))
         {
-            var combined = (NotifyCollectionChangedEventHandler?)Delegate.Combine(current, value);
-            var original = Interlocked.CompareExchange(ref state.CollectionChanged, combined, current);
-            if (ReferenceEquals(original, current))
-            {
-                return;
-            }
-
-            current = original;
+            // Another thread changed the handler list first; try again against the list it left.
         }
+    }
+
+    /// <summary>Adds a handler to a handler list once, unless another thread changed the list since it was read.</summary>
+    /// <param name="field">The handler list field.</param>
+    /// <param name="current">The list as last read; replaced with the list now stored when the swap loses.</param>
+    /// <param name="value">The handler to add.</param>
+    /// <returns><see langword="true"/> when the handler was added; <see langword="false"/> when <paramref name="current"/> was stale.</returns>
+    internal static bool TryCombine(ref NotifyCollectionChangedEventHandler? field, ref NotifyCollectionChangedEventHandler? current, NotifyCollectionChangedEventHandler? value)
+    {
+        var combined = (NotifyCollectionChangedEventHandler?)Delegate.Combine(current, value);
+        var original = Interlocked.CompareExchange(ref field, combined, current);
+        if (ReferenceEquals(original, current))
+        {
+            return true;
+        }
+
+        current = original;
+        return false;
+    }
+
+    /// <summary>Removes a handler from a handler list once, unless another thread changed the list since it was read.</summary>
+    /// <param name="field">The handler list field.</param>
+    /// <param name="current">The list as last read; replaced with the list now stored when the swap loses.</param>
+    /// <param name="value">The handler to remove.</param>
+    /// <returns><see langword="true"/> when the handler was removed; <see langword="false"/> when <paramref name="current"/> was stale.</returns>
+    internal static bool TryRemove(ref NotifyCollectionChangedEventHandler? field, ref NotifyCollectionChangedEventHandler? current, NotifyCollectionChangedEventHandler? value)
+    {
+        var remaining = (NotifyCollectionChangedEventHandler?)Delegate.Remove(current, value);
+        var original = Interlocked.CompareExchange(ref field, remaining, current);
+        if (ReferenceEquals(original, current))
+        {
+            return true;
+        }
+
+        current = original;
+        return false;
     }
 
     /// <summary>Removes a collection-changed handler without losing concurrent changes.</summary>
@@ -135,16 +164,9 @@ internal static class QuaternaryEvents
         where TItem : notnull
     {
         var current = Volatile.Read(ref state.CollectionChanged);
-        while (current is not null)
+        while (current is not null && !TryRemove(ref state.CollectionChanged, ref current, value))
         {
-            var remaining = (NotifyCollectionChangedEventHandler?)Delegate.Remove(current, value);
-            var original = Interlocked.CompareExchange(ref state.CollectionChanged, remaining, current);
-            if (ReferenceEquals(original, current))
-            {
-                return;
-            }
-
-            current = original;
+            // Another thread changed the handler list first; try again against the list it left.
         }
     }
 
