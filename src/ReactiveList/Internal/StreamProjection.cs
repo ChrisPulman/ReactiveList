@@ -38,6 +38,9 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <summary>The comparer that finds an element by value, or <see langword="null"/> for the default search.</summary>
     private readonly IEqualityComparer<T>? _itemComparer;
 
+    /// <summary>The comparer that finds the exact occurrence of an element before the search by value, or <see langword="null"/>.</summary>
+    private readonly IEqualityComparer<T>? _occurrenceComparer;
+
     /// <summary>The cached property-change notification.</summary>
     private readonly PropertyChangedEventArgs _changedArgs;
 
@@ -138,19 +141,22 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <param name="changedProperty">The property name raised after each applied drain.</param>
     /// <param name="synchronizeReads">Whether the facade reads the collection independently of the dispatcher.</param>
     /// <param name="itemComparer">Finds an element by value for element types whose default equality allocates, or <see langword="null"/>.</param>
+    /// <param name="occurrenceComparer">Finds the exact occurrence of an element whose identity is not its own reference, or <see langword="null"/>.</param>
     internal StreamProjection(
         IReactiveSource<TSource>? source,
         Func<TSource, T> select,
         ProjectionRules<T> rules,
         string changedProperty,
         bool synchronizeReads = false,
-        IEqualityComparer<T>? itemComparer = null)
+        IEqualityComparer<T>? itemComparer = null,
+        IEqualityComparer<T>? occurrenceComparer = null)
     {
         ArgumentExceptionHelper.ThrowIfNull(select);
         ArgumentExceptionHelper.ThrowIfNull(rules);
 
         _source = source;
         _itemComparer = itemComparer;
+        _occurrenceComparer = occurrenceComparer;
         _ignoreRefreshes = source is IReactiveSourceWithOptions { Options.ItemsAreImmutable: true };
         _select = select;
         _rules = rules;
@@ -1092,6 +1098,14 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
     /// <summary>Finds an occurrence, preferring reference identity over value equality.</summary>
     /// <param name="item">The item to find.</param>
     /// <returns>The index, or -1.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private int IndexOf(T item) => _itemComparer is null ? Target.FindLast(item) : Target.FindLast(item, _itemComparer);
+    private int IndexOf(T item)
+    {
+        // Two elements can be equal by value yet stand for different source items, so the exact occurrence wins when it is present.
+        if (_occurrenceComparer is { } occurrence && Target.FindLast(item, occurrence) is >= 0 and var exact)
+        {
+            return exact;
+        }
+
+        return _itemComparer is null ? Target.FindLast(item) : Target.FindLast(item, _itemComparer);
+    }
 }

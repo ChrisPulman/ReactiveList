@@ -132,6 +132,31 @@ public class LiveQuerySelectManyTests
         await Assert.That(counter.Active).IsEqualTo(1);
     }
 
+    /// <summary>After one of two equal items is removed, an in-place change that takes the other out of the filter releases its subscription.</summary>
+    /// <param name="removeFirst">Whether to remove the first of the two equal items, not the second.</param>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RemoveOneOfTwoEqualItems_ThenChangeTheOther_ReleasesItsSubscription(bool removeFirst)
+    {
+        var first = new LiveQueryRow(0, 0, 0);
+        using var list = new ReactiveList<LiveQueryRow>([first, first with { }]);
+        var counter = new LiveQuerySubscriptionCounter();
+        using var subscription = list.Live.Where(static r => r.Tag != KeptTag).SelectMany(counter.Observe).Subscribe(new LiveQueryRecorder<int>());
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == TestData.TestValueTwo);
+
+        list.RemoveAt(removeFirst ? 0 : 1);
+        var kept = list[0];
+        kept.Change(KeptTag, 0);
+
+        // Assigning an item to its own position is how a list reports that the item changed in place.
+        list[0] = kept;
+
+        await TestWaitHelpers.WaitUntilAsync(() => counter.Active == 0);
+        await Assert.That(counter.Unsubscribed).IsEqualTo(TestData.TestValueTwo);
+    }
+
     /// <summary>An item whose observable fails synchronously while the query is rebuilt ends the merge and releases every subscription.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]

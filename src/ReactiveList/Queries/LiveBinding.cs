@@ -25,6 +25,9 @@ internal sealed class LiveBinding<TRaw, T>
         Comparer = comparer;
         SameRaw = sameRaw;
         Identity = new(comparer);
+
+        // A value type has no instance identity, so the search by value already finds the occurrence.
+        Occurrence = typeof(TRaw).IsValueType ? null : new(Identity);
     }
 
     /// <summary>Gets the recorded filters and projections.</summary>
@@ -35,6 +38,9 @@ internal sealed class LiveBinding<TRaw, T>
 
     /// <summary>Gets the comparer that tells whether two source items are the same occurrence: the same instance for reference types.</summary>
     internal LiveIdentityComparer<TRaw> Identity { get; }
+
+    /// <summary>Gets the comparer that finds the entry holding one source item instance, or <see langword="null"/> for value types.</summary>
+    internal LiveEntryOccurrenceComparer<TRaw, T>? Occurrence { get; }
 
     /// <summary>Gets the test for two source items being the same entry of a keyed source, or <see langword="null"/>.</summary>
     internal Func<TRaw, TRaw, bool>? SameRaw { get; }

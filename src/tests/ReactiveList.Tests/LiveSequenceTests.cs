@@ -25,6 +25,33 @@ public class LiveSequenceTests
         await Assert.That(sequence.Target.Count).IsEqualTo(0);
     }
 
+    /// <summary>The occurrence comparer matches entries that hold the same source item instance, not equal copies.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OccurrenceComparer_MatchesTheSameInstanceOnly()
+    {
+        var comparer = Binding.Occurrence!;
+        var row = new LiveQueryRow(0, 0, 0);
+        var entry = Binding.CreateEntry(row);
+
+        await Assert.That(comparer.Equals(entry, entry)).IsTrue();
+        await Assert.That(comparer.Equals(entry, Binding.CreateEntry(row))).IsTrue();
+        await Assert.That(comparer.Equals(entry, Binding.CreateEntry(row with { }))).IsFalse();
+        await Assert.That(comparer.GetHashCode(entry)).IsEqualTo(comparer.GetHashCode(Binding.CreateEntry(row)));
+        await Assert.That(comparer.Equals(entry, null)).IsFalse();
+        await Assert.That(comparer.Equals(null, entry)).IsFalse();
+    }
+
+    /// <summary>A binding over a value type has no occurrence comparer, because the search by value already finds the occurrence.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task OccurrenceComparer_ValueTypeSource_IsAbsent()
+    {
+        var binding = new LiveBinding<KeyValuePair<int, int>, KeyValuePair<int, int>>(PassPair, LiveKeyValueComparer<int, int>.Instance, null);
+
+        await Assert.That(binding.Occurrence).IsNull();
+    }
+
     /// <summary>Replacing an entry that is marked included but is not in the sequence inserts the replacement.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
