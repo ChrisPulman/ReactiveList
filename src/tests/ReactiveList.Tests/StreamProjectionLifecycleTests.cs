@@ -203,6 +203,30 @@ public class StreamProjectionLifecycleTests
         await Assert.That(projection.ResyncCount).IsEqualTo(before);
     }
 
+    /// <summary>Only unconsumed leftovers that the rules still accept count as missing items.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task AnyLeftoverMatches_ReportsOnlyUnconsumedMatchingItems()
+    {
+        using ReactiveList<string> source = [];
+        using StreamProjection<string, string> projection = new(
+            source,
+            static item => item,
+            ViewSourceRules.Create(source, static item => item == Accepted),
+            ItemsProperty);
+        var comparer = ItemComparison.SameItemComparer<string>();
+        Dictionary<ItemKey<string>, int> accepted = new(comparer) { [new(Accepted)] = 1 };
+        Dictionary<ItemKey<string>, int> consumed = new(comparer) { [new(Accepted)] = 0 };
+        Dictionary<ItemKey<string>, int> rejected = new(comparer) { [new(Rejected)] = 1 };
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(projection.AnyLeftoverMatches(accepted)).IsTrue();
+            await Assert.That(projection.AnyLeftoverMatches(consumed)).IsFalse();
+            await Assert.That(projection.AnyLeftoverMatches(rejected)).IsFalse();
+        }
+    }
+
     /// <summary>Creates a projection that accepts every item of a source.</summary>
     /// <typeparam name="T">The item type.</typeparam>
     /// <param name="source">The source.</param>

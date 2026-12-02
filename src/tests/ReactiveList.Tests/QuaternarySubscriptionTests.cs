@@ -19,6 +19,7 @@ public class QuaternarySubscriptionTests
         InvalidOperationException failure = new();
 
         subscription.OnError(failure);
+        subscription.OnError(new ArgumentException());
         subscription.OnNext(1);
 
         await Assert.That(observer.Error).IsSameReferenceAs(failure);

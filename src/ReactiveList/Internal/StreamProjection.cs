@@ -353,6 +353,22 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
         return created;
     }
 
+    /// <summary>Checks whether an item that was not found in the projection still belongs in it.</summary>
+    /// <param name="leftovers">The batch occurrence counts after the found items were consumed.</param>
+    /// <returns><see langword="true"/> when an item that should have been present was not.</returns>
+    internal bool AnyLeftoverMatches(Dictionary<ItemKey<T>, int> leftovers)
+    {
+        foreach (var pair in leftovers)
+        {
+            if (pair.Value > 0 && _rules.Matches(pair.Key.Value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Applies queued work and then gives up ownership of the projection.</summary>
     /// <returns><see langword="true"/> when more work arrived and the caller must drain again.</returns>
     private bool RunOwned()
@@ -1039,22 +1055,6 @@ internal sealed class StreamProjection<TSource, T> : IDisposable, IObserver<Vers
         }
 
         return remaining > 0 && _source is not null && AnyLeftoverMatches(counts);
-    }
-
-    /// <summary>Checks whether an item that was not found in the projection still belongs in it.</summary>
-    /// <param name="leftovers">The batch occurrence counts after the found items were consumed.</param>
-    /// <returns><see langword="true"/> when an item that should have been present was not.</returns>
-    private bool AnyLeftoverMatches(Dictionary<ItemKey<T>, int> leftovers)
-    {
-        foreach (var pair in leftovers)
-        {
-            if (pair.Value > 0 && _rules.Matches(pair.Key.Value))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>Applies a whole-collection operation, which carries no usable detail when the source is known.</summary>
