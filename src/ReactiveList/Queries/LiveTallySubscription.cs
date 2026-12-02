@@ -401,7 +401,8 @@ internal sealed class LiveTallySubscription<TRaw, TOut> : IDisposable
                 return Adjust(notification.Item, -1);
             case CacheAction.Updated:
             {
-                if (notification.Item is not { } current || notification.Previous is not { } previous)
+                // An item that replaces itself changed in place, so the test result it had before is not known and the count is rebuilt.
+                if (notification.Item is not { } current || notification.Previous is not { } previous || ItemComparison.SameItem(previous, current))
                 {
                     return true;
                 }

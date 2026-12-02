@@ -8,7 +8,7 @@ namespace ReactiveList.Tests;
 internal static class LiveQueryOps
 {
     /// <summary>The number of distinct mutation kinds.</summary>
-    internal const int KindCount = Deferred + 1;
+    internal const int KindCount = RefreshKind + 1;
 
     /// <summary>The number of distinct tags.</summary>
     private const int Tags = TestData.TestValueFour;
@@ -51,6 +51,9 @@ internal static class LiveQueryOps
 
     /// <summary>Adds items while notifications are deferred.</summary>
     private const int Deferred = 12;
+
+    /// <summary>Changes the tag and rank of an item in place, then assigns the item back to its own position so the list announces the change.</summary>
+    private const int RefreshKind = 13;
 
     /// <summary>Applies a mutation to an ordered list.</summary>
     /// <param name="list">The list.</param>
@@ -222,7 +225,7 @@ internal static class LiveQueryOps
         {
             case Duplicate:
             {
-                list.Add(list.Count > 0 ? list[op.A % list.Count] : Row(ref nextId, op));
+                list.Add(list.Count > 0 ? list[op.A % list.Count] with { } : Row(ref nextId, op));
                 return true;
             }
 
@@ -269,11 +272,37 @@ internal static class LiveQueryOps
                 return true;
             }
 
+            case RefreshKind:
+            {
+                RefreshInPlace(list, op, ref nextId);
+                return true;
+            }
+
             default:
             {
                 return false;
             }
         }
+    }
+
+    /// <summary>Changes an item of an ordered list in place and announces the change, or adds an item when the list is empty.</summary>
+    /// <param name="list">The list.</param>
+    /// <param name="op">The mutation.</param>
+    /// <param name="nextId">The next unused identity.</param>
+    private static void RefreshInPlace(ReactiveList<LiveQueryRow> list, LiveQueryOp op, ref int nextId)
+    {
+        if (list.Count == 0)
+        {
+            list.Add(Row(ref nextId, op));
+            return;
+        }
+
+        var index = op.A % list.Count;
+        var row = list[index];
+        row.Change(op.B % Tags, (op.A + op.B) % Ranks);
+
+        // Assigning an item to its own position is how a list reports that the item changed in place.
+        list[index] = row;
     }
 
     /// <summary>Applies a duplicate, edit, replace-all or deferred mutation to a sharded list, or adds an item.</summary>
