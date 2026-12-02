@@ -397,11 +397,8 @@ internal sealed class ViewMirrorPump<T> : IDisposable, IObserver<VersionedNotifi
     /// <returns><see langword="true"/> when the sink may have changed.</returns>
     private bool DrainCore()
     {
-        if (_sink is not { } sink)
-        {
-            return false;
-        }
-
+        // Start stores the sink before a dispatcher, an inline notification or a refresh can reach a drain.
+        var sink = _sink!;
         var changed = _applyQueued?.Invoke() == true;
         if (Interlocked.Exchange(ref _resetRequested, 0) != 0)
         {

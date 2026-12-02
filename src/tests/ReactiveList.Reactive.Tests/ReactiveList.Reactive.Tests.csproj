@@ -111,7 +111,9 @@
     <Compile Include="..\ReactiveList.Tests\ViewSourceRulesTests.cs" Link="Shared\ViewSourceRulesTests.cs" />
     <Compile Include="..\ReactiveList.Tests\BatchObservableCollectionQuietTests.cs" Link="Shared\BatchObservableCollectionQuietTests.cs" />
     <Compile Include="..\ReactiveList.Tests\GroupedViewEngineSinkTests.cs" Link="Shared\GroupedViewEngineSinkTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ReplayGate.cs" Link="Shared\ReplayGate.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewEngineRefreshTests.cs" Link="Shared\ViewEngineRefreshTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\ViewMirrorPumpTests.cs" Link="Shared\ViewMirrorPumpTests.cs" />
     <Compile Include="..\ReactiveList.Tests\InternalValueEqualityTests.cs" Link="Shared\InternalValueEqualityTests.cs" />
     <Compile Include="..\ReactiveList.Tests\RangeObservableCollectionTests.cs" Link="Shared\RangeObservableCollectionTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryDeferralsTests.cs" Link="Shared\QuaternaryDeferralsTests.cs" />
