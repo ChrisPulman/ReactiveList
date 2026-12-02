@@ -139,6 +139,9 @@
     <Compile Include="..\ReactiveList.Tests\LiveQuerySelectManyTests.cs" Link="Shared\LiveQuerySelectManyTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryConcurrencyTests.cs" Link="Shared\LiveQueryConcurrencyTests.cs" />
     <Compile Include="..\ReactiveList.Tests\LiveQueryPlanningTests.cs" Link="Shared\LiveQueryPlanningTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQueryScriptedSource.cs" Link="Shared\LiveQueryScriptedSource.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveViewFacadeTests.cs" Link="Shared\LiveViewFacadeTests.cs" />
+    <Compile Include="..\ReactiveList.Tests\LiveQuerySurfaceTests.cs" Link="Shared\LiveQuerySurfaceTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ViewCoverageTests.cs" Link="Shared\ViewCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\ExtensionCoverageTests.cs" Link="Shared\ExtensionCoverageTests.cs" />
     <Compile Include="..\ReactiveList.Tests\QuaternaryExtensionsTests.cs" Link="Shared\QuaternaryExtensionsTests.cs" />

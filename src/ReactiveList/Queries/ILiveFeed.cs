@@ -13,15 +13,6 @@ namespace ReactiveList.Queries;
 internal interface ILiveFeed<T>
     where T : notnull
 {
-    /// <summary>Gets a value indicating whether the query exposes the source items themselves, filtered at most.</summary>
-    bool IsPlain { get; }
-
-    /// <summary>Gets the keyed source behind the query when it exposes the source items themselves, or <see langword="null"/>.</summary>
-    object? Keyed { get; }
-
-    /// <summary>Gets the test a plain query applies to source items, or <see langword="null"/> when it applies none.</summary>
-    Func<T, bool>? PlainPredicate { get; }
-
     /// <summary>Records a filter.</summary>
     /// <param name="predicate">The filter.</param>
     /// <returns>The extended feed.</returns>

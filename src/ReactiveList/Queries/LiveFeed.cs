@@ -29,13 +29,10 @@ internal sealed record LiveFeed<TRaw, T>(
     where TRaw : notnull
     where T : notnull
 {
-    /// <inheritdoc/>
-    public bool IsPlain => Plain;
-
-    /// <inheritdoc/>
+    /// <summary>Gets the keyed source behind the query when it exposes the source items themselves, or <see langword="null"/>.</summary>
     public object? Keyed => Plain ? KeyedSource : null;
 
-    /// <inheritdoc/>
+    /// <summary>Gets the test a plain query applies to source items, or <see langword="null"/> when it applies none.</summary>
     public Func<T, bool>? PlainPredicate => LivePlanner.PlainPredicate(this);
 
     /// <inheritdoc/>

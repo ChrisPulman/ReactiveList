@@ -67,9 +67,6 @@ internal sealed class LiveSequence<TRaw, T>
     /// <summary>Gets the read-only wrapper of <see cref="Target"/>.</summary>
     internal ReadOnlyObservableCollection<T> Items { get; }
 
-    /// <summary>Gets the number of included entries before windowing.</summary>
-    internal int Count => _items.Count;
-
     /// <summary>Gets a value indicating whether the window leaves anything out.</summary>
     private bool IsWindowed => _skip > 0 || _take >= 0;
 

@@ -23,15 +23,6 @@ internal sealed record LiveOrderedProjectionFeed<T, TProjected>(ILiveFeed<T> Inn
     where TProjected : notnull
 {
     /// <inheritdoc/>
-    public bool IsPlain => false;
-
-    /// <inheritdoc/>
-    public object? Keyed => null;
-
-    /// <inheritdoc/>
-    public Func<TProjected, bool>? PlainPredicate => null;
-
-    /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public ILiveFeed<TProjected> Where(Func<TProjected, bool> predicate) =>
         this with { Inner = Inner.Where(new LiveProjectedPredicate<T, TProjected>(Project, predicate).Matches) };

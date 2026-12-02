@@ -68,12 +68,12 @@ public static class LiveQueryExtensions
         /// <exception cref="InvalidOperationException">Thrown when the query was not made directly from a dictionary with filters only.</exception>
         public IObservable<LiveValue<TValue>> ObserveValue(TKey key)
         {
-            if (query.Feed?.Keyed is not IQuaternaryDictionary<TKey, TValue> dictionary)
+            if (query.Feed is not LiveFeed<KeyValuePair<TKey, TValue>, KeyValuePair<TKey, TValue>> { Keyed: IQuaternaryDictionary<TKey, TValue> dictionary } feed)
             {
                 throw new InvalidOperationException("ObserveValue needs a query made directly from a dictionary, with at most Where clauses.");
             }
 
-            var reader = new LiveKeyReader<TKey, TValue>(dictionary, key, query.Feed.PlainPredicate);
+            var reader = new LiveKeyReader<TKey, TValue>(dictionary, key, feed.PlainPredicate);
             return new LiveTallyObservable<KeyValuePair<TKey, TValue>, LiveValue<TValue>>(dictionary, null, static _ => default, reader.Read);
         }
     }

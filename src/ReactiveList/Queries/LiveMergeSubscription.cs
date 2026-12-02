@@ -122,11 +122,7 @@ internal sealed class LiveMergeSubscription<TRaw, T, TResult> : IDisposable
     /// <summary>Completes the merged sequence and releases every item subscription because the source ended.</summary>
     private void OnSourceCompleted()
     {
-        if (Volatile.Read(ref _disposed) != 0)
-        {
-            return;
-        }
-
+        // The serialized output ignores a completion once the merge was disposed, so no disposal check is needed here.
         _output.OnCompleted();
         Dispose();
     }
