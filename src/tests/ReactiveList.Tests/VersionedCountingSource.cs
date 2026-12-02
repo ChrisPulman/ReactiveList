@@ -51,12 +51,15 @@ internal sealed class VersionedCountingSource<T> : IReactiveSource<T>, IVersione
     /// <inheritdoc/>
     public IObservable<VersionedNotification<T>> VersionedStream { get; }
 
+    /// <summary>Gets or sets a value indicating whether copying the source fails.</summary>
+    internal bool FailCopies { get; set; }
+
     /// <summary>Gets the number of subscriptions that are still active.</summary>
     internal int ActiveSubscriptions => Volatile.Read(ref _subscriptions) - Volatile.Read(ref _disposedSubscriptions);
 
     /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public T[] CopyVersioned(out long version) => _inner.CopyVersioned(out version);
+    public T[] CopyVersioned(out long version) =>
+        FailCopies ? throw new InvalidOperationException("The copy was told to fail.") : _inner.CopyVersioned(out version);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

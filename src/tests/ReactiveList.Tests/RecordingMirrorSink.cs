@@ -12,6 +12,9 @@ internal sealed class RecordingMirrorSink<T> : IViewMirrorSink<T>
     /// <summary>Gets the recorded events in order.</summary>
     internal List<string> Events { get; } = [];
 
+    /// <summary>Gets or sets an action that runs while a rebuild is reported.</summary>
+    internal Action? OnReset { get; set; }
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void BatchStarted(int size)
@@ -49,6 +52,9 @@ internal sealed class RecordingMirrorSink<T> : IViewMirrorSink<T>
     public void MirrorCleared() => Events.Add("clear");
 
     /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public void MirrorReset() => Events.Add("reset");
+    public void MirrorReset()
+    {
+        Events.Add("reset");
+        OnReset?.Invoke();
+    }
 }
