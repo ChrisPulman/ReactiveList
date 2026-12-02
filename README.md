@@ -77,6 +77,7 @@ A sequencer (`ISequencer`) decides when and on which thread work runs in `Reacti
 using ReactiveList;
 using ReactiveList.Collections;
 using ReactiveList.Core;
+using ReactiveList.Queries;
 using ReactiveList.Views;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Concurrency;
@@ -89,9 +90,22 @@ using System.Reactive.Concurrency;
 using ReactiveList.Reactive;
 using ReactiveList.Reactive.Collections;
 using ReactiveList.Reactive.Core;
+using ReactiveList.Reactive.Queries;
 using ReactiveList.Reactive.Views;
 using ReactiveUI.Primitives.Reactive;
 ```
+
+### What each namespace holds
+
+The `ReactiveList.Reactive` package uses the same layout under `ReactiveList.Reactive`.
+
+| Namespace | Contents |
+| --- | --- |
+| `ReactiveList` | The `ReactiveListExtensions` and `QuaternaryExtensions` operators, such as `CreateView`, `SortBy`, `GroupBy` and `Connect`. |
+| `ReactiveList.Collections` | The collections and their interfaces: `ReactiveList<T>`, `Reactive2DList<T>`, `QuaternaryList<T>`, `QuaternaryDictionary<TKey, TValue>`, `IReactiveSource<T>`, `IVersionedSnapshotSource<T>`, `ReactiveSourceOptions` and `NotificationDeferral`. |
+| `ReactiveList.Core` | Notification types and helpers: `CacheNotify<T>`, `CacheAction`, `Change<T>`, `ChangeSet<T>`, `PooledBatch<T>`, `ReactiveGroup<TKey, T>`, `SecondaryIndex<T, TKey>` and `CacheNotifyExtensions`. |
+| `ReactiveList.Views` | The view types, such as `FilteredReactiveView<T>`, `SortedReactiveView<T>` and `GroupedReactiveView<T, TKey>`. |
+| `ReactiveList.Queries` | Live queries: the `Live` property, `LiveQuery<T>`, `LiveView<T>` and `LiveGroupView<TKey, T>`. |
 
 ## Migrating to v7.0
 
@@ -112,6 +126,16 @@ Version 7.0 adopts ReactiveUI namespace standards and targets `.NET 10`, `.NET 1
 
 2. Rebuild your project before changing any logic. Almost every upgrade error is a namespace import.
 3. Keep `ReactiveList` and `ReactiveList.Reactive` in separate assemblies when possible. Referencing both in one file puts two `Subscribe` extension methods in scope.
+
+Version 7.0 also changes some types and behaviour:
+
+- **Sealed classes:** every library class is sealed, so you can no longer derive from a collection or view. Wrap one in your own type instead.
+- **No shared base class:** the abstract base class of the quaternary collections is gone. Code that used it should use `QuaternaryList<T>`, `QuaternaryDictionary<TKey, TValue>` or their interfaces.
+- **`Reactive2DList<T>`:** it no longer derives from `ReactiveList<ReactiveList<T>>`. It implements `IReactiveList<ReactiveList<T>>`, so pass it through that interface.
+- **Filtered view order:** a filtered view always lists items in source order. An item that starts to match after an update goes to its source position, not to the end.
+- **Parameter names:** some parameter names changed to match their interfaces. This affects only calls that use named arguments.
+
+New in 7.0: [live queries](#live-queries), [deferred notifications](#deferring-notifications), [versioned snapshots](#versioned-snapshots) and the view [`BatchResetLimit`](#batch-reset-limit).
 
 ## Quick start
 
@@ -260,9 +284,9 @@ Each `Change<T>` carries a `ChangeReason` (`Add`, `Remove`, `Update`, `Move`, `R
 
 ### `Reactive2DList<T>`
 
-`Reactive2DList<T>` extends `ReactiveList<ReactiveList<T>>` to store rows and cells for grids, tables, and matrices.
+`Reactive2DList<T>` is a list of `ReactiveList<T>` rows for grids, tables, and matrices. It implements `IReactiveList<ReactiveList<T>>`.
 
-It adds row and cell helpers on top of `ReactiveList<T>`: `AddToInner`, `GetItem`, `SetItem`, `Insert`, `RemoveFromInner`, `ClearInner`, `Flatten`, and `TotalCount`.
+It adds row and cell helpers to the list members: `AddToInner`, `GetItem`, `SetItem`, `Insert`, `RemoveFromInner`, `ClearInner`, `Flatten`, and `TotalCount`.
 
 ### `QuaternaryList<T>`
 
@@ -289,6 +313,63 @@ You can attach a secondary index to a `QuaternaryList<T>`. A secondary index map
 ### Low-level shard containers
 
 `QuadList<T>` and `QuadDictionary<TKey, TValue>` are the single-shard storage types used inside the quaternary collections. Application code should normally use `QuaternaryList<T>` or `QuaternaryDictionary<TKey, TValue>`.
+
+### Deferring notifications
+
+`DeferNotifications()` groups several writes into one notification. It is available on `ReactiveList<T>`, `Reactive2DList<T>`, `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>`.
+
+```csharp
+using ReactiveList.Collections;
+
+using var prices = new ReactiveList<decimal>();
+
+using (prices.DeferNotifications())
+{
+    prices.Add(10.5m);
+    prices.Add(11.0m);
+    prices.RemoveAt(0);
+}
+
+// Subscribers receive one Reset whose batch holds the final items.
+```
+
+Reads see each write as soon as it commits. Scopes nest, and the collection publishes when the last scope closes. A scope with no changes publishes nothing.
+
+### Versioned snapshots
+
+`IVersionedSnapshotSource<T>` lets you copy a collection and then follow its changes without missing one or applying one twice. `ReactiveList<T>`, `Reactive2DList<T>`, `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>` implement it.
+
+| Member | Meaning |
+| --- | --- |
+| `VersionedStream` | Each change as a `VersionedNotification<T>`, which pairs the `CacheNotify<T>` with the version that change produced. |
+| `CopyVersioned(out long version)` | A copy of the items and the version that copy matches. |
+
+Subscribe to `VersionedStream` first, then call `CopyVersioned`. Ignore any notification whose version is at most the version of the copy, because the copy already includes it.
+
+```csharp
+using ReactiveList.Collections;
+using ReactiveUI.Primitives;
+
+using var source = new ReactiveList<int>([1, 2, 3]);
+long copied = long.MaxValue;
+
+using var subscription = source.VersionedStream.Subscribe(change =>
+{
+    if (change.Version > Volatile.Read(ref copied))
+    {
+        // Apply change.Notification to your own copy.
+    }
+});
+
+var items = source.CopyVersioned(out var version);
+Volatile.Write(ref copied, version);
+```
+
+The sample drops changes that arrive before the copy is recorded. Queue them instead when writers run on other threads.
+
+### Source options
+
+If the items in a source never change in place, create it with `Options = new() { ItemsAreImmutable = true }`. Views then ignore refresh notifications. Replacing an item still updates every view.
 
 ## Views
 
@@ -329,6 +410,21 @@ list.Edit(items =>
 
 > [!NOTE]
 > Passing `throttleMs: 0` removes the view timer, not the source's own delivery model. Quaternary collections still publish notifications through their background channel.
+
+### Batch reset limit
+
+Every view has a `BatchResetLimit` property. When one applied batch changes more items than the limit, the view updates its collection and then raises a single reset, not one notification per item. The default is `int.MaxValue`, so each changed item raises its own notification.
+
+```csharp
+using var sorted = list.SortBy(Comparer<int>.Default, Sequencer.Default);
+sorted.BatchResetLimit = 100;
+```
+
+A lower limit helps UI lists that redraw faster from one reset than from hundreds of single changes.
+
+### Filtered view order
+
+A filtered view lists items in the order of its source. An item that starts to match after an update takes its source position.
 
 ### Secondary-index and dynamic search views
 
@@ -402,10 +498,9 @@ using var groups = byStatus.ToView(Sequencer.Default);
 - **Groups:** groups appear in the order their key first occurs in the query result, as `GroupBy` does in LINQ. Members keep the query order. `GroupBy(key, element)` holds a projected value in each group. A group view can be read from any thread while it changes.
 - **Projections:** `Select` after `OrderBy`, `Skip` or `Take` projects what the window exposes and keeps the order and window. `Where`, `Count`, `Any`, `Contains` and `GroupBy` after such a projection see the projected items.
 
-`LiveView` and `LiveGroupView` expose `BatchResetLimit`, with the same default and meaning as the regular views. Set it to raise one reset for batches larger than the limit, or for a window move larger than the limit, instead of reporting each item separately.
-If a source's items never change in place, initialize it with `Options = new() { ItemsAreImmutable = true }`. Views can then ignore refresh notifications. Replacements are still applied.
+`LiveView` and `LiveGroupView` expose [`BatchResetLimit`](#batch-reset-limit), with the same default and meaning as the regular views. A window move larger than the limit also raises one reset.
 
-Use `DeferNotifications()` on a reactive list or sharded collection to group several writes. Reads see each write as soon as it commits. When the last nested scope closes, the collection publishes one reset whose batch contains the final snapshot. Empty scopes publish nothing.
+Live queries honour [source options](#source-options) and [deferred notifications](#deferring-notifications).
 
 ## Extension methods
 
@@ -451,9 +546,12 @@ Operators on `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>`:
 
 | Category | Public types |
 | --- | --- |
-| Interfaces | `IReactiveSource<T>`, `IReactiveList<T>`, `IQuaternaryList<T>`, `IQuaternaryDictionary<TKey, TValue>`, `IReactiveView<TView, TItem>`, `IEditableList<T>`, `IGroupedObservable<TKey, TElement>`, `ISecondaryIndex<T>`, `IResettable`, `IQuad<T>` |
-| Core notifications | `CacheNotify<T>`, `CacheAction`, `Change<T>`, `ChangeReason`, `ChangeSet<T>`, `PooledBatch<T>` |
-| Helpers and groups | `ReactiveGroup<TKey, T>`, `SecondaryIndex<T, TKey>`, `EditableListWrapperPool`, `PooledEditableListWrapper<T>` |
+| Interfaces | `IReactiveSource<T>`, `IReactiveSourceWithOptions`, `IVersionedSnapshotSource<T>`, `IReactiveList<T>`, `IQuaternaryList<T>`, `IQuaternaryDictionary<TKey, TValue>`, `IReactiveView<TView, TItem>`, `IEditableList<T>`, `IGroupedObservable<TKey, TElement>`, `ISecondaryIndex<T>`, `IResettable`, `IQuad<T>` |
+| Core notifications | `CacheNotify<T>`, `CacheAction`, `Change<T>`, `ChangeReason`, `ChangeSet<T>`, `PooledBatch<T>`, `VersionedNotification<T>` |
+| Live queries | `LiveQuery<T>`, `OrderedLiveQuery<T>`, `WindowedLiveQuery<T>`, `GroupedLiveQuery<TKey, T>`, `LiveView<T>`, `LiveGroupView<TKey, T>`, `LiveValue<TValue>`, `LiveQueryExtensions` |
+| Helpers and groups | `ReactiveGroup<TKey, T>`, `SecondaryIndex<T, TKey>`, `ReactiveSourceOptions`, `NotificationDeferral`, `EditableListWrapperPool`, `PooledEditableListWrapper<T>` |
+
+Every class is sealed. Shared behaviour lives in static helpers, not in base classes.
 
 ## Thread safety
 
@@ -462,6 +560,8 @@ Every public collection method is safe to call from multiple threads:
 - `ReactiveList<T>` and `Reactive2DList<T>` guard mutations and snapshots with a dedicated lock.
 - `QuaternaryList<T>` and `QuaternaryDictionary<TKey, TValue>` guard each of their four shards with an independent `ReaderWriterLockSlim` and publish notifications through an unbounded channel.
 - `GetEnumerator()`, `ToArray()`, `Snapshot()`, and `AsMemory()` return safe point-in-time copies.
+- `Dispose` is safe to call more than once and from any thread, including from inside a notification handler.
+- A view applies changes on its sequencer or scheduler. Read a view's `Items` on that same thread, as you would any `ObservableCollection<T>`.
 - `AsSpan()` on `ReactiveList<T>` reads the backing storage without copying. Call `AsSpan()` only when your code guarantees no concurrent writes can happen while the span is in use.
 
 ## Performance
@@ -474,7 +574,9 @@ Choose the API that matches your workload:
 | Large concurrent lists | Use `QuaternaryList<T>`. |
 | Concurrent key-value caches | Use `QuaternaryDictionary<TKey, TValue>`. |
 | Repeated category or tag queries | Register a secondary index with `AddIndex` or `AddValueIndex`. |
-| High-rate UI updates | Bind to a view with a UI sequencer or scheduler and keep throttling enabled. |
+| Several writes that should reach subscribers as one change | Wrap them in `using (list.DeferNotifications())`. |
+| Filter, sort and page in one view | Use a [live query](#live-queries), which plans the chain onto one source subscription. |
+| High-rate UI updates | Bind to a view with a UI sequencer or scheduler and keep throttling enabled. Set `BatchResetLimit` for large batches. |
 | Low-level stream consumers | Chain `AutoDisposeBatches()` so rented arrays return to the pool. |
 
 ## Building and testing
@@ -488,6 +590,8 @@ dotnet build ReactiveList.slnx -c Release --no-restore -warnaserror
 dotnet test --project tests/ReactiveList.Tests/ReactiveList.Tests.csproj -c Release
 dotnet test --project tests/ReactiveList.Reactive.Tests/ReactiveList.Reactive.Tests.csproj -c Release
 ```
+
+Both suites compile the same test files, once against each package. They include CsCheck model tests, which run random operation sequences against each collection, view and live query and compare the result with a simple reference model.
 
 The WPF showcase (`src/examples/ReactiveListTestApp`) and its UI test suite (`src/tests/ReactiveListTestApp.Tests`) compile on Linux, macOS, and Windows, and run on Windows.
 
