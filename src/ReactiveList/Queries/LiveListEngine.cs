@@ -210,10 +210,7 @@ internal sealed class LiveListEngine<TRaw, T> : IViewMirrorSink<TRaw>, ILiveView
         _pump.Start(this, throttle, scheduler, ApplyQueued, HasQueued, coverSubscriptionGap: true);
 
         // A window value that arrived before the pump could schedule a drain would wait for the next source change.
-        if (HasQueued())
-        {
-            _pump.RequestDrain();
-        }
+        LiveDrainRequests.RequestIf(HasQueued(), _pump.RequestDrain);
     }
 
     /// <summary>Applies a queued window change.</summary>

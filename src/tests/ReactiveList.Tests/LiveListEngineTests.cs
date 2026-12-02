@@ -47,6 +47,39 @@ public class LiveListEngineTests
         await TestWaitHelpers.WaitUntilAsync(() => view.Count == 1);
     }
 
+    /// <summary>A refreshed item that changed in place moves to its new sorted position.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task ItemRefreshed_ChangedInPlace_MovesToItsNewPosition()
+    {
+        var first = new LiveQueryRow(0, 0, 0);
+        var second = new LiveQueryRow(1, 0, 1);
+        using var list = new ReactiveList<LiveQueryRow>([first, second]);
+        LiveShape<LiveQueryRow> shape = new(LiveQueryPlans.Key<LiveQueryRow, int>(static r => r.Rank, null, descending: false), LiveWindow.None);
+        using var core = list.Live.Feed.CreateView(in shape, Sequencer.Immediate, TimeSpan.Zero);
+        var engine = (LiveListEngine<LiveQueryRow, LiveQueryRow>)core;
+        await TestWaitHelpers.WaitUntilAsync(() => engine.Items.Select(static r => r.Id).SequenceEqual([0, 1]));
+
+        second.Change(0, -1);
+        engine.ItemRefreshed(1, second);
+
+        await Assert.That(engine.Items.Select(static r => r.Id)).IsEquivalentTo([1, 0], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A drain is requested only when a change is queued.</summary>
+    /// <returns>A task representing the asynchronous test.</returns>
+    [Test]
+    public async Task RequestIf_DrainsOnlyWhenAChangeIsQueued()
+    {
+        var requests = 0;
+
+        LiveDrainRequests.RequestIf(false, () => requests++);
+        await Assert.That(requests).IsEqualTo(0);
+
+        LiveDrainRequests.RequestIf(true, () => requests++);
+        await Assert.That(requests).IsEqualTo(1);
+    }
+
     /// <summary>A window that moves more items than the reset limit is rebuilt instead of slid.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
